@@ -213,6 +213,45 @@ export class AssessmentsService {
     return assessment;
   }
 
+  /**
+   * Reads of a review's answers and conclusion: the reviewer, HR and
+   * managers. The person reviewed waits until it's finished.
+   */
+  async assertCanRead(assessmentId: string, user: User) {
+    const [row] = await this.db
+      .select({
+        reviewerId: performanceAssessments.reviewerId,
+        revieweeId: performanceAssessments.revieweeId,
+        status: performanceAssessments.status,
+      })
+      .from(performanceAssessments)
+      .where(
+        and(
+          eq(performanceAssessments.id, assessmentId),
+          eq(performanceAssessments.companyId, user.companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!row) throw new NotFoundException('Assessment not found');
+    if (row.reviewerId === user.id) return;
+    if (
+      user.permissions?.includes('performance.reviews.manage_all') ||
+      user.permissions?.includes('performance.reviews.read_team')
+    ) {
+      return;
+    }
+
+    const [me] = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.userId, user.id))
+      .limit(1)
+      .execute();
+    if (me?.id === row.revieweeId && row.status === 'submitted') return;
+    throw new ForbiddenException('You can’t see this review.');
+  }
+
   /** The reviewer starts it, or HR does so on their behalf. Only the reviewer answers. */
   async startAssessment(assessmentId: string, user: User) {
     const userId = user.id;

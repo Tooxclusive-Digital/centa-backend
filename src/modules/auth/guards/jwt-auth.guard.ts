@@ -57,6 +57,21 @@ export class JwtAuthGuard implements CanActivate {
       }
     }
 
+    // 'permissions' needs every key; 'anyPermissions' needs just one.
+    const anyOf =
+      this.reflector.get<string[]>('anyPermissions', context.getHandler()) ||
+      [];
+    if (
+      anyOf.length > 0 &&
+      !anyOf.some((perm) => user?.permissions.includes(perm))
+    ) {
+      this.reject(
+        request,
+        `You don't have permission to perform this action.`,
+        403,
+      );
+    }
+
     return true;
   }
 

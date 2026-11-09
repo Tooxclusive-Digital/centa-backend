@@ -227,6 +227,7 @@ export class FeedbackService {
       [
         'feedback',
         'list',
+        'v2',
         filters?.type ?? 'all',
         filters?.departmentId ?? 'any',
       ],
@@ -252,6 +253,7 @@ export class FeedbackService {
         const feedbacks = await this.db
           .select({
             id: performanceFeedback.id,
+            recipientId: performanceFeedback.recipientId,
             type: performanceFeedback.type,
             createdAt: performanceFeedback.createdAt,
             isAnonymous: performanceFeedback.isAnonymous,
@@ -279,6 +281,7 @@ export class FeedbackService {
 
         return feedbacks.map((f) => ({
           id: f.id,
+          recipientId: f.recipientId,
           type: f.type,
           createdAt: f.createdAt,
           employeeName: f.employeeName,
@@ -296,7 +299,17 @@ export class FeedbackService {
     );
   }
 
-  async getCounts(companyId: string, expectedTypes: string[] = []) {
+  async getCounts(
+    companyId: string,
+    expectedTypes: string[] = [],
+    /** Only feedback about these people (a manager's team); null for all. */
+    recipientIds: Set<string> | null = null,
+  ) {
+    const scope = recipientIds
+      ? recipientIds.size
+        ? inArray(performanceFeedback.recipientId, [...recipientIds])
+        : sql`false`
+      : undefined;
     // group by type (non-archived)
     const typeRows = await this.db
       .select({
@@ -308,6 +321,7 @@ export class FeedbackService {
         and(
           eq(performanceFeedback.companyId, companyId),
           eq(performanceFeedback.isArchived, false),
+          scope,
         ),
       )
       .groupBy(performanceFeedback.type);
@@ -319,7 +333,7 @@ export class FeedbackService {
         archived: sql<number>`cast(sum(case when ${performanceFeedback.isArchived} = true  then 1 else 0 end) as int)`,
       })
       .from(performanceFeedback)
-      .where(eq(performanceFeedback.companyId, companyId));
+      .where(and(eq(performanceFeedback.companyId, companyId), scope));
 
     // Build byType map
     const byType: Record<string, number> = {};

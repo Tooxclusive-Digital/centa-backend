@@ -22,6 +22,7 @@ import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import type { User } from 'src/common/types/user.type';
 import { BaseController } from 'src/common/interceptor/base.controller';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('performance-goals')
 @UseGuards(JwtAuthGuard)
@@ -29,6 +30,7 @@ export class GoalsController extends BaseController {
   constructor(
     private readonly goalsService: GoalsService,
     private readonly activityService: GoalActivityService,
+    private readonly scope: TeamScopeService,
   ) {
     super();
   }
@@ -41,17 +43,24 @@ export class GoalsController extends BaseController {
 
   @Get()
   @SetMetadata('permissions', ['performance.goals.read'])
-  findAll(@CurrentUser() user: User, @Query('status') status: string) {
-    return this.goalsService.findAll(user.companyId, status);
+  async findAll(@CurrentUser() user: User, @Query('status') status: string) {
+    const rows = await this.goalsService.findAll(user.companyId, status);
+    return this.scope.filter(
+      user,
+      'performance',
+      rows,
+      (row) => row.employeeId,
+    );
   }
 
   @Get('employee/:employeeId')
   @SetMetadata('permissions', ['performance.goals.read'])
-  findAllByEmployeeId(
+  async findAllByEmployeeId(
     @Param('employeeId') employeeId: string,
     @CurrentUser() user: User,
     @Query('status') status?: string,
   ) {
+    await this.scope.assertCanSee(user, 'performance', employeeId);
     return this.goalsService.findAllByEmployeeId(
       user.companyId,
       employeeId,
@@ -61,14 +70,19 @@ export class GoalsController extends BaseController {
 
   @Get(':id')
   @SetMetadata('permissions', ['performance.goals.read'])
-  findOne(@Param('id') id: string, @CurrentUser() user: User) {
-    return this.goalsService.findOne(id, user.companyId, user);
+  async findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    const task = await this.goalsService.findOne(id, user.companyId, user);
+    await this.scope.assertCanSee(user, 'performance', task.employeeId);
+    return task;
   }
 
   @Get('status-counts')
   @SetMetadata('permissions', ['performance.goals.read'])
   async getStatusCounts(@CurrentUser() user: User) {
-    return this.goalsService.getStatusCount(user.companyId);
+    return this.goalsService.getStatusCount(
+      user.companyId,
+      await this.scope.visibleEmployeeIds(user, 'performance'),
+    );
   }
 
   @Get('status-counts/employee/:employeeId')
@@ -77,6 +91,7 @@ export class GoalsController extends BaseController {
     @CurrentUser() user: User,
     @Param('employeeId') employeeId: string,
   ) {
+    await this.scope.assertCanSee(user, 'performance', employeeId);
     return this.goalsService.getStatusCountForEmployee(
       user.companyId,
       employeeId,
@@ -95,8 +110,8 @@ export class GoalsController extends BaseController {
 
   @Patch(':id/publish')
   @SetMetadata('permissions', ['performance.goals.edit'])
-  publish(@Param('id') id: string) {
-    return this.goalsService.publishGoalAndSubGoals(id);
+  publish(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.goalsService.publishGoalAndSubGoals(id, user);
   }
 
   @Delete(':id')

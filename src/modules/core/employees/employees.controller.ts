@@ -28,6 +28,7 @@ import { SearchEmployeesDto } from './dto/search-employees.dto';
 import { CreateEmployeeMultiDetailsDto } from './dto/create-employee-multi-details.dto';
 import { EmployeeProfileDto } from './dto/update-employee-details.dto';
 import { EmployeesBulkImportWriteService } from './employees-bulk-import-write.service';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @UseInterceptors(AuditInterceptor)
 @Controller('employees')
@@ -36,6 +37,7 @@ export class EmployeesController extends BaseController {
     private readonly employeesService: EmployeesService,
     private readonly permissionsService: PermissionsService,
     private readonly employeesBulk: EmployeesBulkImportWriteService,
+    private readonly teamScope: TeamScopeService,
   ) {
     super();
   }
@@ -132,13 +134,18 @@ export class EmployeesController extends BaseController {
   @Get('all/summary')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['employees.read_self'])
-  findAllCompanyEmployeesSummary(
+  // `scope=team`: only you and the people under you (HR still gets everyone).
+  async findAllCompanyEmployeesSummary(
     @CurrentUser() user: User,
     @Query('search') search?: string,
+    @Query('scope') scope?: string,
   ) {
     return this.employeesService.findAllCompanyEmployeesSummary(
       user.companyId,
       search,
+      scope === 'team'
+        ? await this.teamScope.visibleEmployeeIds(user, 'performance')
+        : null,
     );
   }
 

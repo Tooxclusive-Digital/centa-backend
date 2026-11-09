@@ -17,11 +17,15 @@ import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import type { User } from 'src/common/types/user.type';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { GetDashboardAssessmentsDto } from './dto/get-dashboard-assessments.dto';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('performance-assessments')
 @UseGuards(JwtAuthGuard)
 export class AssessmentsController extends BaseController {
-  constructor(private readonly assessmentsService: AssessmentsService) {
+  constructor(
+    private readonly assessmentsService: AssessmentsService,
+    private readonly scope: TeamScopeService,
+  ) {
     super();
   }
 
@@ -48,25 +52,37 @@ export class AssessmentsController extends BaseController {
   }
 
   @Get('dashboard')
-  getDashboard(
+  async getDashboard(
     @CurrentUser() user: User,
     @Query() filters: GetDashboardAssessmentsDto,
   ) {
-    return this.assessmentsService.getAssessmentsForDashboard(
+    const rows = await this.assessmentsService.getAssessmentsForDashboard(
       user.companyId,
       filters,
+    );
+    return this.scope.filter(
+      user,
+      'performance',
+      rows,
+      (row) => row.revieweeId,
     );
   }
 
   @Get('counts')
-  getCounts(@CurrentUser() user: User) {
-    return this.assessmentsService.getCounts(user.companyId);
+  async getCounts(@CurrentUser() user: User) {
+    return this.assessmentsService.getCounts(user.companyId, {
+      revieweeIds: await this.scope.visibleEmployeeIds(user, 'performance'),
+    });
   }
 
   // Get full assessment with related data (self, manager, peer)
   @Get(':id')
   async getById(@Param('id') id: string, @CurrentUser() user: User) {
     const assessment = await this.assessmentsService.getAssessmentById(id);
+    // The reviewer always sees it; otherwise the reviewee must be in your line.
+    if (assessment.reviewerId !== user.id) {
+      await this.scope.assertCanSee(user, 'performance', assessment.revieweeId);
+    }
     return {
       ...assessment,
       // Tells each viewer what they can do; the assessment itself is cached.
@@ -86,7 +102,11 @@ export class AssessmentsController extends BaseController {
 
   @Get('me/self/:employeeId')
   @SetMetadata('permissions', ['performance.reviews.read'])
-  getOwnSelfAssessments(@Param('employeeId') employeeId: string) {
+  async getOwnSelfAssessments(
+    @Param('employeeId') employeeId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.scope.assertCanSee(user, 'performance', employeeId);
     return this.assessmentsService.getAssessmentsForEmployee(employeeId);
   }
 

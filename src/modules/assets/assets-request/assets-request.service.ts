@@ -25,6 +25,7 @@ import { PusherService } from 'src/modules/notification/services/pusher.service'
 import { CacheService } from 'src/common/cache/cache.service';
 import { PushNotificationService } from 'src/modules/notification/services/push-notification.service';
 import { AssetNotificationService } from 'src/modules/notification/services/asset-notification.service';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Injectable()
 export class AssetsRequestService {
@@ -36,7 +37,26 @@ export class AssetsRequestService {
     private readonly cache: CacheService,
     private readonly push: PushNotificationService,
     private readonly assetNotificationService: AssetNotificationService,
+    private readonly scope: TeamScopeService,
   ) {}
+
+  /**
+   * Who may act on a step. A "manager" step belongs to the requester's own
+   * line manager (or the default manager), not to anyone with that role.
+   */
+  private async isStepApprover(
+    user: User | undefined,
+    stepRole: string,
+    companyId: string,
+    employeeId: string | null | undefined,
+  ) {
+    if (!user) return false;
+    if (stepRole !== 'manager') return user.role === stepRole;
+    if (!employeeId) return false;
+    return (
+      (await this.scope.lineManagerUserId(companyId, employeeId)) === user.id
+    );
+  }
 
   private tags(companyId: string) {
     return [
@@ -369,6 +389,7 @@ export class AssetsRequestService {
         approvalStatus: assetRequests.status,
         workflowId: approvalWorkflows.id,
         companyId: assetRequests.companyId,
+        employeeId: assetRequests.employeeId,
       })
       .from(assetRequests)
       .leftJoin(
@@ -413,16 +434,23 @@ export class AssetsRequestService {
       new Set([...(assetSettings.fallbackRoles ?? []), SUPER_ADMIN_ROLE]),
     );
 
-    const enrichedSteps = steps.map((step) => {
-      const isFallback = fallbackRoles.includes(user?.role || '');
-      const isPrimary = user?.role === step.role;
-      return {
-        ...step,
-        fallbackRoles,
-        isUserEligible: isPrimary || isFallback,
-        isFallback: !isPrimary && isFallback,
-      };
-    });
+    const enrichedSteps = await Promise.all(
+      steps.map(async (step) => {
+        const isFallback = fallbackRoles.includes(user?.role || '');
+        const isPrimary = await this.isStepApprover(
+          user,
+          step.role,
+          request.companyId,
+          request.employeeId,
+        );
+        return {
+          ...step,
+          fallbackRoles,
+          isUserEligible: isPrimary || isFallback,
+          isFallback: !isPrimary && isFallback,
+        };
+      }),
+    );
 
     return {
       requestDate: request.requestDate,
@@ -496,7 +524,15 @@ export class AssetsRequestService {
     const actorRole = currentStep.role;
     const isFallback = fallbackRoles.includes(user.role);
     const isSuperAdmin = user.role === 'super_admin';
-    const isActor = isSuperAdmin || user.role === actorRole || isFallback;
+    const isActor =
+      isSuperAdmin ||
+      isFallback ||
+      (await this.isStepApprover(
+        user,
+        actorRole,
+        request.companyId,
+        request.employeeId,
+      ));
 
     if (!isActor && !isFallback) {
       throw new BadRequestException(

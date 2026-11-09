@@ -21,7 +21,18 @@ import {
   jobRoles,
 } from '../schema';
 import { employeeSequences } from './schema/employee-sequences.schema';
-import { eq, and, or, ilike, SQL, sql, ne, gte, lte } from 'drizzle-orm';
+import {
+  eq,
+  and,
+  or,
+  ilike,
+  SQL,
+  sql,
+  ne,
+  gte,
+  lte,
+  inArray,
+} from 'drizzle-orm';
 import type { User } from 'src/common/types/user.type';
 import {
   attendanceRecords,
@@ -832,51 +843,61 @@ export class EmployeesService {
    * matched on first, last or full name, email or employee number.
    * Up to 30 results; with no search, the first 30 by name.
    */
-  async findAllCompanyEmployeesSummary(companyId: string, search?: string) {
+  /** `onlyIds`: limit to these people (a manager's line); not cached. */
+  async findAllCompanyEmployeesSummary(
+    companyId: string,
+    search?: string,
+    onlyIds?: Set<string> | null,
+  ) {
     const q = (search ?? '').trim().toLowerCase();
     const pattern = `%${q}%`;
 
+    const run = async () => {
+      if (onlyIds && onlyIds.size === 0) return [];
+      return this.db
+        .select({
+          id: employees.id,
+          firstName: employees.firstName,
+          lastName: employees.lastName,
+          employeeNumber: employees.employeeNumber,
+          email: employees.email,
+          jobRoleName: jobRoles.title,
+          departmentName: departments.name,
+          avatarUrl: users.avatar,
+        })
+        .from(employees)
+        .leftJoin(jobRoles, eq(employees.jobRoleId, jobRoles.id))
+        .leftJoin(departments, eq(employees.departmentId, departments.id))
+        .leftJoin(users, eq(employees.userId, users.id))
+        .where(
+          and(
+            eq(employees.companyId, companyId),
+            eq(employees.employmentStatus, 'active'),
+            onlyIds ? inArray(employees.id, [...onlyIds]) : undefined,
+            q
+              ? or(
+                  ilike(employees.firstName, pattern),
+                  ilike(employees.lastName, pattern),
+                  ilike(
+                    sql`concat(${employees.firstName}, ' ', ${employees.lastName})`,
+                    pattern,
+                  ),
+                  ilike(employees.email, pattern),
+                  ilike(employees.employeeNumber, pattern),
+                )
+              : undefined,
+          ),
+        )
+        .orderBy(employees.firstName, employees.lastName)
+        .limit(30)
+        .execute();
+    };
+
+    if (onlyIds) return run();
     return this.cacheService.getOrSetVersioned(
       companyId,
       this.kCompany(companyId, 'employees', 'summary', 'v2', q || 'all'),
-      async () => {
-        return this.db
-          .select({
-            id: employees.id,
-            firstName: employees.firstName,
-            lastName: employees.lastName,
-            employeeNumber: employees.employeeNumber,
-            email: employees.email,
-            jobRoleName: jobRoles.title,
-            departmentName: departments.name,
-            avatarUrl: users.avatar,
-          })
-          .from(employees)
-          .leftJoin(jobRoles, eq(employees.jobRoleId, jobRoles.id))
-          .leftJoin(departments, eq(employees.departmentId, departments.id))
-          .leftJoin(users, eq(employees.userId, users.id))
-          .where(
-            and(
-              eq(employees.companyId, companyId),
-              eq(employees.employmentStatus, 'active'),
-              q
-                ? or(
-                    ilike(employees.firstName, pattern),
-                    ilike(employees.lastName, pattern),
-                    ilike(
-                      sql`concat(${employees.firstName}, ' ', ${employees.lastName})`,
-                      pattern,
-                    ),
-                    ilike(employees.email, pattern),
-                    ilike(employees.employeeNumber, pattern),
-                  )
-                : undefined,
-            ),
-          )
-          .orderBy(employees.firstName, employees.lastName)
-          .limit(30)
-          .execute();
-      },
+      run,
       {
         ttlSeconds: 60 * 10,
         tags: ['employees:summary', 'employees:search'],

@@ -16,10 +16,14 @@ import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { AdjustAttendanceDto } from './dto/adjust-attendance.dto';
 import { BaseController } from 'src/common/interceptor/base.controller';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('clock-in-out')
 export class ClockInOutController extends BaseController {
-  constructor(private readonly clockInOutService: ClockInOutService) {
+  constructor(
+    private readonly clockInOutService: ClockInOutService,
+    private readonly scope: TeamScopeService,
+  ) {
     super();
   }
 
@@ -44,6 +48,7 @@ export class ClockInOutController extends BaseController {
     @CurrentUser() user: User,
     @Param('employeeId') employeeId: string, // Optional: if you want to check status for a specific employee
   ) {
+    await this.scope.assertCanSee(user, 'attendance', employeeId);
     return this.clockInOutService.getAttendanceStatus(
       employeeId,
       user.companyId,
@@ -57,17 +62,33 @@ export class ClockInOutController extends BaseController {
     @CurrentUser() user: User,
     @Query('date') date: string, // "YYYY-MM-DD" // "2023-10-10"
   ) {
-    return this.clockInOutService.getDailyDashboardStatsByDate(
+    const data = await this.clockInOutService.getDailyDashboardStatsByDate(
       user.companyId,
       date,
     );
+    const summaryList = await this.scope.filter(
+      user,
+      'attendance',
+      data.summaryList,
+      (row) => row.employeeId,
+    );
+    return { ...data, summaryList };
   }
 
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['attendance.read'])
   @Get('daily-dashboard-stats')
   async getDailyDashboardStats(@CurrentUser() user: User) {
-    return this.clockInOutService.getDailyDashboardStats(user.companyId);
+    const data = await this.clockInOutService.getDailyDashboardStats(
+      user.companyId,
+    );
+    const summaryList = await this.scope.filter(
+      user,
+      'attendance',
+      data.summaryList,
+      (row) => row.employeeId,
+    );
+    return { ...data, summaryList };
   }
 
   @Get('attendance/monthly-stats')

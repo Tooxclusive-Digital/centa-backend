@@ -19,10 +19,14 @@ import type { User } from 'src/common/types/user.type';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { FileParseInterceptor } from 'src/common/interceptor/file-parse.interceptor';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('expenses')
 export class ExpensesController extends BaseController {
-  constructor(private readonly expensesService: ExpensesService) {
+  constructor(
+    private readonly expensesService: ExpensesService,
+    private readonly scope: TeamScopeService,
+  ) {
     super();
   }
 
@@ -47,21 +51,25 @@ export class ExpensesController extends BaseController {
   @Get()
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['expenses.read'])
-  findAll(@CurrentUser() user: User) {
-    return this.expensesService.findAll(user.companyId);
+  async findAll(@CurrentUser() user: User) {
+    const rows = await this.expensesService.findAll(user.companyId);
+    return this.scope.filter(user, 'expenses', rows, (row) => row.employeeId);
   }
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['expenses.read'])
-  findOne(@Param('id') id: string) {
-    return this.expensesService.findOne(id);
+  async findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    const expense = await this.expensesService.findOne(id);
+    await this.scope.assertCanSee(user, 'expenses', expense.employeeId);
+    return expense;
   }
 
   @Get('employee/:id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['expenses.read'])
-  findByEmployee(@Param('id') id: string) {
+  async findByEmployee(@Param('id') id: string, @CurrentUser() user: User) {
+    await this.scope.assertCanSee(user, 'expenses', id);
     return this.expensesService.findAllByEmployeeId(id);
   }
 

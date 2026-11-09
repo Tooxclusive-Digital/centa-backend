@@ -161,7 +161,7 @@ export class GoalNotificationService {
           title: payload.title,
           dueDate: payload.dueDate,
           description: payload.description,
-          url: `${base}/dashboard/performance/goals`,
+          url: `${base}/dashboard/performance/goals/${payload.meta?.goalId ?? ''}`,
         }),
       });
 

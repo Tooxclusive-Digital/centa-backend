@@ -37,6 +37,7 @@ import { assessmentConclusions } from './schema/performance-assessment-conclusio
 import { CacheService } from 'src/common/cache/cache.service';
 import { assessmentSelfSummaries } from './schema/performance-assessment-self-summaries.schema';
 import { alias } from 'drizzle-orm/pg-core';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 type AssessmentCounts = {
   all: number;
@@ -52,6 +53,7 @@ export class AssessmentsService {
     private readonly clockInOutService: ClockInOutService,
     private readonly auditService: AuditService,
     private readonly cache: CacheService,
+    private readonly scope: TeamScopeService,
   ) {}
 
   // ---------------------
@@ -107,8 +109,41 @@ export class AssessmentsService {
         }
         revieweeId = employee.id;
       }
+    }
 
-      reviewerId = user.id;
+    if (!revieweeId) {
+      throw new BadRequestException('Choose who is being reviewed.');
+    }
+    // In your company, and you or someone in your line (HR: anyone).
+    await this.scope.assertCanSee(user, 'performance', revieweeId);
+
+    // -----------------------------
+    // 1b) Who writes it
+    //   self    → the reviewee
+    //   manager → the reviewee's line manager (or the default manager)
+    //   peer    → whoever set it up
+    // -----------------------------
+    if (dto.type === 'self') {
+      const [reviewee] = await this.db
+        .select({ userId: employees.userId })
+        .from(employees)
+        .where(
+          and(
+            eq(employees.id, revieweeId),
+            eq(employees.companyId, user.companyId),
+          ),
+        )
+        .limit(1);
+      if (!reviewee?.userId) {
+        throw new BadRequestException(
+          'This person has no login yet, so they can’t write a self review.',
+        );
+      }
+      reviewerId = reviewee.userId;
+    } else if (dto.type === 'manager') {
+      reviewerId =
+        (await this.scope.lineManagerUserId(user.companyId, revieweeId)) ??
+        user.id;
     }
 
     // -----------------------------
@@ -441,6 +476,7 @@ export class AssessmentsService {
         employee: a.revieweeName,
         departmentName: a.departmentName,
         jobRoleName: a.jobRoleName,
+        revieweeId: a.revieweeId,
         createdAt: a.createdAt,
         submittedAt: a.submittedAt,
         progress: this.calculateProgress(a.status ?? ''),
@@ -456,9 +492,18 @@ export class AssessmentsService {
       cycleId?: string;
       reviewerId?: string;
       departmentId?: string;
+      /** Only reviews of these people (a manager's team); null for all. */
+      revieweeIds?: Set<string> | null;
     },
   ): Promise<AssessmentCounts> {
     const whereBase = [eq(performanceAssessments.companyId, companyId)];
+    if (opts?.revieweeIds) {
+      whereBase.push(
+        opts.revieweeIds.size
+          ? inArray(performanceAssessments.revieweeId, [...opts.revieweeIds])
+          : sql`false`,
+      );
+    }
 
     if (opts?.cycleId) {
       whereBase.push(eq(performanceAssessments.cycleId, opts.cycleId));

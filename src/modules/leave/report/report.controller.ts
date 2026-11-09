@@ -12,10 +12,14 @@ import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { SearchLeaveReportsDto } from './dto/search-leave-report.dto';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('leave-reports')
 export class ReportController extends BaseController {
-  constructor(private readonly reportService: LeaveReportService) {
+  constructor(
+    private readonly reportService: LeaveReportService,
+    private readonly scope: TeamScopeService,
+  ) {
     super();
   }
 
@@ -24,7 +28,12 @@ export class ReportController extends BaseController {
   @SetMetadata('permissions', ['leave.reports'])
   @SetMetadata('roles', ['admin', 'hr', 'super_admin'])
   async getLeaveManagement(@CurrentUser() user: User) {
-    return this.reportService.leaveManagement(user.companyId, 'NG');
+    const data = await this.reportService.leaveManagement(user.companyId, 'NG');
+    const [leaveRequests, leaveBalances] = await Promise.all([
+      this.scope.filter(user, 'leave', data.leaveRequests, (r) => r.employeeId),
+      this.scope.filter(user, 'leave', data.leaveBalances, (r) => r.employeeId),
+    ]);
+    return { ...data, leaveRequests, leaveBalances };
   }
 
   @Get('balances')

@@ -14,13 +14,25 @@ import type { User } from 'src/common/types/user.type';
 import { CreateConclusionDto } from './dto/create-conclusion.dto';
 import { UpdateConclusionDto } from './dto/update-conclusion.dto';
 import { AssessmentConclusionsService } from './conclusions.service';
+import { AssessmentsService } from '../assessments.service';
 import { BaseController } from 'src/common/interceptor/base.controller';
+
+/**
+ * Being the reviewer is what counts, and that comes from the reporting line,
+ * so a line manager may hold any role. The service allows only the reviewer.
+ */
+const WRITE_REVIEW = [
+  'performance.reviews.submit_self',
+  'performance.reviews.submit_manager',
+  'performance.reviews.manage_all',
+];
 
 @Controller('assessments/:assessmentId/conclusion')
 @UseGuards(JwtAuthGuard)
 export class AssessmentConclusionsController extends BaseController {
   constructor(
     private readonly conclusionsService: AssessmentConclusionsService,
+    private readonly assessments: AssessmentsService,
   ) {
     super();
   }
@@ -31,10 +43,7 @@ export class AssessmentConclusionsController extends BaseController {
 
   // Create a conclusion — line manager / HR
   @Post()
-  @SetMetadata('permissions', [
-    'performance.reviews.submit_manager',
-    'performance.reviews.manage_all',
-  ])
+  @SetMetadata('anyPermissions', WRITE_REVIEW)
   create(
     @Param('assessmentId') assessmentId: string,
     @Body() dto: CreateConclusionDto,
@@ -45,10 +54,7 @@ export class AssessmentConclusionsController extends BaseController {
 
   // Update a conclusion
   @Patch()
-  @SetMetadata('permissions', [
-    'performance.reviews.submit_manager',
-    'performance.reviews.manage_all',
-  ])
+  @SetMetadata('anyPermissions', WRITE_REVIEW)
   update(
     @Param('assessmentId') assessmentId: string,
     @Body() dto: UpdateConclusionDto,
@@ -59,12 +65,16 @@ export class AssessmentConclusionsController extends BaseController {
 
   // Get conclusion
   @Get()
-  @SetMetadata('permissions', [
+  @SetMetadata('anyPermissions', [
     'performance.reviews.read',
     'performance.reviews.read_team',
     'performance.reviews.manage_all',
   ])
-  get(@Param('assessmentId') assessmentId: string, @CurrentUser() user: User) {
+  async get(
+    @Param('assessmentId') assessmentId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.assessments.assertCanRead(assessmentId, user);
     return this.conclusionsService.getConclusionByAssessment(
       assessmentId,
       user.companyId,
@@ -77,10 +87,7 @@ export class AssessmentConclusionsController extends BaseController {
 
   // The reviewer completes the review. There is no HR approval step.
   @Post('complete')
-  @SetMetadata('permissions', [
-    'performance.reviews.submit_manager',
-    'performance.reviews.manage_all',
-  ])
+  @SetMetadata('anyPermissions', WRITE_REVIEW)
   complete(
     @Param('assessmentId') assessmentId: string,
     @CurrentUser() user: User,

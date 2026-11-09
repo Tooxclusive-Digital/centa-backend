@@ -119,6 +119,7 @@ export class ApprovalsService {
     return {
       count: items.length,
       escalated: items.filter((item) => item.reason === 'escalated').length,
+      hasTeam,
       relevant:
         items.length > 0 ||
         hasTeam ||

@@ -31,7 +31,7 @@ export class FeedbackController extends BaseController {
 
   // Submit feedback (self, peer, or manager)
   @Post()
-  @SetMetadata('permissions', [
+  @SetMetadata('anyPermissions', [
     'performance.reviews.submit_self',
     'performance.reviews.submit_peer',
     'performance.reviews.submit_manager',
@@ -108,7 +108,7 @@ export class FeedbackController extends BaseController {
 
   // Get feedback visible to the current viewer for a given recipient
   @Get('recipient/:recipientId')
-  @SetMetadata('permissions', [
+  @SetMetadata('anyPermissions', [
     'performance.reviews.read',
     'performance.reviews.read_team',
     'performance.reviews.manage_all',

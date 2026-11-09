@@ -69,8 +69,9 @@ export class LeaveSettingsService {
     return this.getSettingOrDefault(companyId, 'multi_level_approval', false);
   }
 
-  async getApprovalChain(companyId: string): Promise<string[]> {
-    const chain = await this.getSettingOrDefault<string[]>(
+  /** Saved steps: strings, or `{ approver, over }` (see approval-steps.ts). */
+  async getApprovalChain(companyId: string): Promise<unknown[]> {
+    const chain = await this.getSettingOrDefault<unknown[]>(
       companyId,
       'approver_chain',
       ['line_manager', 'hr_manager'],

@@ -43,13 +43,7 @@ export class ReportController extends BaseController {
     @CurrentUser() user: User,
     @Query() filter?: GetGoalReportDto,
   ) {
-    const rows = await this.reportService.getGoalReport(user, filter);
-    return this.scope.filter(
-      user,
-      'performance',
-      rows,
-      (row) => row.employeeId,
-    );
+    return this.reportService.getGoalReport(user, filter);
   }
 
   @Get('feedback-report')
@@ -57,13 +51,7 @@ export class ReportController extends BaseController {
     @CurrentUser() user: User,
     @Query() filter: GetFeedbackReportDto,
   ) {
-    const rows = await this.reportService.getFeedbackReport(user, filter);
-    return this.scope.filter(
-      user,
-      'performance',
-      rows,
-      (row) => row.recipientId,
-    );
+    return this.reportService.getFeedbackReport(user, filter);
   }
 
   @Get('assessment-report')
@@ -71,16 +59,7 @@ export class ReportController extends BaseController {
     @CurrentUser() user: User,
     @Query() filter?: GetAssessmentReportDto,
   ) {
-    const rows = await this.reportService.getAssessmentReportSummary(
-      user,
-      filter,
-    );
-    return this.scope.filter(
-      user,
-      'performance',
-      rows,
-      (row) => row.employeeId,
-    );
+    return this.reportService.getAssessmentReportSummary(user, filter);
   }
 
   @Get('top-employees')
@@ -88,13 +67,7 @@ export class ReportController extends BaseController {
     @CurrentUser() user: User,
     @Query() filter: GetTopEmployeesDto,
   ) {
-    const rows = await this.reportService.getTopEmployees(user, filter);
-    return this.scope.filter(
-      user,
-      'performance',
-      rows,
-      (row) => row.employeeId,
-    );
+    return this.reportService.getTopEmployees(user, filter);
   }
 
   // GENERATE REPORTS

@@ -40,7 +40,10 @@ export class ReportController extends BaseController {
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['leave.reports'])
   async getLeaveBalances(@CurrentUser() user: User): Promise<any> {
-    return this.reportService.listEmployeeLeaveBalances(user.companyId);
+    const rows = await this.reportService.listEmployeeLeaveBalances(
+      user.companyId,
+    );
+    return this.scope.filter(user, 'leave', rows, (row) => row.employeeId);
   }
 
   @Get('requests')
@@ -51,7 +54,11 @@ export class ReportController extends BaseController {
     @Ip() ip: string,
     @Query('status') status?: 'pending' | 'approved' | 'rejected',
   ): Promise<any> {
-    return this.reportService.listLeaveRequests(user.companyId, status);
+    const rows = await this.reportService.listLeaveRequests(
+      user.companyId,
+      status,
+    );
+    return this.scope.filter(user, 'leave', rows, (row) => row.employeeId);
   }
 
   // Pending leave requests
@@ -59,14 +66,28 @@ export class ReportController extends BaseController {
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['leave.reports'])
   async getPendingLeaveRequests(@CurrentUser() user: User): Promise<any> {
-    return this.reportService.pendingApprovalRequests(user.companyId);
+    const rows = await this.reportService.pendingApprovalRequests(
+      user.companyId,
+    );
+    return this.scope.filter(user, 'leave', rows, (row) => row.employeeId);
   }
 
   @Get('balance-report')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['leave.reports'])
-  getLeaveBalanceReport(@CurrentUser() user: User) {
-    return this.reportService.generateLeaveBalanceReport(user.companyId);
+  async getLeaveBalanceReport(@CurrentUser() user: User) {
+    const report = await this.reportService.generateLeaveBalanceReport(
+      user.companyId,
+    );
+    return {
+      ...report,
+      leaveBalances: await this.scope.filter(
+        user,
+        'leave',
+        report.leaveBalances,
+        (row) => row.employeeId,
+      ),
+    };
   }
 
   @Get('utilization-report')

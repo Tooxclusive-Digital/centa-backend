@@ -25,7 +25,8 @@ import { PusherService } from 'src/modules/notification/services/pusher.service'
 import { CacheService } from 'src/common/cache/cache.service';
 import { PushNotificationService } from 'src/modules/notification/services/push-notification.service';
 import { AssetNotificationService } from 'src/modules/notification/services/asset-notification.service';
-import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
+import { normalizeSteps, stepLabel } from 'src/common/approvals/approval-steps';
 
 @Injectable()
 export class AssetsRequestService {
@@ -37,25 +38,27 @@ export class AssetsRequestService {
     private readonly cache: CacheService,
     private readonly push: PushNotificationService,
     private readonly assetNotificationService: AssetNotificationService,
-    private readonly scope: TeamScopeService,
+    private readonly routing: ApprovalRoutingService,
   ) {}
 
-  /**
-   * Who may act on a step. A "manager" step belongs to the requester's own
-   * line manager (or the default manager), not to anyone with that role.
-   */
-  private async isStepApprover(
-    user: User | undefined,
-    stepRole: string,
-    companyId: string,
-    employeeId: string | null | undefined,
+  /** When the current step started waiting: the last approval, else when it was raised. */
+  private async waitingSince(
+    assetRequestId: string,
+    raisedAt: Date | string | null,
   ) {
-    if (!user) return false;
-    if (stepRole !== 'manager') return user.role === stepRole;
-    if (!employeeId) return false;
-    return (
-      (await this.scope.lineManagerUserId(companyId, employeeId)) === user.id
-    );
+    const [last] = await this.db
+      .select({ at: assetApprovals.createdAt })
+      .from(assetApprovals)
+      .where(
+        and(
+          eq(assetApprovals.assetRequestId, assetRequestId),
+          eq(assetApprovals.action, 'approved'),
+        ),
+      )
+      .orderBy(desc(assetApprovals.createdAt))
+      .limit(1)
+      .execute();
+    return last?.at ?? raisedAt;
   }
 
   private tags(companyId: string) {
@@ -69,8 +72,9 @@ export class AssetsRequestService {
     const assetSettings = await this.assetsSettingsService.getAssetSettings(
       user.companyId,
     );
-    const multi = assetSettings.multiLevelApproval;
-    const chain = assetSettings.approverChain || [];
+    // In approval order.
+    const chain = normalizeSteps(assetSettings.approverChain);
+    const multi = assetSettings.multiLevelApproval && chain.length > 0;
 
     let [workflow] = await this.db
       .select()
@@ -107,10 +111,10 @@ export class AssetsRequestService {
 
     if (existingSteps.length === 0) {
       const steps = multi
-        ? chain.reverse().map((role: any, idx: number) => ({
+        ? chain.map((step, idx) => ({
             workflowId,
             sequence: idx + 1,
-            role,
+            role: step.approver,
             minApprovals: 1,
             maxApprovals: 1,
             createdAt: new Date(),
@@ -390,6 +394,7 @@ export class AssetsRequestService {
         workflowId: approvalWorkflows.id,
         companyId: assetRequests.companyId,
         employeeId: assetRequests.employeeId,
+        raisedAt: assetRequests.createdAt,
       })
       .from(assetRequests)
       .leftJoin(
@@ -402,7 +407,7 @@ export class AssetsRequestService {
       .where(eq(assetRequests.id, assetRequestId))
       .execute();
 
-    if (!request) {
+    if (!request || (user && request.companyId !== user.companyId)) {
       throw new NotFoundException(`Asset request not found`);
     }
     if (!request.workflowId) {
@@ -434,20 +439,23 @@ export class AssetsRequestService {
       new Set([...(assetSettings.fallbackRoles ?? []), SUPER_ADMIN_ROLE]),
     );
 
+    const since = await this.waitingSince(assetRequestId, request.raisedAt);
     const enrichedSteps = await Promise.all(
       steps.map(async (step) => {
-        const isFallback = fallbackRoles.includes(user?.role || '');
-        const isPrimary = await this.isStepApprover(
-          user,
-          step.role,
-          request.companyId,
-          request.employeeId,
-        );
+        const acting = user
+          ? await this.routing.canActOnStep(
+              user,
+              { approver: step.role, requesterEmployeeId: request.employeeId },
+              fallbackRoles,
+              since,
+            )
+          : null;
         return {
           ...step,
           fallbackRoles,
-          isUserEligible: isPrimary || isFallback,
-          isFallback: !isPrimary && isFallback,
+          label: stepLabel(step.role),
+          isUserEligible: Boolean(acting),
+          isFallback: acting === 'admin',
         };
       }),
     );
@@ -472,6 +480,7 @@ export class AssetsRequestService {
         approvalStatus: assetRequests.status,
         employeeId: assetRequests.employeeId,
         companyId: assetRequests.companyId,
+        raisedAt: assetRequests.createdAt,
       })
       .from(assetRequests)
       .leftJoin(
@@ -522,23 +531,21 @@ export class AssetsRequestService {
     );
     const fallbackRoles = settings.fallbackRoles || [];
     const actorRole = currentStep.role;
-    const isFallback = fallbackRoles.includes(user.role);
-    const isSuperAdmin = user.role === 'super_admin';
-    const isActor =
-      isSuperAdmin ||
-      isFallback ||
-      (await this.isStepApprover(
-        user,
-        actorRole,
-        request.companyId,
-        request.employeeId,
-      ));
-
-    if (!isActor && !isFallback) {
+    const acting = await this.routing.canActOnStep(
+      user,
+      { approver: actorRole, requesterEmployeeId: request.employeeId },
+      fallbackRoles,
+      await this.waitingSince(assetRequestId, request.raisedAt),
+    );
+    if (!acting) {
       throw new BadRequestException(
-        `You do not have permission to take action on this step. Required: ${actorRole}`,
+        `You do not have permission to take action on this step. Required: ${stepLabel(actorRole)}`,
       );
     }
+    // A fallback approver clears every remaining step. Everyone else clears one.
+    const isFallback =
+      acting === 'admin' &&
+      fallbackRoles.some((role) => this.routing.roleMatches(user.role, role));
 
     // =========================
     // ❌ REJECTED

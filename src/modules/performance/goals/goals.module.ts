@@ -24,5 +24,6 @@ import { CycleService } from '../cycle/cycle.service';
     GoalRolloverCronService,
     CycleService,
   ],
+  exports: [GoalsService],
 })
 export class GoalsModule {}

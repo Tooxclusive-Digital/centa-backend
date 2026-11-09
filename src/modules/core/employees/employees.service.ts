@@ -72,6 +72,7 @@ import { leaveTypes } from 'src/modules/leave/schema/leave-types.schema';
 import { EmployeeProfileDto } from './dto/update-employee-details.dto';
 import { OnboardingService } from 'src/modules/lifecycle/onboarding/onboarding.service';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
+import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
 
 type Section =
   | 'core'
@@ -140,6 +141,7 @@ export class EmployeesService {
     private readonly config: ConfigService,
     private readonly employeeInvitationService: EmployeeInvitationService,
     private readonly cacheService: CacheService,
+    private readonly approvalRouting: ApprovalRoutingService,
     private readonly companySettingsService: CompanySettingsService,
     private readonly permissionService: PermissionsService,
     private readonly leaveBalanceService: LeaveBalanceService,
@@ -1444,6 +1446,11 @@ export class EmployeesService {
       .execute();
 
     await this.cacheService.bumpCompanyVersion(employee.companyId);
+    // Pending leave follows them to the new manager.
+    await this.approvalRouting.reroutePendingLeave(
+      employee.companyId,
+      employeeId,
+    );
     await this.cacheService.invalidateTags([`employee:${employeeId}`]);
 
     return updated;
@@ -1465,6 +1472,10 @@ export class EmployeesService {
       .execute();
 
     await this.cacheService.bumpCompanyVersion(employee.companyId);
+    await this.approvalRouting.reroutePendingLeave(
+      employee.companyId,
+      employeeId,
+    );
     await this.cacheService.invalidateTags([`employee:${employeeId}`]);
 
     return updated;

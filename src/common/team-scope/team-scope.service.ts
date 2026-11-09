@@ -66,6 +66,19 @@ export class TeamScopeService {
     );
   }
 
+  /** Everyone's manager and login, for routing approvals. */
+  allLines(companyId: string): Promise<Line[]> {
+    return this.lines(companyId);
+  }
+
+  async employeeIdOfUser(
+    companyId: string,
+    userId: string,
+  ): Promise<string | null> {
+    const rows = await this.lines(companyId);
+    return rows.find((row) => row.userId === userId)?.id ?? null;
+  }
+
   seesEveryone(user: User, area: ScopeArea) {
     return COMPANY_WIDE[area].includes(user.role as string);
   }

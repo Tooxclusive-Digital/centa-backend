@@ -11,6 +11,7 @@ import { CompanySettingsModule } from './company-settings/company-settings.modul
 import { HolidaysModule } from './modules/leave/holidays/holidays.module';
 import { CacheModule } from './common/cache/cache.module';
 import { TeamScopeModule } from './common/team-scope/team-scope.module';
+import { ApprovalRoutingModule } from 'src/common/approvals/approval-routing.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { TeamScopeModule } from './common/team-scope/team-scope.module';
     LoggerModule,
     CacheModule,
     TeamScopeModule,
+    ApprovalRoutingModule,
     ConfigModule.forRoot({
       isGlobal: true,
       validationSchema: Joi.object({

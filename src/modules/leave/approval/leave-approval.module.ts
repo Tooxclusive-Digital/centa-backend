@@ -13,5 +13,6 @@ import { LeaveAutoApproveCron } from './leave-auto-approve.cron';
     LeaveSettingsService,
     LeaveAutoApproveCron,
   ],
+  exports: [LeaveApprovalService],
 })
 export class LeaveApprovalModule {}

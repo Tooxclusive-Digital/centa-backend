@@ -6,5 +6,6 @@ import { AssetsSettingsService } from '../settings/assets-settings.service';
 @Module({
   controllers: [AssetsRequestController],
   providers: [AssetsRequestService, AssetsSettingsService],
+  exports: [AssetsRequestService],
 })
 export class AssetsRequestModule {}

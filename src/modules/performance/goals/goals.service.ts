@@ -28,6 +28,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { PolicyService } from './goal-policy.service';
 import { GoalNotificationService } from 'src/modules/notification/services/goal-notification.service';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
 
 @Injectable()
 export class GoalsService {
@@ -37,6 +38,7 @@ export class GoalsService {
     private readonly policy: PolicyService,
     private readonly goalNotification: GoalNotificationService,
     private readonly scope: TeamScopeService,
+    private readonly routing: ApprovalRoutingService,
   ) {}
 
   /** HR and admins manage every task. */
@@ -57,6 +59,23 @@ export class GoalsService {
       (await this.scope.lineManagerUserId(user.companyId, employeeId)) ===
       user.id
     );
+  }
+
+  /**
+   * Who decides a task waiting for approval: HR, the owner's line manager,
+   * their stand-in, or (once it has escalated) someone above them.
+   */
+  private async decidesApproval(
+    user: User,
+    employeeId: string,
+    since: Date | string | null,
+  ) {
+    if (this.isHr(user)) return true;
+    const approver = await this.scope.lineManagerUserId(
+      user.companyId,
+      employeeId,
+    );
+    return Boolean(await this.routing.canActFor(user, approver, since));
   }
 
   isHrOrAdmin = (user: User) =>
@@ -1152,6 +1171,7 @@ export class GoalsService {
           id: performanceGoals.id,
           status: performanceGoals.status,
           employeeId: performanceGoals.employeeId, // currently typed string | null
+          assignedAt: performanceGoals.assignedAt,
         })
         .from(performanceGoals)
         .where(
@@ -1173,9 +1193,11 @@ export class GoalsService {
             'Only tasks waiting for approval can be approved.',
           );
         }
-        if (!(await this.managesOwner(user, goal.employeeId))) {
+        if (
+          !(await this.decidesApproval(user, goal.employeeId, goal.assignedAt))
+        ) {
           throw new BadRequestException(
-            'You can only approve tasks for people who report to you.',
+            'Only their line manager or HR can approve this task.',
           );
         }
       }
@@ -1219,6 +1241,7 @@ export class GoalsService {
           status: performanceGoals.status,
           employeeId: performanceGoals.employeeId,
           isArchived: performanceGoals.isArchived,
+          assignedAt: performanceGoals.assignedAt,
         })
         .from(performanceGoals)
         .where(
@@ -1236,9 +1259,12 @@ export class GoalsService {
           'Only pending approval goals can be rejected.',
         );
       }
-      if (!(await this.managesOwner(user, goal.employeeId))) {
+      if (
+        !goal.employeeId ||
+        !(await this.decidesApproval(user, goal.employeeId, goal.assignedAt))
+      ) {
         throw new BadRequestException(
-          'You can only reject tasks for people who report to you.',
+          'Only their line manager or HR can reject this task.',
         );
       }
 

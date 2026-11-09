@@ -21,6 +21,11 @@ import { performanceGoalUpdates } from 'src/modules/performance/goals/schema/per
 import { performanceGoals } from 'src/modules/performance/goals/schema/performance-goals.schema';
 import { ClockInOutService } from 'src/modules/time/clock-in-out/clock-in-out.service';
 import { AttendanceSettingsService } from 'src/modules/time/settings/attendance-settings.service';
+import { ProbationService } from 'src/modules/probation/probation.service';
+
+import { CalibrationService } from 'src/modules/performance/calibration/calibration.service';
+
+import { TeamTasksService, type ManagerTask } from './team-tasks.service';
 
 /** How far ahead the calendar and "coming up" look. */
 const LOOK_AHEAD_DAYS = 30;
@@ -67,6 +72,46 @@ export type ComingUp = {
   years: number | null;
 };
 
+type TeamPerson = {
+  id: string;
+  name: string;
+  email: string | null;
+  avatarUrl: string | null;
+  jobRole: string | null;
+  department: string | null;
+  isDirect: boolean;
+  managerName: string | null;
+  today: { status: string; checkInTime: string | null };
+  tasks: {
+    open: number;
+    overdue: number;
+    waitingApproval: number;
+    progress: number;
+  };
+  review: { id: string; status: string | null } | null;
+  canStartReview: boolean;
+};
+
+type TeamLeaveRow = {
+  id: string;
+  employeeId: string;
+  startDate: string;
+  endDate: string;
+  status: string;
+  leaveType: string;
+  name: string;
+  avatarUrl: string | null;
+};
+
+type ComingUpRow = ComingUp & {
+  probationReview: {
+    status: string;
+    recommendation: string;
+    decisionNote: string | null;
+  } | null;
+  canRecommend: boolean;
+};
+
 /**
  * Everything a manager needs about the people under them, on one page.
  * Always the reporting line: HR see their own team here, not the company.
@@ -78,6 +123,9 @@ export class TeamService {
     private readonly scope: TeamScopeService,
     private readonly clockInOut: ClockInOutService,
     private readonly attendanceSettings: AttendanceSettingsService,
+    private readonly probation: ProbationService,
+    private readonly teamTasks: TeamTasksService,
+    private readonly calibration: CalibrationService,
   ) {}
 
   async overview(user: User) {
@@ -88,9 +136,11 @@ export class TeamService {
     const empty = {
       today,
       cycle: null,
-      people: [],
-      leave: [],
-      comingUp: [] as ComingUp[],
+      people: [] as TeamPerson[],
+      leave: [] as TeamLeaveRow[],
+      comingUp: [] as ComingUpRow[],
+      managerTasks: [] as ManagerTask[],
+      canCalibrate: false,
     };
 
     const me = await this.scope.employeeIdOf(user);
@@ -134,6 +184,11 @@ export class TeamService {
       ...new Set(people.map((person) => person.managerId).filter(Boolean)),
     ] as string[]);
     const until = addDays(today, LOOK_AHEAD_DAYS);
+
+    const [probationState, managerTasks] = await Promise.all([
+      this.probation.latestFor(ids),
+      this.teamTasks.list(user),
+    ]);
 
     const [attendance, tasks, cycle, leave] = await Promise.all([
       this.clockInOut.getDailyDashboardStats(companyId),
@@ -223,7 +278,26 @@ export class TeamService {
           avatarUrl: person?.avatarUrl ?? null,
         };
       }),
-      comingUp: this.comingUp(people, today, until, nameOf),
+      comingUp: this.comingUp(people, today, until, nameOf)
+        // A decision to end stays out of the way while HR offboards them.
+        .filter(
+          (item) =>
+            item.kind !== 'probation' ||
+            probationState.get(item.employeeId)?.status !== 'ended',
+        )
+        .map((item) => ({
+          ...item,
+          probationReview:
+            item.kind === 'probation'
+              ? (probationState.get(item.employeeId) ?? null)
+              : null,
+          // The line manager recommends, whoever else can see them.
+          canRecommend:
+            item.kind === 'probation' &&
+            byId.get(item.employeeId)?.managerId === me,
+        })),
+      managerTasks,
+      canCalibrate: await this.calibration.canCalibrate(user),
     };
   }
 

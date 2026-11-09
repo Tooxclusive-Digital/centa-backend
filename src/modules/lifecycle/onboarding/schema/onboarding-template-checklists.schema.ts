@@ -14,6 +14,7 @@ export const checklistAssigneeEnum = pgEnum('checklist_assignee', [
   'hr',
   'it',
   'finance',
+  'manager',
 ]);
 
 export const checklistStatusEnum = pgEnum('checklist_status', [

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Inject } from '@nestjs/common';
@@ -67,6 +68,14 @@ export class GoalRolloverCronService {
          * CLONE INTO NEW CYCLE
          * ---------------------------------------------------
          */
+        // A team task rolls over as one new team task.
+        const newSharedIds = new Map<string, string>();
+        const sharedIdFor = (old: string) => {
+          const id = newSharedIds.get(old) ?? randomUUID();
+          newSharedIds.set(old, id);
+          return id;
+        };
+
         for (const goal of goals) {
           try {
             await this.db.insert(performanceGoals).values({
@@ -76,6 +85,9 @@ export class GoalRolloverCronService {
               cycleId: lastCycle.id,
               employeeId: goal.employeeId,
               employeeGroupId: goal.employeeGroupId,
+              sharedTaskId: goal.sharedTaskId
+                ? sharedIdFor(goal.sharedTaskId)
+                : null,
               startDate: lastCycle.startDate,
               dueDate: lastCycle.endDate,
               weight: goal.weight,

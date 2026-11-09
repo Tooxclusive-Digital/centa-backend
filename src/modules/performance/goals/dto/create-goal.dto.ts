@@ -5,6 +5,7 @@ import {
   IsNumber,
   ValidateIf,
   IsBoolean,
+  IsIn,
 } from 'class-validator';
 
 export class CreateGoalDto {
@@ -42,6 +43,16 @@ export class CreateGoalDto {
   @IsOptional()
   @IsUUID()
   groupId?: string | null;
+
+  /** The company or team objective this contributes to. */
+  @IsOptional()
+  @IsUUID()
+  objectiveId?: string | null;
+
+  /** For a team: one shared task, or a separate copy for each person. */
+  @IsOptional()
+  @IsIn(['shared', 'copies'])
+  sharing?: 'shared' | 'copies';
 
   @IsOptional()
   @IsUUID()

@@ -20,6 +20,7 @@ import { AdjustAttendanceDto } from './dto/adjust-attendance.dto';
 import { CacheService } from 'src/common/cache/cache.service';
 import { employeeAllowedLocations } from 'src/modules/core/company/schema/employee-allowed-locations.schema';
 import { zonedTimeOn } from '../lib/attendance-days';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 type DayStatus =
   | 'absent'
@@ -46,6 +47,7 @@ export class ClockInOutService {
     private readonly employeeShiftsService: EmployeeShiftsService,
     private readonly reportService: ReportService,
     private readonly cache: CacheService,
+    private readonly scope: TeamScopeService,
   ) {}
 
   /** ---------- small helpers ---------- */
@@ -805,6 +807,20 @@ export class ClockInOutService {
     user: User,
     ip: string,
   ) {
+    const [target] = await this.db
+      .select({ employeeId: attendanceRecords.employeeId })
+      .from(attendanceRecords)
+      .where(
+        and(
+          eq(attendanceRecords.id, attendanceRecordId),
+          eq(attendanceRecords.companyId, user.companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!target) throw new BadRequestException('Attendance record not found.');
+    await this.scope.assertCanSee(user, 'attendance', target.employeeId);
+
     await this.db
       .insert(attendanceAdjustments)
       .values({

@@ -19,6 +19,8 @@ export const termination_checklist_items = pgTable(
     order: integer('order').default(0),
     isAssetReturnStep: boolean('is_asset_return_step').default(false),
     isGlobal: boolean('is_global').default(false),
+    // hr | manager
+    assignee: varchar('assignee', { length: 20 }).notNull().default('hr'),
     companyId: uuid('company_id').references(() => companies.id, {
       onDelete: 'cascade',
     }),

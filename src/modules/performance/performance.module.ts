@@ -8,6 +8,8 @@ import { CalibrationModule } from './calibration/calibration.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { AppraisalsModule } from './appraisals/appraisals.module';
 import { ReportModule } from './report/report.module';
+import { OneOnOnesModule } from './one-on-ones/one-on-ones.module';
+import { ObjectivesModule } from './objectives/objectives.module';
 
 @Module({
   imports: [
@@ -20,6 +22,8 @@ import { ReportModule } from './report/report.module';
     FeedbackModule,
     AppraisalsModule,
     ReportModule,
+    OneOnOnesModule,
+    ObjectivesModule,
   ],
   exports: [
     PerformanceSettingsModule,

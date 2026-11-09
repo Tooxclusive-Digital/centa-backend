@@ -19,6 +19,8 @@ const KIND_NAMES: Record<PendingApproval['kind'], string> = {
   expense: 'expense',
   asset: 'asset request',
   task: 'task',
+  timesheet: 'timesheet correction',
+  probation: 'probation recommendation',
 };
 
 /**

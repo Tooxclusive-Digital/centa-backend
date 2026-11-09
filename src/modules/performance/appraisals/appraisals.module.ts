@@ -5,8 +5,10 @@ import { AppraisalCycleService } from './appraisal-cycle.service';
 import { AutoCreatePerformanceCronService } from './appraisal.cron';
 import { PerformanceSettingsService } from '../performance-settings/performance-settings.service';
 import { AppraisalEntriesService } from './appraisal-entries.service';
+import { AssessmentsModule } from '../assessments/assessments.module';
 
 @Module({
+  imports: [AssessmentsModule],
   controllers: [AppraisalsController],
   providers: [
     AppraisalsService,

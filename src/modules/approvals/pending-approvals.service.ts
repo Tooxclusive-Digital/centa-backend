@@ -21,6 +21,8 @@ import { expenses } from 'src/modules/expenses/schema/expense.schema';
 import { leaveRequests } from 'src/modules/leave/schema/leave-requests.schema';
 import { leaveTypes } from 'src/modules/leave/schema/leave-types.schema';
 import { performanceGoals } from 'src/modules/performance/goals/schema/performance-goals.schema';
+import { probationReviews } from 'src/modules/probation/schema/probation-reviews.schema';
+import { attendanceCorrections } from 'src/modules/time/schema/attendance-corrections.schema';
 
 import type { ApprovalKind } from './dto/approvals.dto';
 
@@ -51,6 +53,9 @@ export type PendingApproval = {
   amount: number | null;
   urgency: string | null;
   receiptUrl: string | null;
+  clockIn: string | null;
+  clockOut: string | null;
+  recommendation: string | null;
   /** When the current step started waiting. */
   since: Date | string | null;
   step: {
@@ -77,6 +82,9 @@ const EMPTY_FACTS = {
   amount: null,
   urgency: null,
   receiptUrl: null,
+  clockIn: null,
+  clockOut: null,
+  recommendation: null,
 };
 
 /** Everything waiting on a decision in a company, across every module. */
@@ -94,6 +102,8 @@ export class PendingApprovalsService {
       this.expenses(companyId),
       this.assets(companyId),
       this.tasks(companyId),
+      this.timesheets(companyId),
+      this.probations(companyId),
     ]);
     return this.withPeople(groups.flat());
   }
@@ -376,6 +386,79 @@ export class PendingApprovalsService {
           }),
         ),
     );
+  }
+
+  private async timesheets(companyId: string): Promise<Draft[]> {
+    const rows = await this.db
+      .select()
+      .from(attendanceCorrections)
+      .where(
+        and(
+          eq(attendanceCorrections.companyId, companyId),
+          eq(attendanceCorrections.status, 'pending'),
+        ),
+      )
+      .execute();
+
+    return Promise.all(
+      rows.map(
+        async (row): Promise<Draft> => ({
+          kind: 'timesheet',
+          id: row.id,
+          employeeId: row.employeeId,
+          title: 'Timesheet correction',
+          detail: row.reason,
+          ...EMPTY_FACTS,
+          startDate: row.workDate,
+          clockIn: row.requestedClockIn?.toISOString() ?? null,
+          clockOut: row.requestedClockOut?.toISOString() ?? null,
+          since: row.createdAt,
+          step: {
+            approver: 'manager',
+            approverUserId: await this.scope.lineManagerUserId(
+              companyId,
+              row.employeeId,
+            ),
+            label: stepLabel('manager'),
+            number: 1,
+            total: 1,
+          },
+        }),
+      ),
+    );
+  }
+
+  private async probations(companyId: string): Promise<Draft[]> {
+    const rows = await this.db
+      .select()
+      .from(probationReviews)
+      .where(
+        and(
+          eq(probationReviews.companyId, companyId),
+          eq(probationReviews.status, 'awaiting_hr'),
+        ),
+      )
+      .execute();
+
+    return rows.map((row) => ({
+      kind: 'probation',
+      id: row.id,
+      employeeId: row.employeeId,
+      title: 'Probation decision',
+      detail: row.managerNote,
+      ...EMPTY_FACTS,
+      startDate: row.probationEndDate,
+      endDate: row.newEndDate,
+      recommendation: row.recommendation,
+      since: row.recommendedAt,
+      step: {
+        approver: 'hr_manager',
+        approverUserId: null,
+        label: stepLabel('hr_manager'),
+        number: 2,
+        total: 2,
+      },
+    }));
   }
 
   /** Pending steps → the one each workflow is currently on. */

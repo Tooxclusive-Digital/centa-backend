@@ -14,5 +14,6 @@ import { OffboardingSeederService } from './offboarding-seeder.service';
     OffboardingConfigService,
     OffboardingSeederService,
   ],
+  exports: [OffboardingService],
 })
 export class OffboardingModule {}

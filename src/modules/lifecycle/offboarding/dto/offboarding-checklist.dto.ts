@@ -1,4 +1,10 @@
-import { IsBoolean, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 
 export class OffboardingChecklistItemDto {
   @IsString()
@@ -12,4 +18,8 @@ export class OffboardingChecklistItemDto {
   @IsOptional()
   @IsBoolean()
   isAssetReturnStep?: boolean;
+
+  @IsOptional()
+  @IsIn(['hr', 'manager'])
+  assignee?: 'hr' | 'manager';
 }

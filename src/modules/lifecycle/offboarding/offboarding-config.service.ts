@@ -301,6 +301,7 @@ export class OffboardingConfigService {
       name: data.name,
       description: data.description ?? null,
       isAssetReturnStep: data.isAssetReturnStep ?? false,
+      assignee: data.assignee ?? 'hr',
     };
 
     const [updated] = await this.db

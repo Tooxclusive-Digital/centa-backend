@@ -249,6 +249,90 @@ export class AssessmentsService {
   }
 
   /**
+   * Creates this cycle's manager review for anyone without one, up to a
+   * limit per run. Needs a current cycle and a default template.
+   */
+  async createDueManagerReviews(companyId: string, limit: number) {
+    const today = new Date().toISOString().slice(0, 10);
+    const [cycle] = await this.db
+      .select({ id: performanceCycles.id })
+      .from(performanceCycles)
+      .where(
+        and(
+          eq(performanceCycles.companyId, companyId),
+          lte(performanceCycles.startDate, today),
+          gte(performanceCycles.endDate, today),
+        ),
+      )
+      .limit(1)
+      .execute();
+    const [template] = await this.db
+      .select({ id: performanceReviewTemplates.id })
+      .from(performanceReviewTemplates)
+      .where(
+        and(
+          eq(performanceReviewTemplates.companyId, companyId),
+          eq(performanceReviewTemplates.isDefault, true),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!cycle || !template) return 0;
+
+    const [staff, existing] = await Promise.all([
+      this.db
+        .select({ id: employees.id, userId: employees.userId })
+        .from(employees)
+        .where(
+          and(
+            eq(employees.companyId, companyId),
+            inArray(employees.employmentStatus, ['active', 'probation']),
+          ),
+        )
+        .execute(),
+      this.db
+        .select({ revieweeId: performanceAssessments.revieweeId })
+        .from(performanceAssessments)
+        .where(
+          and(
+            eq(performanceAssessments.cycleId, cycle.id),
+            eq(performanceAssessments.type, 'manager'),
+          ),
+        )
+        .execute(),
+    ]);
+    const has = new Set(existing.map((row) => row.revieweeId));
+
+    let created = 0;
+    for (const person of staff) {
+      if (created >= limit) break;
+      if (has.has(person.id)) continue;
+      const reviewerId = await this.scope.lineManagerUserId(
+        companyId,
+        person.id,
+      );
+      // Nobody to write it, or it would be their own.
+      if (!reviewerId || reviewerId === person.userId) continue;
+      await this.db
+        .insert(performanceAssessments)
+        .values({
+          companyId,
+          cycleId: cycle.id,
+          templateId: template.id,
+          reviewerId,
+          revieweeId: person.id,
+          type: 'manager',
+          status: 'not_started',
+          createdAt: new Date(),
+        })
+        .execute();
+      created++;
+    }
+    if (created) await this.invalidate(companyId);
+    return created;
+  }
+
+  /**
    * Reads of a review's answers and conclusion: the reviewer, or anyone who
    * may see the person reviewed. The reviewee waits until it's finished.
    */

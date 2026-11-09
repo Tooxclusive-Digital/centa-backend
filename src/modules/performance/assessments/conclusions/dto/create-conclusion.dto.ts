@@ -26,6 +26,11 @@ export class CreateConclusionDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000)
+  scoreAdjustmentReason?: string;
+
+  @IsOptional()
+  @IsString()
   promotionRecommendation?: string;
 
   @IsOptional()

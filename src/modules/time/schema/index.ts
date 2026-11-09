@@ -3,3 +3,4 @@ export * from './employee-shifts.schema';
 export * from './attendance-adjustments.schema';
 export * from './attendance-records.schema';
 export * from './attendance-breaks.schema';
+export * from './attendance-corrections.schema';

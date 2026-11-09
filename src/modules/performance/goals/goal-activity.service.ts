@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { Inject } from '@nestjs/common';
-import { eq, and, desc, sql } from 'drizzle-orm';
+import { eq, and, desc, sql, ne, inArray } from 'drizzle-orm';
 import { AuditService } from 'src/modules/audit/audit.service';
 import type { User } from 'src/common/types/user.type';
 import { performanceGoals } from './schema/performance-goals.schema';
@@ -16,6 +16,7 @@ import { S3StorageService } from 'src/common/aws/s3-storage.service';
 import { UploadGoalAttachmentDto } from './dto/upload-goal-attachment.dto';
 import { UpdateGoalAttachmentDto } from './dto/update-goal-attachment.dto';
 import { GoalNotificationService } from 'src/modules/notification/services/goal-notification.service';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Injectable()
 export class GoalActivityService {
@@ -24,6 +25,7 @@ export class GoalActivityService {
     private readonly auditService: AuditService,
     private readonly s3Service: S3StorageService,
     private readonly goalNotification: GoalNotificationService,
+    private readonly scope: TeamScopeService,
   ) {}
 
   async addProgressUpdate(goalId: string, dto: AddGoalProgressDto, user: User) {
@@ -60,6 +62,8 @@ export class GoalActivityService {
 
     const lastProgress = latestUpdate?.progress ?? 0;
 
+    await this.assertOnTask(goal, user);
+
     // 3. Prevent downgrade or duplicate 100% updates
     if (lastProgress >= 100) {
       throw new BadRequestException('Goal has already been completed');
@@ -89,15 +93,67 @@ export class GoalActivityService {
       })
       .returning();
 
+    // A team task has one progress record, so everyone's copy moves together.
+    const copies = goal.sharedTaskId
+      ? await this.db
+          .select({ id: performanceGoals.id })
+          .from(performanceGoals)
+          .where(
+            and(
+              eq(performanceGoals.sharedTaskId, goal.sharedTaskId),
+              eq(performanceGoals.companyId, companyId),
+              eq(performanceGoals.isArchived, false),
+              ne(performanceGoals.id, goalId),
+            ),
+          )
+      : [];
+    if (copies.length) {
+      await this.db.insert(performanceGoalUpdates).values(
+        copies.map((copy) => ({
+          goalId: copy.id,
+          progress,
+          note,
+          createdAt: new Date(),
+          createdBy: userId,
+        })),
+      );
+    }
+
     if (dto.progress === 100) {
       await this.db
         .update(performanceGoals)
         .set({ status: 'completed', updatedAt: new Date() })
-        .where(eq(performanceGoals.id, goalId))
+        .where(
+          inArray(performanceGoals.id, [
+            goalId,
+            ...copies.map((copy) => copy.id),
+          ]),
+        )
         .returning();
     }
 
     return update;
+  }
+
+  /** The owner, anyone on the same team task, their managers, or HR. */
+  private async assertOnTask(goal: { [key: string]: any }, user: User) {
+    if (goal.sharedTaskId) {
+      const me = await this.scope.employeeIdOf(user);
+      if (me) {
+        const [mine] = await this.db
+          .select({ id: performanceGoals.id })
+          .from(performanceGoals)
+          .where(
+            and(
+              eq(performanceGoals.sharedTaskId, goal.sharedTaskId),
+              eq(performanceGoals.employeeId, me),
+            ),
+          )
+          .limit(1);
+        if (mine) return;
+      }
+    }
+    await this.scope.assertCanSee(user, 'performance', goal.employeeId);
   }
 
   async getLatestProgressValue(
@@ -182,6 +238,8 @@ export class GoalActivityService {
     if (!goal) {
       throw new BadRequestException('Goal not found');
     }
+
+    await this.assertOnTask(goal, user);
 
     await this.db
       .insert(goalComments)
@@ -296,6 +354,21 @@ export class GoalActivityService {
   ) {
     const { id: userId, companyId } = user;
     const { file, comment } = dto;
+
+    const [task] = await this.db
+      .select({
+        employeeId: performanceGoals.employeeId,
+        sharedTaskId: performanceGoals.sharedTaskId,
+      })
+      .from(performanceGoals)
+      .where(
+        and(
+          eq(performanceGoals.id, goalId),
+          eq(performanceGoals.companyId, companyId),
+        ),
+      );
+    if (!task) throw new BadRequestException('Goal not found');
+    await this.assertOnTask(task, user);
 
     // 1. Get or create "Goal Attachments" folder
     const folderName = 'Goal Attachments';

@@ -9,3 +9,4 @@ export * from '../modules/recruitment/schema/index';
 export * from '../modules/performance/schema/index';
 export * from '../modules/platform-admin/schema';
 export * from '../common/approvals/schema/approval-delegations.schema';
+export * from '../modules/probation/schema/probation-reviews.schema';

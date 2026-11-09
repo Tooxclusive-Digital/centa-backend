@@ -9,6 +9,10 @@ import {
   goalApprovalRequestHtml,
 } from '../templates/goal.html';
 import { fromHeader } from '../templates/_layout';
+import {
+  managerDigestHtml,
+  type ManagerDigest,
+} from '../templates/manager-digest.html';
 
 export interface GoalCheckinPayload {
   toEmail: string;
@@ -145,6 +149,16 @@ export class GoalNotificationService {
       // Rethrow so the queue retries rate-limited/transient failures.
       throw error;
     }
+  }
+
+  async sendManagerDigest(toEmail: string, digest: ManagerDigest) {
+    const { error } = await this.resend.client.emails.send({
+      to: toEmail,
+      from: fromHeader('CentaHR', 'noreply@centahr.com'),
+      subject: 'Your week ahead',
+      html: managerDigestHtml(digest),
+    });
+    if (error) throw error;
   }
 
   async sendGoalApprovalRequest(payload: GoalApprovalRequestPayload) {

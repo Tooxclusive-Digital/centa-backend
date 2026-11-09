@@ -87,8 +87,8 @@ export class ExpensesController extends BaseController {
   @Get(':id/approval-status')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['expenses.read'])
-  getApprovalStatus(@Param('id') id: string) {
-    return this.expensesService.checkApprovalStatus(id);
+  getApprovalStatus(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.expensesService.checkApprovalStatus(id, user);
   }
 
   @Patch(':id/approve')

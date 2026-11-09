@@ -64,8 +64,8 @@ export class AssetsRequestController extends BaseController {
   @Get(':id/approval-status')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['assets.request.read'])
-  getApprovalStatus(@Param('id') id: string) {
-    return this.assetsRequestService.checkApprovalStatus(id);
+  getApprovalStatus(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.assetsRequestService.checkApprovalStatus(id, user);
   }
 
   @Patch(':id/approve')

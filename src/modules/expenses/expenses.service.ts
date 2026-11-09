@@ -29,7 +29,8 @@ import { S3StorageService } from 'src/common/aws/s3-storage.service';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
 import { CacheService } from 'src/common/cache/cache.service';
 import { PushNotificationService } from '../notification/services/push-notification.service';
-import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
+import { stepLabel, stepsFor } from 'src/common/approvals/approval-steps';
 
 @Injectable()
 export class ExpensesService {
@@ -42,25 +43,27 @@ export class ExpensesService {
     private readonly pusher: PusherService,
     private readonly cache: CacheService,
     private readonly push: PushNotificationService,
-    private readonly scope: TeamScopeService,
+    private readonly routing: ApprovalRoutingService,
   ) {}
 
-  /**
-   * Who may act on a step. A "manager" step belongs to the requester's own
-   * line manager (or the default manager), not to anyone with that role.
-   */
-  private async isStepApprover(
-    user: User | undefined,
-    stepRole: string,
-    companyId: string,
-    employeeId: string | null | undefined,
+  /** When the current step started waiting: the last approval, else when it was raised. */
+  private async waitingSince(
+    expenseId: string,
+    raisedAt: Date | string | null,
   ) {
-    if (!user) return false;
-    if (stepRole !== 'manager') return user.role === stepRole;
-    if (!employeeId) return false;
-    return (
-      (await this.scope.lineManagerUserId(companyId, employeeId)) === user.id
-    );
+    const [last] = await this.db
+      .select({ at: expenseApprovals.createdAt })
+      .from(expenseApprovals)
+      .where(
+        and(
+          eq(expenseApprovals.expenseId, expenseId),
+          eq(expenseApprovals.action, 'approved'),
+        ),
+      )
+      .orderBy(desc(expenseApprovals.createdAt))
+      .limit(1)
+      .execute();
+    return last?.at ?? raisedAt;
   }
 
   /** Tags used for Redis tag invalidation (optional, additive to versioning) */
@@ -121,8 +124,14 @@ export class ExpensesService {
   async handleExpenseApprovalFlow(expenseId: string, user: User) {
     const expenseSettings =
       await this.expenseSettingsService.getExpenseSettings(user.companyId);
-    const multi = expenseSettings.multiLevelApproval;
-    const chain = expenseSettings.approverChain || [];
+    const [{ amount }] = await this.db
+      .select({ amount: expenses.amount })
+      .from(expenses)
+      .where(eq(expenses.id, expenseId))
+      .execute();
+    // In approval order, skipping steps this amount doesn't reach.
+    const chain = stepsFor(expenseSettings.approverChain, Number(amount));
+    const multi = expenseSettings.multiLevelApproval && chain.length > 0;
 
     let [workflow] = await this.db
       .select()
@@ -159,10 +168,10 @@ export class ExpensesService {
 
     if (existingSteps.length === 0) {
       const steps = multi
-        ? chain.reverse().map((role: any, idx: number) => ({
+        ? chain.map((step, idx) => ({
             workflowId,
             sequence: idx + 1,
-            role,
+            role: step.approver,
             minApprovals: 1,
             maxApprovals: 1,
             createdAt: new Date(),
@@ -480,6 +489,7 @@ export class ExpensesService {
         workflowId: approvalWorkflows.id,
         companyId: expenses.companyId,
         employeeId: expenses.employeeId,
+        raisedAt: expenses.createdAt,
       })
       .from(expenses)
       .leftJoin(
@@ -492,7 +502,7 @@ export class ExpensesService {
       .where(eq(expenses.id, expenseId))
       .execute();
 
-    if (!expense) {
+    if (!expense || (user && expense.companyId !== user.companyId)) {
       throw new NotFoundException(`Expense with ID ${expenseId} not found`);
     }
 
@@ -522,20 +532,26 @@ export class ExpensesService {
     const fallbackRoles = expenseSettings.fallbackRoles || [];
 
     // 4. Enrich steps with fallback eligibility
+    const since = await this.waitingSince(expenseId, expense.raisedAt);
     const enrichedSteps = await Promise.all(
       steps.map(async (step) => {
-        const isFallback = fallbackRoles.includes(user?.role || '');
-        const isPrimary = await this.isStepApprover(
-          user,
-          step.role,
-          expense.companyId,
-          expense.employeeId,
-        );
+        const acting = user
+          ? await this.routing.canActOnStep(
+              user,
+              {
+                approver: step.role,
+                requesterEmployeeId: expense.employeeId,
+              },
+              fallbackRoles,
+              since,
+            )
+          : null;
         return {
           ...step,
           fallbackRoles,
-          isUserEligible: isPrimary || isFallback,
-          isFallback: !isPrimary && isFallback,
+          label: stepLabel(step.role),
+          isUserEligible: Boolean(acting),
+          isFallback: acting === 'admin',
         };
       }),
     );
@@ -560,6 +576,7 @@ export class ExpensesService {
         approvalStatus: expenses.status,
         employeeId: expenses.employeeId,
         companyId: expenses.companyId,
+        raisedAt: expenses.createdAt,
       })
       .from(expenses)
       .leftJoin(
@@ -609,19 +626,21 @@ export class ExpensesService {
     );
     const fallbackRoles = settings.fallbackRoles || [];
     const actorRole = currentStep.role;
-    const isFallback = fallbackRoles.includes(user.role);
-    const isActor = await this.isStepApprover(
+    const acting = await this.routing.canActOnStep(
       user,
-      actorRole,
-      expense.companyId,
-      expense.employeeId,
+      { approver: actorRole, requesterEmployeeId: expense.employeeId },
+      fallbackRoles,
+      await this.waitingSince(expenseId, expense.raisedAt),
     );
-
-    if (!isActor && !isFallback) {
+    if (!acting) {
       throw new BadRequestException(
-        `You do not have permission to take action on this step. Required: ${actorRole}`,
+        `You do not have permission to take action on this step. Required: ${stepLabel(actorRole)}`,
       );
     }
+    // A fallback approver clears every remaining step. Everyone else clears one.
+    const isFallback =
+      acting === 'admin' &&
+      fallbackRoles.some((role) => this.routing.roleMatches(user.role, role));
 
     if (action === 'rejected') {
       await this.db

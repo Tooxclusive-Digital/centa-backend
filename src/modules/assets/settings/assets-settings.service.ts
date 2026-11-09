@@ -40,8 +40,8 @@ export class AssetsSettingsService {
       keys,
     );
 
-    const parseMaybeJsonArray = (val: unknown): string[] => {
-      if (Array.isArray(val)) return val as string[];
+    const parseMaybeJsonArray = (val: unknown): any[] => {
+      if (Array.isArray(val)) return val as any[];
       if (typeof val === 'string' && val.trim().length) {
         try {
           const parsed = JSON.parse(val);

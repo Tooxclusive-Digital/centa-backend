@@ -25,10 +25,43 @@ import { feedbackQuestions } from '../feedback/schema/performance-feedback-quest
 
 import { performanceAssessments } from '../assessments/schema/performance-assessments.schema';
 import { assessmentConclusions } from '../assessments/schema/performance-assessment-conclusions.schema';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Injectable()
 export class ReportService {
-  constructor(@Inject(DRIZZLE) private readonly db: db) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly scope: TeamScopeService,
+  ) {}
+
+  // The screens and every CSV/PDF read these, so all are limited to your line.
+
+  async getGoalReport(user: User, filters?: GetGoalReportDto) {
+    const rows = await this.goalReportRows(user, filters);
+    return this.scope.filter(user, 'performance', rows, (r) => r.employeeId);
+  }
+
+  async getFeedbackReport(
+    user: User,
+    filters: GetFeedbackReportDto,
+    period?: { from: Date; to: Date },
+  ) {
+    const rows = await this.feedbackReportRows(user, filters, period);
+    return this.scope.filter(user, 'performance', rows, (r) => r.recipientId);
+  }
+
+  async getAssessmentReportSummary(
+    user: User,
+    filters?: GetAssessmentReportDto,
+  ) {
+    const rows = await this.assessmentReportRows(user, filters);
+    return this.scope.filter(user, 'performance', rows, (r) => r.employeeId);
+  }
+
+  async getTopEmployees(user: User, filter: GetTopEmployeesDto) {
+    const rows = await this.topEmployeeRows(user, filter);
+    return this.scope.filter(user, 'performance', rows, (r) => r.employeeId);
+  }
 
   /**
    * Filters for reports & dashboards
@@ -64,7 +97,7 @@ export class ReportService {
   /**
    * Goals report (Performance cycle)
    */
-  async getGoalReport(user: User, filters?: GetGoalReportDto) {
+  private async goalReportRows(user: User, filters?: GetGoalReportDto) {
     const { cycleId, employeeId, departmentId, status, minimumWeight } =
       filters || {};
 
@@ -132,7 +165,7 @@ export class ReportService {
   /**
    * Feedback report (Peer / Manager / Self)
    */
-  async getFeedbackReport(
+  private async feedbackReportRows(
     user: User,
     filters: GetFeedbackReportDto,
     period?: { from: Date; to: Date },
@@ -214,7 +247,7 @@ export class ReportService {
   /**
    * Assessment report summary (Performance cycle)
    */
-  async getAssessmentReportSummary(
+  private async assessmentReportRows(
     user: User,
     filters?: GetAssessmentReportDto,
   ) {
@@ -297,7 +330,7 @@ export class ReportService {
   /**
    * Top employees (Performance cycle only now)
    */
-  async getTopEmployees(user: User, filter: GetTopEmployeesDto) {
+  private async topEmployeeRows(user: User, filter: GetTopEmployeesDto) {
     const { departmentId, jobRoleId } = filter;
 
     // Latest active performance cycle

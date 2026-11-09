@@ -21,6 +21,7 @@ import { PushNotificationService } from 'src/modules/notification/services/push-
 import { LeaveNotificationService } from 'src/modules/notification/services/leave-notification.service';
 import { companies, employees } from 'src/drizzle/schema';
 import { leaveTypes } from '../schema/leave-types.schema';
+import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
 
 @Injectable()
 export class LeaveApprovalService {
@@ -35,6 +36,7 @@ export class LeaveApprovalService {
     private readonly cache: CacheService,
     private readonly push: PushNotificationService,
     private readonly leaveNotificationService: LeaveNotificationService,
+    private readonly routing: ApprovalRoutingService,
   ) {}
 
   /** cache tags used for this domain (lets CacheService pick TTL centrally) */
@@ -79,21 +81,24 @@ export class LeaveApprovalService {
     user: User,
     ip: string,
   ) {
-    const isMultiLevel = await this.leaveSettingsService.isMultiLevelApproval(
-      user.companyId,
-    );
-
     const leaveRequest = await this.findOneById(leaveRequestId, user.companyId);
 
-    // Basic authorization checks (single-level legacy)
-    // Note: In multi-level, approverId might not equal the current level approver.
-    // We'll enforce proper multi-level authorization below.
-    if (!isMultiLevel) {
-      if (leaveRequest.approverId !== user.id && user.role !== 'super_admin') {
-        throw new BadRequestException(
-          'You are not authorized to approve this request',
-        );
-      }
+    // The request's own chain decides, so changing the setting doesn't strand it.
+    const isMultiLevel =
+      Array.isArray(leaveRequest.approvalChain) &&
+      leaveRequest.approvalChain.length > 0;
+
+    if (
+      !isMultiLevel &&
+      !(await this.routing.canActFor(
+        user,
+        leaveRequest.approverId,
+        leaveRequest.requestedAt,
+      ))
+    ) {
+      throw new BadRequestException(
+        'You are not authorized to approve this request',
+      );
     }
 
     if (leaveRequest.status !== 'pending') {
@@ -129,10 +134,15 @@ export class LeaveApprovalService {
 
       const currentApprover = approvalChain[currentIndex];
 
-      // Authorization: must be the current pending approver (unless super_admin)
+      // The current approver, their stand-in, or escalation.
+      const waitingSince =
+        approvalChain[currentIndex - 1]?.actionedAt ?? leaveRequest.requestedAt;
       if (
-        currentApprover.approverId !== user.id &&
-        user.role !== 'super_admin'
+        !(await this.routing.canActFor(
+          user,
+          currentApprover.approverId,
+          waitingSince,
+        ))
       ) {
         throw new BadRequestException(
           'You are not authorized to approve this request.',
@@ -531,11 +541,11 @@ export class LeaveApprovalService {
       throw new BadRequestException('Leave request is not pending.');
     }
 
-    const isMultiLevel = await this.leaveSettingsService.isMultiLevelApproval(
-      user.companyId,
-    );
+    const isMultiLevel =
+      Array.isArray(leaveRequest.approvalChain) &&
+      leaveRequest.approvalChain.length > 0;
 
-    if (isMultiLevel && leaveRequest.approvalChain) {
+    if (isMultiLevel) {
       const approvalChain: Array<{
         approverId: string;
         status: string;
@@ -548,7 +558,16 @@ export class LeaveApprovalService {
       );
       if (!currentApprover)
         throw new BadRequestException('No pending approver found.');
-      if (currentApprover.approverId !== user.id) {
+      const currentIndex = approvalChain.indexOf(currentApprover);
+      const waitingSince =
+        approvalChain[currentIndex - 1]?.actionedAt ?? leaveRequest.requestedAt;
+      if (
+        !(await this.routing.canActFor(
+          user,
+          currentApprover.approverId,
+          waitingSince,
+        ))
+      ) {
         throw new BadRequestException(
           'You are not authorized to reject this request.',
         );
@@ -626,6 +645,18 @@ export class LeaveApprovalService {
       return updatedLeaveRequest;
     } else {
       // Single-level rejection
+      if (
+        !(await this.routing.canActFor(
+          user,
+          leaveRequest.approverId,
+          leaveRequest.requestedAt,
+        ))
+      ) {
+        throw new BadRequestException(
+          'You are not authorized to reject this request.',
+        );
+      }
+
       const updatedLeaveRequest = await this.db
         .update(leaveRequests)
         .set({

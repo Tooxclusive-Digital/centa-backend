@@ -66,6 +66,9 @@ export class CommentService {
   ) {
     // ensure announcement exists + get companyId (for version bump)
     const companyId = await this.getCompanyIdForAnnouncement(announcementId);
+    if (companyId !== user.companyId) {
+      throw new BadRequestException('Announcement not found');
+    }
 
     const [newComment] = await this.db
       .insert(announcementComments)
@@ -183,6 +186,9 @@ export class CommentService {
 
   async deleteComment(commentId: string, user: User) {
     const { companyId } = await this.getCompanyIdForComment(commentId);
+    if (companyId !== user.companyId) {
+      throw new BadRequestException('Comment not found');
+    }
 
     // Ensure the comment belongs to the user
     const [comment] = await this.db
@@ -222,9 +228,10 @@ export class CommentService {
   // Reactions on Comments
   async toggleCommentReaction(
     commentId: string,
-    userId: string,
+    user: User,
     reactionType: string,
   ) {
+    const userId = user.id;
     const validReactions = [
       'like',
       'love',
@@ -239,6 +246,9 @@ export class CommentService {
     }
 
     const { companyId } = await this.getCompanyIdForComment(commentId);
+    if (companyId !== user.companyId) {
+      throw new BadRequestException('Comment not found');
+    }
 
     // toggle
     const [existingReaction] = await this.db

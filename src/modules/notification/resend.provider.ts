@@ -12,9 +12,7 @@ export class ResendProvider {
 
   constructor(private config: ConfigService) {
     const real = new Resend(this.config.get<string>('RESEND_API_KEY'));
-    this.redirectTo = this.config
-      .get<string>('EMAIL_TEST_REDIRECT')
-      ?.trim();
+    this.redirectTo = this.config.get<string>('EMAIL_TEST_REDIRECT')?.trim();
 
     this.client = this.redirectTo ? this.wrap(real, this.redirectTo) : real;
 

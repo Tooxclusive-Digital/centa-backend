@@ -30,8 +30,11 @@ export class NewsletterEmailService {
   ) {
     if (!recipients?.length) return;
 
-    const ctaUrl = this.config.get<string>('CLIENT_URL') || 'https://centahr.com';
-    const unsubscribeBase = this.config.get<string>('NEWSLETTER_UNSUBSCRIBE_URL');
+    const ctaUrl =
+      this.config.get<string>('CLIENT_URL') || 'https://centahr.com';
+    const unsubscribeBase = this.config.get<string>(
+      'NEWSLETTER_UNSUBSCRIBE_URL',
+    );
 
     const messages = recipients.map((r) => {
       const unsubscribeUrl = unsubscribeBase

@@ -35,7 +35,11 @@ export class PlatformFilingService {
    *      non-zero amount (you cannot file something never computed)
    *   3. no filing may already exist for that combination (no double-filing)
    */
-  async recordFiling(dto: RecordFilingDto, admin: PlatformAdminUser, ip?: string) {
+  async recordFiling(
+    dto: RecordFilingDto,
+    admin: PlatformAdminUser,
+    ip?: string,
+  ) {
     const [company] = await this.db
       .select({ id: companies.id, name: companies.name })
       .from(companies)
@@ -80,7 +84,9 @@ export class PlatformFilingService {
       );
     }
 
-    const submittedAt = dto.submittedAt ? new Date(dto.submittedAt) : new Date();
+    const submittedAt = dto.submittedAt
+      ? new Date(dto.submittedAt)
+      : new Date();
 
     // payroll_id is NOT NULL on tax_filings, so the filing is anchored to a
     // representative payroll row for the period.

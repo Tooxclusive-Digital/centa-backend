@@ -18,7 +18,7 @@ import { EmployeeOnboardingInputDto } from './dto/employee-onboarding-input.dto'
 
 @Controller('onboarding')
 @UseGuards(JwtAuthGuard)
-@SetMetadata('permission', ['employees.manage'])
+@SetMetadata('permissions', ['employees.manage'])
 export class OnboardingController extends BaseController {
   constructor(
     private readonly onboardingService: OnboardingService,

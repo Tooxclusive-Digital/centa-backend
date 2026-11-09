@@ -25,7 +25,7 @@ export class OffCycleController extends BaseController {
 
   @Post('')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.off_cycle.manage'])
+  @SetMetadata('permissions', ['payroll.off_cycle.manage'])
   create(
     @Body() createOffCycleDto: CreateOffCycleDto,
     @CurrentUser() user: User,
@@ -35,7 +35,7 @@ export class OffCycleController extends BaseController {
 
   @Get()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.off_cycle.read'])
+  @SetMetadata('permissions', ['payroll.off_cycle.read'])
   findAll(
     @CurrentUser() user: User,
     @Param('payrollDate') payrollDate: string, // Assuming employeeId is passed as a URL parameter
@@ -45,7 +45,7 @@ export class OffCycleController extends BaseController {
 
   @Post('run-off-cycle/:runId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.off_cycle.manage'])
+  @SetMetadata('permissions', ['payroll.off_cycle.manage'])
   runOffCycle(
     @Body() dto: PayrollRunDto,
     @CurrentUser() user: User,
@@ -73,7 +73,7 @@ export class OffCycleController extends BaseController {
 
   @Delete(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.off_cycle.manage'])
+  @SetMetadata('permissions', ['payroll.off_cycle.manage'])
   remove(@Param('id') id: string, @CurrentUser() user: User) {
     return this.offCycleService.remove(id, user);
   }

@@ -365,11 +365,13 @@ export class UserService {
   }
 
   async UpdateUserProfile(user_id: string, dto: UpdateProfileDto) {
-    const userAvatar = await this.awsService.uploadImageToS3(
-      dto.email,
-      'avatar',
-      dto.avatar,
-    );
+    // Only a newly picked image arrives as a data URL. Anything else is the
+    // current avatar's link sent back with the form, which must not be
+    // uploaded: it would be written over the picture as junk bytes.
+    const userAvatar =
+      typeof dto.avatar === 'string' && dto.avatar.startsWith('data:image')
+        ? await this.awsService.uploadImageToS3(dto.email, 'avatar', dto.avatar)
+        : undefined;
 
     return await this.db.transaction(async (tx) => {
       // 1) update users
@@ -378,7 +380,7 @@ export class UserService {
         .set({
           firstName: dto.first_name,
           lastName: dto.last_name,
-          avatar: userAvatar,
+          ...(userAvatar ? { avatar: userAvatar } : {}),
         })
         .where(eq(users.id, user_id))
         .returning({

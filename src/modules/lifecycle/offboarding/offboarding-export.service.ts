@@ -152,7 +152,10 @@ export class OffboardingExportService {
     if (months < 1) return 'Under 1 month';
     const y = Math.floor(months / 12);
     const m = months % 12;
-    return [y ? `${y} year${y > 1 ? 's' : ''}` : '', m ? `${m} month${m > 1 ? 's' : ''}` : '']
+    return [
+      y ? `${y} year${y > 1 ? 's' : ''}` : '',
+      m ? `${m} month${m > 1 ? 's' : ''}` : '',
+    ]
       .filter(Boolean)
       .join(' ');
   }
@@ -256,7 +259,10 @@ export class OffboardingExportService {
       })
       .from(payroll)
       .where(
-        and(eq(payroll.employeeId, employeeId), eq(payroll.companyId, companyId)),
+        and(
+          eq(payroll.employeeId, employeeId),
+          eq(payroll.companyId, companyId),
+        ),
       )
       .orderBy(asc(payroll.payrollMonth));
 
@@ -267,9 +273,19 @@ export class OffboardingExportService {
       { header: 'Basic', key: 'basic', width: 14, style: { numFmt: MONEY } },
       { header: 'Gross', key: 'gross', width: 14, style: { numFmt: MONEY } },
       { header: 'PAYE', key: 'paye', width: 14, style: { numFmt: MONEY } },
-      { header: 'Pension', key: 'pension', width: 14, style: { numFmt: MONEY } },
+      {
+        header: 'Pension',
+        key: 'pension',
+        width: 14,
+        style: { numFmt: MONEY },
+      },
       { header: 'NHF', key: 'nhf', width: 14, style: { numFmt: MONEY } },
-      { header: 'Deductions', key: 'deductions', width: 14, style: { numFmt: MONEY } },
+      {
+        header: 'Deductions',
+        key: 'deductions',
+        width: 14,
+        style: { numFmt: MONEY },
+      },
       { header: 'Net pay', key: 'net', width: 14, style: { numFmt: MONEY } },
       { header: 'Payment status', key: 'paymentStatus', width: 16 },
     ];
@@ -353,8 +369,18 @@ export class OffboardingExportService {
       { header: 'Month', key: 'payrollMonth', width: 12 },
       { header: 'Gross', key: 'gross', width: 14, style: { numFmt: MONEY } },
       { header: 'PAYE', key: 'paye', width: 14, style: { numFmt: MONEY } },
-      { header: 'Pension (employee)', key: 'pension', width: 18, style: { numFmt: MONEY } },
-      { header: 'Pension (employer)', key: 'employerPension', width: 18, style: { numFmt: MONEY } },
+      {
+        header: 'Pension (employee)',
+        key: 'pension',
+        width: 18,
+        style: { numFmt: MONEY },
+      },
+      {
+        header: 'Pension (employer)',
+        key: 'employerPension',
+        width: 18,
+        style: { numFmt: MONEY },
+      },
       { header: 'NHF', key: 'nhf', width: 14, style: { numFmt: MONEY } },
     ];
 
@@ -392,9 +418,17 @@ export class OffboardingExportService {
 
       const relevant = filings.filter((f) => months.has(f.payrollMonth));
       sheet.addRow({});
-      const header = sheet.addRow({ year: 'Company filings covering these months' });
+      const header = sheet.addRow({
+        year: 'Company filings covering these months',
+      });
       header.font = { bold: true };
-      sheet.addRow({ year: 'Month', payrollMonth: 'Type', gross: 'Reference', paye: 'Status', pension: 'Submitted' });
+      sheet.addRow({
+        year: 'Month',
+        payrollMonth: 'Type',
+        gross: 'Reference',
+        paye: 'Status',
+        pension: 'Submitted',
+      });
       if (relevant.length) {
         for (const f of relevant) {
           sheet.addRow({
@@ -598,14 +632,18 @@ export class OffboardingExportService {
     wb.creator = 'Centa HR';
     wb.created = new Date();
 
-    const wanted = new Set<RecordSection>(sections.length ? sections : ['summary']);
+    const wanted = new Set<RecordSection>(
+      sections.length ? sections : ['summary'],
+    );
     wanted.add('summary');
 
     await this.addSummary(wb, employeeId, companyId);
     if (wanted.has('pay')) await this.addPay(wb, employeeId, companyId);
-    if (wanted.has('statutory')) await this.addStatutory(wb, employeeId, companyId);
+    if (wanted.has('statutory'))
+      await this.addStatutory(wb, employeeId, companyId);
     if (wanted.has('leave')) await this.addLeave(wb, employeeId, companyId);
-    if (wanted.has('offboarding')) await this.addOffboarding(wb, employeeId, companyId);
+    if (wanted.has('offboarding'))
+      await this.addOffboarding(wb, employeeId, companyId);
 
     const fullName = `${person.firstName} ${person.lastName}`.trim();
     const safeName = fullName.replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase();

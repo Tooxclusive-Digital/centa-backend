@@ -29,7 +29,7 @@ import {
 
 @Controller('offboarding')
 @UseGuards(JwtAuthGuard)
-@SetMetadata('permission', ['employees.manage'])
+@SetMetadata('permissions', ['employees.manage'])
 export class OffboardingController extends BaseController {
   constructor(
     private readonly offboardingService: OffboardingService,

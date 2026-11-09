@@ -131,7 +131,10 @@ async function main() {
       order by o.payroll_month, o.company_name, o.tax_type
     `);
 
-    const { rows: existing } = await pool.query<{ filed: string; total: string }>(`
+    const { rows: existing } = await pool.query<{
+      filed: string;
+      total: string;
+    }>(`
       with obligations as (
         select p.company_id, p.payroll_month, t.tax_type,
           case t.tax_type

@@ -1,11 +1,4 @@
-import {
-  layout,
-  button,
-  panel,
-  detailRow,
-  esc,
-  theme,
-} from './_layout';
+import { layout, button, panel, detailRow, esc, theme } from './_layout';
 
 export interface LeaveRequestHtmlProps {
   employeeName: string;

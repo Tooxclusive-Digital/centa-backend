@@ -27,6 +27,17 @@ export class LeavePolicyController extends BaseController {
   }
 
   // Leave Policy Endpoints
+  @Post('bulk')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['leave.policy.manage'])
+  @UseInterceptors(FileParseInterceptor({ field: 'file', maxRows: 200 }))
+  async bulkCreateLeavePolicies(
+    @Body() rows: any[],
+    @CurrentUser() user: User,
+  ) {
+    return this.leavePolicy.bulkCreateLeavePolicies(user.companyId, rows);
+  }
+
   @Post(':leaveTypeId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['leave.policy.manage'])
@@ -37,17 +48,6 @@ export class LeavePolicyController extends BaseController {
     @Ip() ip: string,
   ) {
     return this.leavePolicy.create(leaveTypeId, dto, user, ip);
-  }
-
-  @Post('bulk')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['leave.policy.manage'])
-  @UseInterceptors(FileParseInterceptor({ field: 'file', maxRows: 200 }))
-  async bulkCreateLeavePolicies(
-    @Body() rows: any[],
-    @CurrentUser() user: User,
-  ) {
-    return this.leavePolicy.bulkCreateLeavePolicies(user.companyId, rows);
   }
 
   @Get('')
@@ -67,26 +67,26 @@ export class LeavePolicyController extends BaseController {
     return this.leavePolicy.findOne(user.companyId, leaveTypeId);
   }
 
-  @Patch(':leaveTypeId')
+  @Patch(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['leave.policy.manage'])
   updateLeavePolicy(
-    @Param('leaveTypeId') leaveTypeId: string,
+    @Param('id') id: string,
     @Body() dto: UpdateLeavePolicyDto,
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
-    return this.leavePolicy.update(leaveTypeId, dto, user, ip);
+    return this.leavePolicy.update(id, dto, user, ip);
   }
 
-  @Delete(':leaveTypeId')
+  @Delete(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['leave.policy.manage'])
   removeLeavePolicy(
-    @Param('leaveTypeId') leaveTypeId: string,
+    @Param('id') id: string,
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
-    return this.leavePolicy.remove(leaveTypeId, user, ip);
+    return this.leavePolicy.remove(id, user, ip);
   }
 }

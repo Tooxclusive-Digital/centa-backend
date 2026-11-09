@@ -1,9 +1,14 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { CreatePayScheduleDto } from './dto/create-pay-schedule.dto';
 import { paySchedules } from '../schema/pay-schedules.schema';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull, or } from 'drizzle-orm';
 import { AuditService } from 'src/modules/audit/audit.service';
 import axios from 'axios';
 import {
@@ -13,14 +18,46 @@ import {
   startOfMonth,
   addMonths,
   endOfMonth,
+  differenceInCalendarDays,
 } from 'date-fns';
 import type { User } from 'src/common/types/user.type';
 import { payGroups } from '../schema/pay-groups.schema';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
 import { CacheService } from 'src/common/cache/cache.service';
+import { companies } from 'src/drizzle/schema';
+
+/** Future pay dates to keep on hand. Below this, six more periods are added. */
+const MIN_FUTURE_DATES: Record<string, number> = {
+  weekly: 4,
+  biweekly: 3,
+  'semi-monthly': 4,
+  monthly: 3,
+};
+
+const COUNTRY_CODES: Record<string, string> = {
+  nigeria: 'NG',
+  ghana: 'GH',
+  kenya: 'KE',
+  'south africa': 'ZA',
+  uganda: 'UG',
+  rwanda: 'RW',
+  tanzania: 'TZ',
+  egypt: 'EG',
+  'united kingdom': 'GB',
+  'united states': 'US',
+};
+
+/** Holiday lookups need a two-letter code. The dashboard always sends NG. */
+function toCountryCode(country?: string | null) {
+  const value = (country ?? '').trim();
+  if (/^[a-z]{2}$/i.test(value)) return value.toUpperCase();
+  return COUNTRY_CODES[value.toLowerCase()] ?? 'NG';
+}
 
 @Injectable()
 export class PaySchedulesService {
+  private readonly logger = new Logger(PaySchedulesService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly auditService: AuditService,
@@ -225,6 +262,96 @@ export class PaySchedulesService {
     }
 
     return schedule;
+  }
+
+  /**
+   * The first period to generate after the dates already stored. Stored dates
+   * may have been moved back for a weekend or holiday, so periods are counted
+   * from the schedule's start date rather than from the stored dates.
+   */
+  private nextPeriodStart(
+    frequency: string,
+    startDate: Date,
+    lastStored: Date | null,
+    now: Date,
+  ): Date {
+    const hasFuture = lastStored !== null && lastStored > now;
+
+    if (frequency === 'monthly' || frequency === 'semi-monthly') {
+      return hasFuture
+        ? startOfMonth(addMonths(lastStored!, 1))
+        : startOfMonth(now);
+    }
+
+    const step = frequency === 'weekly' ? 7 : 14;
+    const anchor = hasFuture ? lastStored! : now;
+    const period = Math.max(
+      0,
+      Math.ceil(differenceInCalendarDays(anchor, startDate) / step),
+    );
+    return addDays(startDate, (hasFuture ? period + 1 : period) * step);
+  }
+
+  /** Adds pay dates to any schedule close to running out. Run daily. */
+  async extendRunningOutSchedules(now = new Date()) {
+    const rows = await this.db
+      .select({
+        id: paySchedules.id,
+        companyId: paySchedules.companyId,
+        startDate: paySchedules.startDate,
+        payFrequency: paySchedules.payFrequency,
+        paySchedule: paySchedules.paySchedule,
+        country: companies.country,
+      })
+      .from(paySchedules)
+      .innerJoin(companies, eq(companies.id, paySchedules.companyId))
+      .where(
+        or(isNull(paySchedules.isDeleted), eq(paySchedules.isDeleted, false)),
+      )
+      .execute();
+
+    let extended = 0;
+    for (const row of rows) {
+      const minimum = MIN_FUTURE_DATES[row.payFrequency];
+      if (!minimum) continue;
+
+      const stored = (Array.isArray(row.paySchedule) ? row.paySchedule : [])
+        .map((value) => new Date(value as string))
+        .filter((date) => !Number.isNaN(date.getTime()))
+        .sort((a, b) => a.getTime() - b.getTime());
+      if (stored.filter((date) => date > now).length >= minimum) continue;
+
+      const lastStored = stored.at(-1) ?? null;
+      try {
+        const generated = await this.generatePaySchedule(
+          this.nextPeriodStart(
+            row.payFrequency,
+            new Date(row.startDate),
+            lastStored,
+            now,
+          ),
+          row.payFrequency,
+          6,
+          toCountryCode(row.country),
+        );
+        const added = generated.filter(
+          (date) => !lastStored || date > lastStored,
+        );
+        if (added.length === 0) continue;
+
+        await this.db
+          .update(paySchedules)
+          .set({ paySchedule: [...stored, ...added], updatedAt: new Date() })
+          .where(eq(paySchedules.id, row.id))
+          .execute();
+        await this.cache.bumpCompanyVersion(row.companyId);
+        extended++;
+      } catch (error) {
+        // Usually the holiday lookup being down. Tomorrow's run tries again.
+        this.logger.warn(`Pay schedule ${row.id} not extended: ${error}`);
+      }
+    }
+    return extended;
   }
 
   // ---------------------------------------------------------------------------

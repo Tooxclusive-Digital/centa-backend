@@ -59,7 +59,12 @@ export class ReactionService {
     const [announcement] = await this.db
       .select()
       .from(announcements)
-      .where(eq(announcements.id, announcementId))
+      .where(
+        and(
+          eq(announcements.id, announcementId),
+          eq(announcements.companyId, user.companyId),
+        ),
+      )
       .execute();
 
     if (!announcement) {

@@ -13,7 +13,8 @@ export class AuditService {
   async logAction(params: {
     action: string;
     entity: string;
-    userId: string;
+    /** Null for something the system did on its own, such as a scheduled job. */
+    userId: string | null;
     entityId?: string;
     details?: string;
     changes?: any;

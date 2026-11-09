@@ -240,6 +240,7 @@ export class CompanySettingsService {
       'payroll.approval_fallback',
       'payroll.approver',
       'payroll.enable_proration',
+      'payroll.proration_method',
     ];
 
     const map = await this.fetchSettings(companyId, keys);
@@ -249,6 +250,7 @@ export class CompanySettingsService {
       approvalFallback: (map['payroll.approval_fallback'] as string[]) || [],
       approver: map['payroll.approver'] ?? null,
       enableProration: Boolean(map['payroll.enable_proration']),
+      prorationMethod: map['payroll.proration_method'] ?? null,
     };
   }
 

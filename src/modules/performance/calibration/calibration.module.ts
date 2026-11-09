@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
 import { CalibrationService } from './calibration.service';
-import { CalibrationController } from './calibration.controller';
 
 @Module({
-  controllers: [CalibrationController],
+  // Placeholder routes with no login check; turned off until it's built.
+  controllers: [],
   providers: [CalibrationService],
 })
 export class CalibrationModule {}

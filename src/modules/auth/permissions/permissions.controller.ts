@@ -24,15 +24,18 @@ export class PermissionsController extends BaseController {
     super();
   }
 
-  @Post('seed')
-  seedPermissions() {
-    return this.permissionsService.create();
-  }
+  // Closed: these had no login check. The catalog now seeds itself on
+  // startup (PermissionsService.onApplicationBootstrap).
+  // @Post('seed')
+  // seedPermissions() {
+  //   return this.permissionsService.create();
+  // }
 
-  @Post('sync')
-  syncAllCompanyPermissions() {
-    return this.permissionsService.syncAllCompanyPermissions();
-  }
+  // Closed: re-applied default permissions to every company with no login.
+  // @Post('sync')
+  // syncAllCompanyPermissions() {
+  //   return this.permissionsService.syncAllCompanyPermissions();
+  // }
 
   @Get()
   @UseGuards(JwtAuthGuard)
@@ -68,10 +71,11 @@ export class PermissionsController extends BaseController {
   }
 
   // Company Permissions
-  @Post('company/sync')
-  async syncCompanyPermissions() {
-    return this.permissionsService.syncAllCompanyPermissions();
-  }
+  // Closed: same as /sync above.
+  // @Post('company/sync')
+  // async syncCompanyPermissions() {
+  //   return this.permissionsService.syncAllCompanyPermissions();
+  // }
 
   @Post('assign')
   @SetMetadata('permissions', [Permission.PermissionsManage])

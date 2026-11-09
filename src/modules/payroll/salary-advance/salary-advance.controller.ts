@@ -27,7 +27,7 @@ export class SalaryAdvanceController extends BaseController {
   // Request a new loan
   @Post('request/:employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['salary_advance.request'])
+  @SetMetadata('permissions', ['salary_advance.request'])
   async requestLoan(
     @Param('employeeId') employeeId: string,
     @Body() dto: CreateSalaryAdvanceDto,
@@ -43,7 +43,7 @@ export class SalaryAdvanceController extends BaseController {
   // Get all loans in the company
   @Get('')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['salary_advance.read_all'])
+  @SetMetadata('permissions', ['salary_advance.read_all'])
   async getLoans(@CurrentUser() user: User) {
     return this.salaryAdvanceService.getAdvances(user.companyId);
   }
@@ -51,7 +51,7 @@ export class SalaryAdvanceController extends BaseController {
   // Get loans by employee
   @Get('employee/:employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['salary_advance.read_employee'])
+  @SetMetadata('permissions', ['salary_advance.read_employee'])
   async getLoansByEmployee(@Param('employeeId') employeeId: string) {
     return this.salaryAdvanceService.getAdvancesAndRepaymentsByEmployee(
       employeeId,
@@ -60,7 +60,7 @@ export class SalaryAdvanceController extends BaseController {
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['salary_advance.read_one'])
+  @SetMetadata('permissions', ['salary_advance.read_one'])
   async getLoanById(@Param('id') id: string) {
     return this.salaryAdvanceService.getAdvanceById(id);
   }
@@ -68,7 +68,7 @@ export class SalaryAdvanceController extends BaseController {
   // Update loan status (approve/reject)
   @Patch('update-status/:id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['salary_advance.manage'])
+  @SetMetadata('permissions', ['salary_advance.manage'])
   async updateLoanStatus(
     @Param('id') id: string,
     @Body() dto: UpdateLoanStatusDto,
@@ -80,7 +80,7 @@ export class SalaryAdvanceController extends BaseController {
   // Repay Loan
   @Post('repay/:loan_id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['salary_advance.repay'])
+  @SetMetadata('permissions', ['salary_advance.repay'])
   async repayLoan(
     @Param('loan_id') loan_id: string,
     @Body('amount') amount: number,
@@ -91,7 +91,7 @@ export class SalaryAdvanceController extends BaseController {
   // Get All Repayments by Employee
   @Get('repayments/:employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['salary_advance.read_employee'])
+  @SetMetadata('permissions', ['salary_advance.read_employee'])
   async getRepaymentsByEmployee(@Param('employeeId') employeeId: string) {
     return this.salaryAdvanceService.getAdvancesAndRepaymentsByEmployee(
       employeeId,
@@ -101,7 +101,7 @@ export class SalaryAdvanceController extends BaseController {
   // Get Loan History for company
   @Get('history')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['salary_advance.history'])
+  @SetMetadata('permissions', ['salary_advance.history'])
   async getLoanHistoryByCompany(@CurrentUser() user: User) {
     return this.salaryAdvanceService.getAdvancesHistoryByCompany(
       user.companyId,
@@ -111,7 +111,7 @@ export class SalaryAdvanceController extends BaseController {
   // Get Loan History by Employee
   @Get('history/:employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['salary_advance.history_employee'])
+  @SetMetadata('permissions', ['salary_advance.history_employee'])
   async getLoanHistoryByEmployee(@Param('employeeId') employeeId: string) {
     return this.salaryAdvanceService.getAdvanceHistoryByEmployee(employeeId);
   }

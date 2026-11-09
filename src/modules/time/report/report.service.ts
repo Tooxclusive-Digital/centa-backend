@@ -49,12 +49,40 @@ export class ReportService {
     return this.attendanceSettingsService.getCompanyTimeZone(companyId);
   }
 
+  /**
+   * Who the rota has working each day: day key -> employee IDs. Days with no
+   * shifts at all aren't in the map, so on those days everyone is expected.
+   */
+  async loadRosteredByDay(companyId: string, fromKey: string, toKey: string) {
+    const rows = await this.db
+      .select({
+        employeeId: employeeShifts.employeeId,
+        day: employeeShifts.shiftDate,
+      })
+      .from(employeeShifts)
+      .where(
+        and(
+          eq(employeeShifts.companyId, companyId),
+          eq(employeeShifts.isDeleted, false),
+          sql`${employeeShifts.shiftId} IS NOT NULL`,
+          gte(employeeShifts.shiftDate, fromKey),
+          lte(employeeShifts.shiftDate, toKey),
+        ),
+      )
+      .execute();
+
+    const byDay = new Map<string, Set<string>>();
+    for (const row of rows) {
+      const day = String(row.day).slice(0, 10);
+      const people = byDay.get(day) ?? new Set<string>();
+      people.add(row.employeeId);
+      byDay.set(day, people);
+    }
+    return byDay;
+  }
+
   /** The company's own holidays and public ones, as yyyy-MM-dd keys. */
-  async loadHolidayKeys(
-    companyId: string,
-    fromKey: string,
-    toKey: string,
-  ) {
+  async loadHolidayKeys(companyId: string, fromKey: string, toKey: string) {
     const rows = await this.db
       .select({ date: holidays.date })
       .from(holidays)
@@ -453,6 +481,9 @@ export class ReportService {
 
   async getDailySummaryList(companyId: string, date: string) {
     const tz = await this.companyTz(companyId);
+    // Lateness and clock times use each person's own location timezone.
+    const tzByEmployee =
+      await this.attendanceSettingsService.getEmployeeTimeZones(companyId);
 
     const dayKey = date.includes('T')
       ? formatInTimeZone(new Date(date), tz, 'yyyy-MM-dd')
@@ -468,7 +499,7 @@ export class ReportService {
       Number(s['default_working_days'] ?? 5),
     );
 
-    const [employees, departments, attendance, holidayKeys, leaveDays] =
+    const [employees, departments, attendance, holidayKeys, leaveDays, rota] =
       await Promise.all([
         this.employeesService.findAllEmployees(companyId),
         this.departmentsService.findAll(companyId),
@@ -485,10 +516,17 @@ export class ReportService {
           .execute(),
         this.loadHolidayKeys(companyId, dayKey, dayKey),
         this.loadApprovedLeaveDays(companyId),
+        this.loadRosteredByDay(companyId, dayKey, dayKey),
       ]);
 
+    // When the rota has anyone on this day, only they are expected. Anyone
+    // else who clocked in still shows. With no rota that day, everyone does.
+    const rostered = rota.get(dayKey);
+    const clockedIn = new Set(attendance.map((r) => r.employeeId));
     const allEmployees = employees.filter(
-      (emp) => emp.employmentStatus === 'active',
+      (emp) =>
+        emp.employmentStatus === 'active' &&
+        (!rostered || rostered.has(emp.id) || clockedIn.has(emp.id)),
     );
 
     return Promise.all(
@@ -505,10 +543,13 @@ export class ReportService {
             emp.id,
             companyId,
             dayKey,
-            tz,
+            tzByEmployee.get(emp.id) ?? tz,
             s,
           );
           status = ci.getTime() > boundary ? 'late' : 'present';
+        } else if (rostered?.has(emp.id)) {
+          // Their shift says they're in, weekend or holiday.
+          status = leaveDays.get(emp.id)?.has(dayKey) ? 'on_leave' : 'absent';
         } else if (isWeekend) {
           status = 'weekend';
         } else if (holidayKeys.has(dayKey)) {
@@ -522,8 +563,12 @@ export class ReportService {
           employeeNumber: emp.employeeNumber,
           name: `${emp.firstName} ${emp.lastName}`,
           department: dept?.name ?? 'Unknown',
-          checkInTime: ci ? formatInTimeZone(ci, tz, 'HH:mm:ss') : null,
-          checkOutTime: co ? formatInTimeZone(co, tz, 'HH:mm:ss') : null,
+          checkInTime: ci
+            ? formatInTimeZone(ci, tzByEmployee.get(emp.id) ?? tz, 'HH:mm:ss')
+            : null,
+          checkOutTime: co
+            ? formatInTimeZone(co, tzByEmployee.get(emp.id) ?? tz, 'HH:mm:ss')
+            : null,
           status,
           totalWorkedMinutes:
             ci && co ? Math.floor((co.getTime() - ci.getTime()) / 60000) : null,
@@ -542,6 +587,9 @@ export class ReportService {
   ) {
     // 1) The month in the company's timezone, stopping at today
     const tz = await this.companyTz(companyId);
+    // Lateness and clock times use each person's own location timezone.
+    const tzByEmployee =
+      await this.attendanceSettingsService.getEmployeeTimeZones(companyId);
     const [year, month] = yearMonth.split('-').map(Number);
     const firstKey = `${yearMonth}-01`;
     const lastKey = `${yearMonth}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
@@ -585,15 +633,22 @@ export class ReportService {
     >();
 
     for (const rec of recs) {
-      const dayKey = formatInTimeZone(rec.clockIn, tz, 'yyyy-MM-dd');
+      const dayKey = formatInTimeZone(
+        rec.clockIn,
+        tzByEmployee.get(rec.employeeId) ?? tz,
+        'yyyy-MM-dd',
+      );
       if (!attendanceMap.has(rec.employeeId)) {
         attendanceMap.set(rec.employeeId, new Map());
       }
       attendanceMap.get(rec.employeeId)!.set(dayKey, rec);
     }
 
-    // 6) Load all employees
-    const emps = await this.employeesService.findAllEmployees(companyId);
+    // 6) Load all employees, and who the rota has on each day
+    const [emps, rota] = await Promise.all([
+      this.employeesService.findAllEmployees(companyId),
+      this.loadRosteredByDay(companyId, firstKey, lastKey),
+    ]);
 
     // 7) Every date so far: days still to come can't be absences
     const allDates = dayKeysBetween(
@@ -622,12 +677,22 @@ export class ReportService {
       let penalties = 0;
 
       for (const dateKey of allDates) {
-        if (isWeekendKey(dateKey, defaultWorkingDays)) continue;
+        const rostered = rota.get(dateKey);
+        const isRostered = rostered?.has(emp.id) ?? false;
+        const worked = Boolean(
+          attendanceMap.get(emp.id)?.get(dateKey)?.clockIn,
+        );
 
-        // public holiday?
-        if (holidaySet.has(dateKey)) {
-          holidaysCount++;
-          continue;
+        // The rota has others on but not them, and they didn't come in.
+        if (rostered && !isRostered && !worked) continue;
+
+        // A rostered shift counts even on a weekend or holiday.
+        if (!isRostered) {
+          if (isWeekendKey(dateKey, defaultWorkingDays)) continue;
+          if (holidaySet.has(dateKey)) {
+            holidaysCount++;
+            continue;
+          }
         }
 
         // on leave?
@@ -663,7 +728,11 @@ export class ReportService {
           }
         }
 
-        const shiftStart = zonedTimeOn(dateKey, startTime, tz);
+        const shiftStart = zonedTimeOn(
+          dateKey,
+          startTime,
+          tzByEmployee.get(emp.id) ?? tz,
+        );
         const checkIn = new Date(rec.clockIn);
         const diffMins = (checkIn.getTime() - shiftStart.getTime()) / 60000;
 
@@ -704,6 +773,9 @@ export class ReportService {
    */
   async getLast6MonthsAttendanceSummary(companyId: string) {
     const tz = await this.companyTz(companyId);
+    // Lateness and clock times use each person's own location timezone.
+    const tzByEmployee =
+      await this.attendanceSettingsService.getEmployeeTimeZones(companyId);
     const now = new Date();
     const rangeStart = startOfMonth(
       new Date(now.getFullYear(), now.getMonth() - 5, 1),
@@ -775,7 +847,10 @@ export class ReportService {
                 and(
                   eq(employeeShifts.companyId, companyId),
                   eq(employeeShifts.isDeleted, false),
-                  gte(employeeShifts.shiftDate, format(rangeStart, 'yyyy-MM-dd')),
+                  gte(
+                    employeeShifts.shiftDate,
+                    format(rangeStart, 'yyyy-MM-dd'),
+                  ),
                   lte(employeeShifts.shiftDate, format(rangeEnd, 'yyyy-MM-dd')),
                 ),
               )
@@ -800,7 +875,8 @@ export class ReportService {
       const to = new Date(lr.endDate);
       for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
         const key = format(d, 'yyyy-MM-dd');
-        if (!leaveMap.has(lr.employeeId)) leaveMap.set(lr.employeeId, new Set());
+        if (!leaveMap.has(lr.employeeId))
+          leaveMap.set(lr.employeeId, new Set());
         leaveMap.get(lr.employeeId)!.add(key);
       }
     }
@@ -845,7 +921,11 @@ export class ReportService {
       const startTime = override?.startTime ?? defaultStartTimeStr;
       const tolerance = override?.lateToleranceMinutes ?? lateToleranceMins;
 
-      const shiftStart = zonedTimeOn(dayKey, startTime, tz);
+      const shiftStart = zonedTimeOn(
+        dayKey,
+        startTime,
+        tzByEmployee.get(row.employeeId) ?? tz,
+      );
       const diffMins =
         (new Date(row.firstClockIn).getTime() - shiftStart.getTime()) / 60000;
 
@@ -1017,6 +1097,9 @@ export class ReportService {
 
   async getDepartmentAttendanceSummary(companyId: string, yearMonth: string) {
     const tz = await this.companyTz(companyId);
+    // Lateness and clock times use each person's own location timezone.
+    const tzByEmployee =
+      await this.attendanceSettingsService.getEmployeeTimeZones(companyId);
     const [year, month] = yearMonth.split('-').map(Number);
     const firstKey = `${yearMonth}-01`;
     const lastKey = `${yearMonth}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
@@ -1065,7 +1148,11 @@ export class ReportService {
 
     const attendedByEmployee = new Map<string, Set<string>>();
     for (const rec of recs) {
-      const key = formatInTimeZone(new Date(rec.clockIn), tz, 'yyyy-MM-dd');
+      const key = formatInTimeZone(
+        new Date(rec.clockIn),
+        tzByEmployee.get(rec.employeeId) ?? tz,
+        'yyyy-MM-dd',
+      );
       const days = attendedByEmployee.get(rec.employeeId) ?? new Set<string>();
       days.add(key);
       attendedByEmployee.set(rec.employeeId, days);
@@ -1256,6 +1343,9 @@ export class ReportService {
     filters?: { locationId?: string; departmentId?: string },
   ) {
     const tz = await this.companyTz(companyId);
+    // Lateness and clock times use each person's own location timezone.
+    const tzByEmployee =
+      await this.attendanceSettingsService.getEmployeeTimeZones(companyId);
     const from = `${yearMonth}-01`;
     const to = new Date(
       new Date(from).getFullYear(),
@@ -1281,6 +1371,7 @@ export class ReportService {
 
     const rows = await this.db
       .select({
+        employeeId: employees.id,
         employeeNumber: employees.employeeNumber,
         employeeName: sql<string>`CONCAT(${employees.firstName}, ' ', ${employees.lastName})`,
         date: employeeShifts.shiftDate,
@@ -1314,15 +1405,16 @@ export class ReportService {
         and(
           eq(attendanceRecords.employeeId, employeeShifts.employeeId),
           eq(attendanceRecords.companyId, companyId),
-          eq(
-            sql`${attendanceRecords.clockIn}::date`,
-            employeeShifts.shiftDate,
-          ),
+          eq(sql`${attendanceRecords.clockIn}::date`, employeeShifts.shiftDate),
         ),
       )
       .leftJoin(companyLocations, eq(companyLocations.id, shifts.locationId))
       .where(and(...conditions))
-      .orderBy(employees.lastName, employees.firstName, employeeShifts.shiftDate)
+      .orderBy(
+        employees.lastName,
+        employees.firstName,
+        employeeShifts.shiftDate,
+      )
       .execute();
 
     return rows.map((row) => ({
@@ -1334,17 +1426,21 @@ export class ReportService {
       expectedStart: row.expectedStart ?? '',
       expectedEnd: row.expectedEnd ?? '',
       clockIn: row.clockIn
-        ? formatInTimeZone(new Date(row.clockIn), tz, 'HH:mm:ss')
+        ? formatInTimeZone(
+            new Date(row.clockIn),
+            tzByEmployee.get(row.employeeId) ?? tz,
+            'HH:mm:ss',
+          )
         : null,
       clockOut: row.clockOut
-        ? formatInTimeZone(new Date(row.clockOut), tz, 'HH:mm:ss')
+        ? formatInTimeZone(
+            new Date(row.clockOut),
+            tzByEmployee.get(row.employeeId) ?? tz,
+            'HH:mm:ss',
+          )
         : null,
       status:
-        row.clockIn == null
-          ? 'Absent'
-          : row.isLateArrival
-            ? 'Late'
-            : 'Present',
+        row.clockIn == null ? 'Absent' : row.isLateArrival ? 'Late' : 'Present',
       latenessMinutes: Number(row.latenessMinutes ?? 0),
       hoursWorked:
         row.workDurationMinutes != null

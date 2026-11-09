@@ -14,7 +14,7 @@ import { AttendanceSettingsService } from '../settings/attendance-settings.servi
 import { EmployeeShiftsService } from '../employee-shifts/employee-shifts.service';
 import type { User } from 'src/common/types/user.type';
 import { ReportService } from '../report/report.service';
-import { eachDayOfInterval, format, parseISO } from 'date-fns';
+import { eachDayOfInterval, format } from 'date-fns';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import { AdjustAttendanceDto } from './dto/adjust-attendance.dto';
 import { CacheService } from 'src/common/cache/cache.service';
@@ -27,8 +27,15 @@ type DayStatus =
   | 'late'
   | 'weekend'
   | 'holiday'
-  | 'on_leave';
+  | 'on_leave'
+  // Not on the rota on a day others are.
+  | 'day_off';
 
+/**
+ * Part of every cache key for results the attendance rules shape. Change it
+ * when those rules change, so results cached under the old rules are ignored.
+ */
+const RULES = 'rules:rota-v1';
 @Injectable()
 export class ClockInOutService {
   constructor(
@@ -202,7 +209,8 @@ export class ClockInOutService {
     const employee = await this.employeesService.findOneByUserId(user.id);
     const tz = this.pickTz(
       dto.tz ??
-        (await this.attendanceSettingsService.getCompanyTimeZone(
+        (await this.attendanceSettingsService.getEmployeeTimeZone(
+          employee.id,
           user.companyId,
         )),
     );
@@ -296,7 +304,8 @@ export class ClockInOutService {
     const employee = await this.employeesService.findOneByUserId(user.id);
     const zone = this.pickTz(
       tz ??
-        (await this.attendanceSettingsService.getCompanyTimeZone(
+        (await this.attendanceSettingsService.getEmployeeTimeZone(
+          employee.id,
           user.companyId,
         )),
     );
@@ -404,7 +413,11 @@ export class ClockInOutService {
     tz?: string,
   ) {
     const zone = this.pickTz(
-      tz ?? (await this.attendanceSettingsService.getCompanyTimeZone(companyId)),
+      tz ??
+        (await this.attendanceSettingsService.getEmployeeTimeZone(
+          employeeId,
+          companyId,
+        )),
     );
     const todayLocal = formatInTimeZone(new Date(), zone, 'yyyy-MM-dd');
     const startOfDayUtc = fromZonedTime(`${todayLocal}T00:00:00.000`, zone);
@@ -442,9 +455,15 @@ export class ClockInOutService {
   }
 
   async getDailyDashboardStats(companyId: string) {
+    // Keyed by the company's date, so a new day never gets yesterday's result.
+    const today = formatInTimeZone(
+      new Date(),
+      await this.attendanceSettingsService.getCompanyTimeZone(companyId),
+      'yyyy-MM-dd',
+    );
     return this.cache.getOrSetVersioned(
       companyId,
-      ['attendance', 'dashboard', 'daily'],
+      ['attendance', 'dashboard', 'daily', today, 'today', RULES],
       async () => {
         const summary =
           await this.reportService.getDailyAttendanceSummary(companyId);
@@ -457,7 +476,7 @@ export class ClockInOutService {
   async getDailyDashboardStatsByDate(companyId: string, date: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['attendance', 'dashboard', 'daily', date],
+      ['attendance', 'dashboard', 'daily', date, RULES],
       async () => {
         const summary = await this.reportService.getDailySummaryList(
           companyId,
@@ -471,7 +490,7 @@ export class ClockInOutService {
   async getMonthlyDashboardStats(companyId: string, yearMonth: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['attendance', 'dashboard', 'monthly', yearMonth],
+      ['attendance', 'dashboard', 'monthly', yearMonth, RULES],
       async () => {
         const detailed = await this.reportService.getMonthlyAttendanceSummary(
           companyId,
@@ -588,8 +607,10 @@ export class ClockInOutService {
           }
         }
 
-        const tz =
-          await this.attendanceSettingsService.getCompanyTimeZone(companyId);
+        const tz = await this.attendanceSettingsService.getEmployeeTimeZone(
+          employeeId,
+          companyId,
+        );
         const shiftStart = zonedTimeOn(target, startTimeStr, tz);
         const shiftEnd = zonedTimeOn(target, endTimeStr, tz);
         const checkIn = new Date(rec.clockIn);
@@ -628,11 +649,14 @@ export class ClockInOutService {
       status: DayStatus;
     }>;
   }> {
-    const tz = await this.attendanceSettingsService.getCompanyTimeZone(companyId);
+    const tz = await this.attendanceSettingsService.getEmployeeTimeZone(
+      employeeId,
+      companyId,
+    );
 
     return this.cache.getOrSetVersioned(
       companyId,
-      ['attendance', 'employee', employeeId, 'by-month-fast', yearMonth],
+      ['attendance', 'employee', employeeId, 'by-month-fast', yearMonth, RULES],
       async () => {
         const [y, m] = yearMonth.split('-').map(Number);
 
@@ -679,9 +703,10 @@ export class ClockInOutService {
         const defaultStart = s['default_start_time'] ?? '09:00';
         const defaultTol = Number(s['late_tolerance_minutes'] ?? 10);
 
-        const [holidayKeys, leaveDays] = await Promise.all([
+        const [holidayKeys, leaveDays, rota] = await Promise.all([
           this.reportService.loadHolidayKeys(companyId, firstDay, lastDay),
           this.reportService.loadApprovedLeaveDays(companyId),
+          this.reportService.loadRosteredByDay(companyId, firstDay, lastDay),
         ]);
         const onLeave = leaveDays.get(employeeId);
 
@@ -695,54 +720,45 @@ export class ClockInOutService {
         for (const dateKey of days) {
           const rec = byDay.get(dateKey);
 
-          // ✅ HARD-CODE WEEKEND FIRST
-          const dayOfWeek = new Date(dateKey).getDay();
-          if (dayOfWeek === 0 || dayOfWeek === 6) {
-            out.push({
-              date: dateKey,
-              checkInTime: rec
-                ? formatInTimeZone(new Date(rec.clockIn), tz, 'HH:mm:ss')
-                : null,
-              checkOutTime: rec?.clockOut
-                ? formatInTimeZone(new Date(rec.clockOut), tz, 'HH:mm:ss')
-                : null,
-              status: 'weekend',
-            });
-            continue;
+          const rostered = rota.get(dateKey);
+          const isRostered = rostered?.has(employeeId) ?? false;
+          const times = {
+            checkInTime: rec
+              ? formatInTimeZone(new Date(rec.clockIn), tz, 'HH:mm:ss')
+              : null,
+            checkOutTime: rec?.clockOut
+              ? formatInTimeZone(new Date(rec.clockOut), tz, 'HH:mm:ss')
+              : null,
+          };
+
+          // A rostered shift always counts. Otherwise weekends are off, and
+          // so is any day the rota has others on but not them.
+          if (!isRostered) {
+            const dayOfWeek = new Date(dateKey).getDay();
+            if (dayOfWeek === 0 || dayOfWeek === 6) {
+              out.push({ date: dateKey, ...times, status: 'weekend' });
+              continue;
+            }
+            if (rostered) {
+              out.push({ date: dateKey, ...times, status: 'day_off' });
+              continue;
+            }
           }
 
           let startStr = defaultStart;
           let tol = defaultTol;
 
-          let hasShift = true;
-
-          if (useShifts) {
+          if (useShifts && isRostered) {
             const shift =
               await this.employeeShiftsService.getActiveShiftForEmployee(
                 employeeId,
                 companyId,
                 dateKey,
               );
-            if (!shift) {
-              hasShift = false;
-            } else {
+            if (shift) {
               startStr = shift.startTime;
               tol = shift.lateToleranceMinutes ?? tol;
             }
-          }
-
-          if (!hasShift) {
-            out.push({
-              date: dateKey,
-              checkInTime: rec
-                ? formatInTimeZone(new Date(rec.clockIn), tz, 'HH:mm:ss')
-                : null,
-              checkOutTime: rec?.clockOut
-                ? formatInTimeZone(new Date(rec.clockOut), tz, 'HH:mm:ss')
-                : null,
-              status: 'weekend',
-            });
-            continue;
           }
 
           if (!rec) {
@@ -750,10 +766,11 @@ export class ClockInOutService {
               date: dateKey,
               checkInTime: null,
               checkOutTime: null,
-              status: holidayKeys.has(dateKey)
-                ? 'holiday'
-                : onLeave?.has(dateKey)
-                  ? 'on_leave'
+              // Rostered on a holiday still means they were due in.
+              status: onLeave?.has(dateKey)
+                ? 'on_leave'
+                : holidayKeys.has(dateKey) && !isRostered
+                  ? 'holiday'
                   : 'absent',
             });
             continue;

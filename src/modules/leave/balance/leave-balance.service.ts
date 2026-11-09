@@ -178,7 +178,7 @@ export class LeaveBalanceService {
     employeeId: string,
     year: number,
     totalLeaveDays: string,
-    userId: string,
+    userId: string | null,
   ) {
     // 1. Load record
     const [leaveBalance] = await this.db

@@ -3,7 +3,7 @@ import { CompanySettingsService } from 'src/company-settings/company-settings.se
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { companyLocations } from 'src/drizzle/schema';
+import { companyLocations, employees } from 'src/drizzle/schema';
 
 @Injectable()
 export class AttendanceSettingsService {
@@ -30,16 +30,70 @@ export class AttendanceSettingsService {
       .limit(1)
       .execute();
 
-    const timeZone = location?.timeZone;
-    if (timeZone) {
-      try {
-        new Intl.DateTimeFormat('en-US', { timeZone });
-        return timeZone;
-      } catch {
-        // not a real timezone name; use the default below
-      }
+    return (
+      this.validTimeZone(location?.timeZone) ??
+      process.env.DEFAULT_TZ ??
+      'Africa/Lagos'
+    );
+  }
+
+  /** The employee's location timezone, else the company's. */
+  async getEmployeeTimeZone(
+    employeeId: string,
+    companyId: string,
+  ): Promise<string> {
+    const [row] = await this.db
+      .select({ timeZone: companyLocations.timeZone })
+      .from(employees)
+      .innerJoin(
+        companyLocations,
+        eq(employees.locationId, companyLocations.id),
+      )
+      .where(
+        and(eq(employees.id, employeeId), eq(employees.companyId, companyId)),
+      )
+      .limit(1)
+      .execute();
+
+    return (
+      this.validTimeZone(row?.timeZone) ??
+      (await this.getCompanyTimeZone(companyId))
+    );
+  }
+
+  /** Employees whose location has its own valid timezone. Others use the company's. */
+  async getEmployeeTimeZones(companyId: string): Promise<Map<string, string>> {
+    const rows = await this.db
+      .select({ employeeId: employees.id, timeZone: companyLocations.timeZone })
+      .from(employees)
+      .innerJoin(
+        companyLocations,
+        eq(employees.locationId, companyLocations.id),
+      )
+      .where(
+        and(
+          eq(employees.companyId, companyId),
+          isNotNull(companyLocations.timeZone),
+        ),
+      )
+      .execute();
+
+    const zones = new Map<string, string>();
+    for (const row of rows) {
+      const zone = this.validTimeZone(row.timeZone);
+      if (zone) zones.set(row.employeeId, zone);
     }
-    return process.env.DEFAULT_TZ || 'Africa/Lagos';
+    return zones;
+  }
+
+  private validTimeZone(timeZone?: string | null): string | null {
+    if (!timeZone) return null;
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone });
+      return timeZone;
+    } catch {
+      return null;
+    }
   }
 
   private tags(companyId: string) {

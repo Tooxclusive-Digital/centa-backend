@@ -162,7 +162,8 @@ export class S3StorageService {
     if (urlParts.length !== 2) {
       throw new Error('Invalid S3 URL format');
     }
-    return urlParts[1]; // everything after ".amazonaws.com/"
+    // Everything after ".amazonaws.com/", without any ?v= cache version.
+    return urlParts[1].split('?')[0];
   }
 
   private getMimeType(fileName: string): string {

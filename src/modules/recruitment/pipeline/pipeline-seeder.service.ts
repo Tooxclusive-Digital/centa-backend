@@ -187,13 +187,6 @@ export class PipelineSeederService {
     const template = await this.db.query.pipeline_templates.findFirst({
       where: (tpl, { eq }) => eq(tpl.id, templateId),
     });
-    
-    // Use pipeline_templates table reference for consistency
-    const stagesQuery = await this.db
-      .select()
-      .from(pipeline_template_stages)
-      .where(eq(pipeline_template_stages.templateId, templateId))
-      .orderBy((s) => s.order);
 
     if (!template) {
       throw new BadRequestException(`Template not found`);

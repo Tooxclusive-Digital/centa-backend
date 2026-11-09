@@ -766,6 +766,7 @@ export class GenerateReportService {
       rows.push(
         {
           employee: name,
+          employeeId: v.employeeId,
           metric: 'Gross Salary (₦)',
           [previousPayrollDate]: this.format(v.previous.grossSalary),
           [payrollDate]: this.format(v.current.grossSalary),
@@ -773,6 +774,7 @@ export class GenerateReportService {
         },
         {
           employee: name,
+          employeeId: v.employeeId,
           metric: 'Net Salary (₦)',
           [previousPayrollDate]: this.format(v.previous.netSalary),
           [payrollDate]: this.format(v.current.netSalary),
@@ -780,6 +782,7 @@ export class GenerateReportService {
         },
         {
           employee: name,
+          employeeId: v.employeeId,
           metric: 'PAYE (₦)',
           [previousPayrollDate]: this.format(v.previous.paye),
           [payrollDate]: this.format(v.current.paye),
@@ -787,6 +790,7 @@ export class GenerateReportService {
         },
         {
           employee: name,
+          employeeId: v.employeeId,
           metric: 'Pension (₦)',
           [previousPayrollDate]: this.format(v.previous.pension),
           [payrollDate]: this.format(v.current.pension),
@@ -794,6 +798,7 @@ export class GenerateReportService {
         },
         {
           employee: name,
+          employeeId: v.employeeId,
           metric: 'Employer Pension (₦)',
           [previousPayrollDate]: this.format(v.previous.employerPension),
           [payrollDate]: this.format(v.current.employerPension),
@@ -801,6 +806,7 @@ export class GenerateReportService {
         },
         {
           employee: name,
+          employeeId: v.employeeId,
           metric: 'NHF (₦)',
           [previousPayrollDate]: this.format(v.previous.nhf),
           [payrollDate]: this.format(v.current.nhf ?? 0),

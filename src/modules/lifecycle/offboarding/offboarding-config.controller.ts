@@ -21,7 +21,7 @@ import { BaseController } from 'src/common/interceptor/base.controller';
 
 @Controller('offboarding-config')
 @UseGuards(JwtAuthGuard)
-@SetMetadata('permission', ['employees.manage'])
+@SetMetadata('permissions', ['employees.manage'])
 export class OffboardingConfigController extends BaseController {
   constructor(
     private readonly configService: OffboardingConfigService,

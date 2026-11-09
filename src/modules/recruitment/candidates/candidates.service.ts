@@ -1,8 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { candidate_skills, candidates, skills } from '../schema';
+import {
+  applications,
+  candidate_skills,
+  candidates,
+  job_postings,
+  skills,
+} from '../schema';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq, ilike, or, asc, desc } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, ilike, inArray, or } from 'drizzle-orm';
 import { CacheService } from 'src/common/cache/cache.service';
 
 interface FindCandidatesOptions {
@@ -20,13 +26,15 @@ export class CandidatesService {
     private readonly cache: CacheService,
   ) {}
 
-  private tags(scope: string) {
-    // scope is "global" here since we don't get a companyId
-    return [`company:${scope}:candidates`, `company:${scope}:candidates:list`];
+  private tags(companyId: string) {
+    return [
+      `company:${companyId}:candidates`,
+      `company:${companyId}:candidates:list`,
+    ];
   }
 
-  // READ (cached, global scope; key includes filters & sorting)
-  async findAll(options: FindCandidatesOptions = {}) {
+  /** Candidates have no company of their own: they belong to whoever they applied to. */
+  async findAll(companyId: string, options: FindCandidatesOptions = {}) {
     const {
       search,
       limit = 10,
@@ -48,20 +56,27 @@ export class CandidatesService {
     ];
 
     return this.cache.getOrSetVersioned(
-      'global',
+      companyId,
       cacheKey,
       async () => {
-        // Safe sort column mapping
         const sortColumnMap: Record<string, any> = {
           name: candidates.fullName,
           email: candidates.email,
-          createdAt: candidates.createdAt, // ensure this exists in your schema
+          createdAt: candidates.createdAt,
         };
-
         const sortColumn = sortColumnMap[sortBy] || candidates.fullName;
         const sortFn = sortDirection === 'desc' ? desc : asc;
+        const pattern = `%${search}%`;
 
-        const rows = await this.db
+        const appliedHere = this.db
+          .select({ id: applications.candidateId })
+          .from(applications)
+          .innerJoin(job_postings, eq(applications.jobId, job_postings.id))
+          .where(eq(job_postings.companyId, companyId));
+
+        // Page over candidates first; joining skills here would make limit
+        // count skill rows and return short pages.
+        const page = await this.db
           .select({
             id: candidates.id,
             name: candidates.fullName,
@@ -69,67 +84,64 @@ export class CandidatesService {
             phone: candidates.phone,
             resumeUrl: candidates.resumeUrl,
             profile: candidates.profile,
-            skillName: skills.name,
           })
           .from(candidates)
-          .leftJoin(
-            candidate_skills,
-            eq(candidate_skills.candidateId, candidates.id),
-          )
-          .leftJoin(skills, eq(candidate_skills.skillId, skills.id))
           .where(
-            search
-              ? or(
-                  ilike(candidates.fullName, `%${search}%`),
-                  ilike(candidates.email, `%${search}%`),
-                  ilike(skills.name, `%${search}%`),
-                )
-              : undefined,
+            and(
+              inArray(candidates.id, appliedHere),
+              search
+                ? or(
+                    ilike(candidates.fullName, pattern),
+                    ilike(candidates.email, pattern),
+                    exists(
+                      this.db
+                        .select({ id: candidate_skills.candidateId })
+                        .from(candidate_skills)
+                        .innerJoin(
+                          skills,
+                          eq(candidate_skills.skillId, skills.id),
+                        )
+                        .where(
+                          and(
+                            eq(candidate_skills.candidateId, candidates.id),
+                            ilike(skills.name, pattern),
+                          ),
+                        ),
+                    ),
+                  )
+                : undefined,
+            ),
           )
           .orderBy(sortFn(sortColumn))
           .limit(limit)
           .offset(offset)
           .execute();
 
-        // Group by candidate
-        const resultMap = new Map<
-          string,
-          {
-            id: string;
-            name: string | null;
-            email: string | null;
-            phone: string | null;
-            resumeUrl: string | null;
-            profile: unknown;
-            skills: string[];
-          }
-        >();
+        if (page.length === 0) return [];
 
-        for (const row of rows) {
-          if (!resultMap.has(row.id)) {
-            resultMap.set(row.id, {
-              id: row.id,
-              name: row.name,
-              email: row.email,
-              phone: row.phone,
-              resumeUrl: row.resumeUrl,
-              profile: row.profile,
-              skills: [],
-            });
-          }
-          if (row.skillName) {
-            resultMap.get(row.id)!.skills.push(row.skillName);
-          }
-        }
+        const skillRows = await this.db
+          .select({
+            candidateId: candidate_skills.candidateId,
+            name: skills.name,
+          })
+          .from(candidate_skills)
+          .innerJoin(skills, eq(candidate_skills.skillId, skills.id))
+          .where(
+            inArray(
+              candidate_skills.candidateId,
+              page.map((candidate) => candidate.id),
+            ),
+          )
+          .execute();
 
-        return Array.from(resultMap.values());
+        return page.map((candidate) => ({
+          ...candidate,
+          skills: skillRows
+            .filter((row) => row.candidateId === candidate.id)
+            .map((row) => row.name),
+        }));
       },
-      { tags: this.tags('global') },
+      { tags: this.tags(companyId) },
     );
-  }
-
-  // Keeping as-is; if you want caching here, add a company-aware or global key
-  findOne(id: number) {
-    return `This action returns a #${id} candidate`;
   }
 }

@@ -21,10 +21,11 @@ export class CompanySettingsController extends BaseController {
     super();
   }
 
-  @Post('backfill-onboarding')
-  async backfillOnboarding() {
-    return this.companySettingsService.backfillOnboardingModulesForAllCompanies();
-  }
+  // Closed: a one-off backfill across every company, with no login check.
+  // @Post('backfill-onboarding')
+  // async backfillOnboarding() {
+  //   return this.companySettingsService.backfillOnboardingModulesForAllCompanies();
+  // }
 
   @Get('default-manager')
   @UseGuards(JwtAuthGuard)

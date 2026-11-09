@@ -51,14 +51,14 @@ export class LeaveTypesController extends BaseController {
 
   @Get('')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['leave.types.read'])
+  @SetMetadata('permissions', ['leave.types.read'])
   findAll(@CurrentUser() user: User) {
     return this.leaveType.findAll(user.companyId);
   }
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['leave.types.read'])
+  @SetMetadata('permissions', ['leave.types.read'])
   findOne(@Param('id') id: string, @CurrentUser() user: User) {
     return this.leaveType.findOne(user.companyId, id);
   }

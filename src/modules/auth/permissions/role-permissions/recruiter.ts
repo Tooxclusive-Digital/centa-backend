@@ -34,6 +34,8 @@ export const RecruiterPermissions = [
 
   // Limited employee context (for application matching)
   'employees.read_one',
+  'employees.read_self',
+  'leave.types.read',
   'employees.manage',
   'employees.assign_manager',
 

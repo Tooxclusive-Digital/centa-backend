@@ -50,6 +50,7 @@ export const EmployeeRolePermissions = [
 
   // Employees (view self only)
   'employees.read_self',
+  'leave.types.read',
 
   // Payroll – Payslips (self only)
   'payroll.payslips.read_self',

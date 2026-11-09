@@ -32,7 +32,8 @@ const SIGNATURES: Array<{ mime: string; test: (b: Buffer) => boolean }> = [
   },
   {
     mime: 'image/jpeg',
-    test: (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+    test: (b) =>
+      b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
   },
   {
     mime: 'image/webp',

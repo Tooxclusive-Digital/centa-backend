@@ -122,13 +122,13 @@ interface SeededEmployee {
 }
 
 /**
- * Nigerian SMEs spanning the band Centa serves — 31 that run payroll and 19
- * that signed up without ever processing a run, giving a ~62% activation rate.
+ * Nigerian SMEs spanning the band Centa serves — 62 that run payroll and 19
+ * that signed up without ever processing a run, giving a ~77% activation rate.
  * A platform where every signup activates is not one anyone will believe.
  *
- * 31 rather than a round number because the dashboard counts real companies
- * too: with LSA Group and Lagos Creative Studios already live, 31 seeded
- * activations make the "active companies" tile read 33.
+ * 62 rather than a round number because the dashboard counts real companies
+ * too: with LSA Group and Lagos Creative Studios already live, 62 seeded
+ * activations make the "active companies" tile read 64.
  *
  * Medians are calibrated against LSA Group, the real benchmark in this
  * database: ~29 staff, ₦5.4M/month, ₦150k median, ₦190k average, salaries
@@ -149,7 +149,7 @@ interface SeededEmployee {
 const COMPANY_ROSTER: Array<
   [string, number, string, number, number, number, number, boolean]
 > = [
-  // ── Running payroll (31) ────────────────────────────────────────────────
+  // ── Running payroll (62) ────────────────────────────────────────────────
   ['Tooxclusive Digital', 27, '2025-05', 17, 1, 0.03, 420_000, true],
   ['Harbourline Logistics Limited', 25, '2025-05', 17, 1, 0.03, 168_000, true],
   ['Ridgeway Foods Nigeria Limited', 28, '2025-06', 16, 2, 0.05, 119_000, true],
@@ -181,6 +181,49 @@ const COMPANY_ROSTER: Array<
   ['Aliyu Security Services Ltd', 28, '2026-04', 20, 2, 0.06, 67_000, true],
   ['Pearl Gate Consulting Limited', 31, '2026-05', 8, 1, 0.02, 329_000, true],
   ['Bayelsa Marine Supplies Ltd', 28, '2026-05', 14, 1, 0.04, 132_000, true],
+  // Second cohort, appended rather than interleaved so the companies above
+  // keep their index (and with it their NHF setting and join day).
+  ['Lekki Dental Clinic Limited', 28, '2025-06', 9, 1, 0.02, 198_000, true],
+  ['Eko Courier Services Ltd', 25, '2025-07', 22, 2, 0.05, 79_000, true],
+  ['Kano Leather Works Limited', 26, '2025-08', 18, 1, 0.04, 71_000, true],
+  ['Abuja Legal Partners', 31, '2025-09', 10, 1, 0.02, 385_000, true],
+  ['Sapele Timber Nigeria Ltd', 27, '2025-09', 21, 2, 0.05, 74_000, true],
+  ['Ifeanyi Pharmacy Group', 28, '2025-10', 14, 1, 0.04, 118_000, true],
+  ['Osun Cocoa Processors Limited', 26, '2025-10', 23, 2, 0.04, 82_000, true],
+  ['Victoria Island Architects Ltd', 31, '2025-11', 9, 1, 0.02, 312_000, true],
+  ['Mainland Auto Care Limited', 25, '2025-11', 13, 1, 0.05, 96_000, true],
+  ['Kwara Rice Mills Limited', 28, '2025-12', 25, 2, 0.04, 69_000, true],
+  ['Onyx Facility Management Ltd', 27, '2025-12', 26, 2, 0.06, 64_000, true],
+  ['Gbagada Fintech Labs Limited', 25, '2026-01', 12, 2, 0.03, 365_000, true],
+  ['Surulere Printing Press Ltd', 26, '2026-01', 11, 1, 0.04, 88_000, true],
+  ['Marina Insurance Brokers Ltd', 28, '2026-02', 10, 1, 0.02, 241_000, true],
+  ['Asaba Builders Nigeria Limited', 27, '2026-02', 19, 2, 0.05, 99_000, true],
+  ['Nkem Hair & Beauty Limited', 26, '2026-02', 8, 1, 0.07, 62_000, true],
+  ['Ikoyi Wealth Advisers Limited', 31, '2026-03', 7, 1, 0.02, 410_000, true],
+  ['Uyo Fisheries Nigeria Ltd', 25, '2026-03', 16, 1, 0.05, 72_000, true],
+  [
+    'Apapa Clearing & Forwarding Ltd',
+    28,
+    '2026-03',
+    15,
+    1,
+    0.04,
+    126_000,
+    true,
+  ],
+  ['Akure Agro Supplies Limited', 26, '2026-04', 12, 1, 0.04, 81_000, true],
+  ['Enugu Coal City Bakeries', 27, '2026-04', 17, 2, 0.06, 66_000, true],
+  ['Ilorin Furniture Makers Ltd', 25, '2026-04', 13, 1, 0.05, 78_000, true],
+  ['Nsukka Solar Installations Ltd', 28, '2026-05', 11, 2, 0.03, 154_000, true],
+  ['Festac Event Rentals Ltd', 26, '2026-05', 9, 1, 0.06, 74_000, true],
+  ['Ebonyi Salt Works Limited', 27, '2026-05', 18, 1, 0.04, 63_000, true],
+  ['Oyo Poultry Farms Limited', 25, '2026-06', 20, 2, 0.05, 61_000, true],
+  ['Lokoja Haulage Services', 28, '2026-06', 14, 1, 0.04, 94_000, true],
+  ['Benue Agro Processing Ltd', 26, '2026-06', 17, 1, 0.05, 76_000, true],
+  ['Makurdi Yam Exporters Ltd', 27, '2026-07', 10, 1, 0.03, 108_000, true],
+  ['Ogbomoso Educational Supplies', 25, '2026-07', 8, 1, 0.03, 91_000, true],
+  // Joined in August, so a single run (September) is all it has so far.
+  ['Sokoto Livestock Traders Ltd', 28, '2026-08', 12, 1, 0.04, 70_000, true],
 
   // ── Signed up, never ran payroll (19) ───────────────────────────────────
   // Real platforms lose a chunk of signups before first run; without these the
@@ -211,7 +254,16 @@ const JOIN_DAYS = [3, 7, 11, 14, 18, 21, 24, 27];
 
 const COMPANIES: CompanySpec[] = COMPANY_ROSTER.map(
   (
-    [name, payDay, joinMonth, headcount, hires, attrition, medianGross, runsPayroll],
+    [
+      name,
+      payDay,
+      joinMonth,
+      headcount,
+      hires,
+      attrition,
+      medianGross,
+      runsPayroll,
+    ],
     i,
   ) => {
     const slug = name
@@ -286,14 +338,63 @@ const PAYROLL_SETTINGS: Record<string, unknown> = {
 };
 
 const FIRST_NAMES = [
-  'Adaeze','Chinedu','Ifeoma','Emeka','Ngozi','Tunde','Folake','Segun','Amaka','Yusuf',
-  'Bisi','Kelechi','Halima','Obinna','Zainab','Femi','Chiamaka','Ibrahim','Temitope','Uche',
-  'Aisha','Damilola','Nnamdi','Funmi','Suleiman','Oluchi','Bashir','Kemi','Ikenna','Hauwa',
-  'Gbenga','Chioma','Musa','Yetunde','Abdul',
+  'Adaeze',
+  'Chinedu',
+  'Ifeoma',
+  'Emeka',
+  'Ngozi',
+  'Tunde',
+  'Folake',
+  'Segun',
+  'Amaka',
+  'Yusuf',
+  'Bisi',
+  'Kelechi',
+  'Halima',
+  'Obinna',
+  'Zainab',
+  'Femi',
+  'Chiamaka',
+  'Ibrahim',
+  'Temitope',
+  'Uche',
+  'Aisha',
+  'Damilola',
+  'Nnamdi',
+  'Funmi',
+  'Suleiman',
+  'Oluchi',
+  'Bashir',
+  'Kemi',
+  'Ikenna',
+  'Hauwa',
+  'Gbenga',
+  'Chioma',
+  'Musa',
+  'Yetunde',
+  'Abdul',
 ];
 const LAST_NAMES = [
-  'Okafor','Adeyemi','Balogun','Eze','Mohammed','Okonkwo','Abiodun','Nwachukwu','Bello','Ogunleye',
-  'Danjuma','Chukwu','Aliyu','Oyelaran','Umeh','Sanni','Ibekwe','Lawal','Nwosu','Adebayo',
+  'Okafor',
+  'Adeyemi',
+  'Balogun',
+  'Eze',
+  'Mohammed',
+  'Okonkwo',
+  'Abiodun',
+  'Nwachukwu',
+  'Bello',
+  'Ogunleye',
+  'Danjuma',
+  'Chukwu',
+  'Aliyu',
+  'Oyelaran',
+  'Umeh',
+  'Sanni',
+  'Ibekwe',
+  'Lawal',
+  'Nwosu',
+  'Adebayo',
 ];
 
 /** Deterministic per-run pseudo-random, so a dry run predicts the commit. */
@@ -304,7 +405,9 @@ function makeRng(seed: string) {
     h = Math.imul(h, 16777619);
   }
   return () => {
-    h ^= h << 13; h ^= h >>> 17; h ^= h << 5;
+    h ^= h << 13;
+    h ^= h >>> 17;
+    h ^= h << 5;
     return ((h >>> 0) % 100000) / 100000;
   };
 }
@@ -316,7 +419,10 @@ function monthsBetween(startMonth: string, endMonth: string): string[] {
   while (y < ey || (y === ey && m <= em)) {
     out.push(`${y}-${String(m).padStart(2, '0')}`);
     m += 1;
-    if (m > 12) { m = 1; y += 1; }
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
   }
   return out;
 }
@@ -359,10 +465,14 @@ function startOfMonth(month: string): string {
  * and only dates near month-end can affect a pay day.
  */
 const NG_HOLIDAYS = new Set([
-  '2025-12-25', '2025-12-26', // Christmas / Boxing Day
-  '2026-12-25', '2026-12-26',
-  '2025-10-01', '2026-10-01', // Independence Day
-  '2026-05-01', '2025-05-01', // Workers' Day
+  '2025-12-25',
+  '2025-12-26', // Christmas / Boxing Day
+  '2026-12-25',
+  '2026-12-26',
+  '2025-10-01',
+  '2026-10-01', // Independence Day
+  '2026-05-01',
+  '2025-05-01', // Workers' Day
 ]);
 
 /**
@@ -473,7 +583,12 @@ async function main() {
       console.log(`${spec.name} — joined ${spec.joined} · no payroll run`);
       continue;
     }
-    const months = payableMonths(spec.firstPayroll, currentMonth, spec.payDay, today);
+    const months = payableMonths(
+      spec.firstPayroll,
+      currentMonth,
+      spec.payDay,
+      today,
+    );
     // Plan against a throwaway RNG so the dry run reports the real shape
     // without consuming the sequence the commit will use.
     const preview = planWorkforce(spec, months, makeRng(RUN_ID + spec.domain));
@@ -505,13 +620,16 @@ async function main() {
   );
 
   if (!COMMIT) {
-    console.log('\n🔍 Dry run — nothing written. Re-run with --commit to apply.\n');
+    console.log(
+      '\n🔍 Dry run — nothing written. Re-run with --commit to apply.\n',
+    );
     return;
   }
 
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    ssl: process.env.PGSSL_DISABLE === '1' ? false : { rejectUnauthorized: false },
+    ssl:
+      process.env.PGSSL_DISABLE === '1' ? false : { rejectUnauthorized: false },
   });
 
   // Boot the Nest context so RunService and everything it injects is live.
@@ -523,7 +641,12 @@ async function main() {
 
   try {
     for (const spec of COMPANIES) {
-      const months = payableMonths(spec.firstPayroll, currentMonth, spec.payDay, today);
+      const months = payableMonths(
+        spec.firstPayroll,
+        currentMonth,
+        spec.payDay,
+        today,
+      );
       const companyId = randomUUID();
       const roleId = randomUUID();
       const adminUserId = randomUUID();
@@ -537,7 +660,15 @@ async function main() {
       await pool.query(
         `insert into companies (id, name, domain, country, currency, reg_no, is_active, primary_contact_name, primary_contact_email, subscription_plan, created_at, updated_at)
          values ($1,$2,$3,'nigeria','NGN',$4,true,$5,$6,'pro',$7::timestamp,$7::timestamp)`,
-        [companyId, spec.name, spec.domain, TAG, 'Operations Lead', `ops@${spec.domain}.ng`, spec.joined],
+        [
+          companyId,
+          spec.name,
+          spec.domain,
+          TAG,
+          'Operations Lead',
+          `ops@${spec.domain}.ng`,
+          spec.joined,
+        ],
       );
       await pool.query(
         `insert into company_roles (id, company_id, name) values ($1,$2,'super_admin')`,
@@ -546,7 +677,14 @@ async function main() {
       await pool.query(
         `insert into users (id, email, password, first_name, last_name, company_id, company_role_id, is_verified, created_at, updated_at)
          values ($1,$2,$3,'Payroll','Admin',$4,$5,true,$6::timestamp,$6::timestamp)`,
-        [adminUserId, `payroll@${spec.domain}.ng`, inertPassword, companyId, roleId, spec.joined],
+        [
+          adminUserId,
+          `payroll@${spec.domain}.ng`,
+          inertPassword,
+          companyId,
+          roleId,
+          spec.joined,
+        ],
       );
 
       // Payroll configuration the engine reads.
@@ -571,9 +709,13 @@ async function main() {
         `insert into pay_schedules (id, company_id, start_date, pay_frequency, pay_schedule, weekend_adjustment, holiday_adjustment, created_at, updated_at)
          values ($1,$2,$3::timestamp,'monthly',$4::jsonb,'friday','previous',$5::timestamp,$5::timestamp)`,
         [
-          scheduleId, companyId, spec.joined,
+          scheduleId,
+          companyId,
+          spec.joined,
           JSON.stringify(
-            months.map((m) => `${resolvePayDate(m, spec.payDay)}T23:59:59.999Z`),
+            months.map(
+              (m) => `${resolvePayDate(m, spec.payDay)}T23:59:59.999Z`,
+            ),
           ),
           spec.joined,
         ],
@@ -594,8 +736,14 @@ async function main() {
 
       // Same per-company RNG seed the dry-run preview uses, so the plan it
       // printed is exactly what gets written.
-      const workforce = planWorkforce(spec, months, makeRng(RUN_ID + spec.domain));
-      const finalHeadcount = workforce.filter((p) => p.endMonth === null).length;
+      const workforce = planWorkforce(
+        spec,
+        months,
+        makeRng(RUN_ID + spec.domain),
+      );
+      const finalHeadcount = workforce.filter(
+        (p) => p.endMonth === null,
+      ).length;
 
       // Employees + compensation. The engine reads gross from
       // employee_compensations, so that row is what actually drives payroll.
@@ -608,7 +756,16 @@ async function main() {
         await pool.query(
           `insert into users (id, email, password, first_name, last_name, company_id, company_role_id, is_verified, created_at, updated_at)
            values ($1,$2,$3,$4,$5,$6,$7,true,$8::timestamp,$8::timestamp)`,
-          [userId, email, inertPassword, first, last, companyId, roleId, person.startDate],
+          [
+            userId,
+            email,
+            inertPassword,
+            first,
+            last,
+            companyId,
+            roleId,
+            person.startDate,
+          ],
         );
         // employment_start_date and effective_date are text columns while
         // created_at is a timestamp, so each takes its own cast parameter.
@@ -618,8 +775,16 @@ async function main() {
           `insert into employees (id, employee_number, user_id, company_id, pay_group_id, first_name, last_name, email, employment_start_date, employment_end_date, employment_status, created_at)
            values ($1,$2,$3,$4,$5,$6,$7,$8,$9::text,$10::timestamp,'active',$11::timestamp)`,
           [
-            person.id, `EMP${String(i + 1).padStart(4, '0')}`, userId, companyId,
-            payGroupId, first, last, email, person.startDate, person.endDate,
+            person.id,
+            `EMP${String(i + 1).padStart(4, '0')}`,
+            userId,
+            companyId,
+            payGroupId,
+            first,
+            last,
+            email,
+            person.startDate,
+            person.endDate,
             person.startDate,
           ],
         );
@@ -629,8 +794,12 @@ async function main() {
           `insert into employee_compensations (id, employee_id, gross_salary, effective_date, apply_nhf, created_at, updated_at)
            values ($1,$2,$3,$4::text,$6,$5::timestamp,$5::timestamp)`,
           [
-            randomUUID(), person.id, person.gross * 12, person.startDate,
-            person.startDate, spec.appliesNhf,
+            randomUUID(),
+            person.id,
+            person.gross * 12,
+            person.startDate,
+            person.startDate,
+            spec.appliesNhf,
           ],
         );
       }
@@ -657,7 +826,9 @@ async function main() {
         // The engine pays whoever is 'active' at call time, and all months run
         // in one pass — so the roster is set before each run: future hires are
         // held as 'onboarding', past leavers marked 'resigned'.
-        const active = workforce.filter((p) => employedIn(p, month)).map((p) => p.id);
+        const active = workforce
+          .filter((p) => employedIn(p, month))
+          .map((p) => p.id);
         const notYet = workforce
           .filter((p) => month < p.startMonth)
           .map((p) => p.id);
@@ -721,8 +892,12 @@ async function main() {
 
       // Settle final statuses: the loop leaves them reflecting the last month
       // only, and anyone still employed must end up 'active'.
-      const stillEmployed = workforce.filter((p) => p.endMonth === null).map((p) => p.id);
-      const departed = workforce.filter((p) => p.endMonth !== null).map((p) => p.id);
+      const stillEmployed = workforce
+        .filter((p) => p.endMonth === null)
+        .map((p) => p.id);
+      const departed = workforce
+        .filter((p) => p.endMonth !== null)
+        .map((p) => p.id);
       if (stillEmployed.length) {
         await pool.query(
           `update employees set employment_status='active' where id = any($1)`,

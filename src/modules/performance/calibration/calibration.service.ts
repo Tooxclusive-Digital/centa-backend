@@ -4,7 +4,7 @@ import { UpdateCalibrationDto } from './dto/update-calibration.dto';
 
 @Injectable()
 export class CalibrationService {
-  create(createCalibrationDto: CreateCalibrationDto) {
+  create(_createCalibrationDto: CreateCalibrationDto) {
     return 'This action adds a new calibration';
   }
 
@@ -16,7 +16,7 @@ export class CalibrationService {
     return `This action returns a #${id} calibration`;
   }
 
-  update(id: number, updateCalibrationDto: UpdateCalibrationDto) {
+  update(id: number, _updateCalibrationDto: UpdateCalibrationDto) {
     return `This action updates a #${id} calibration`;
   }
 

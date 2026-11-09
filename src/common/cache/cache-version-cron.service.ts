@@ -1,5 +1,4 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import { CacheService } from './cache.service';
 import { CompanyService } from 'src/modules/core/company/company.service';
 
@@ -16,7 +15,10 @@ export class CacheVersionCronService {
    * Reset all company cache versions back to 1 at midnight on the 1st day of each quarter.
    * You can adjust CronExpression to monthly, weekly, etc.
    */
-  @Cron(CronExpression.EVERY_1ST_DAY_OF_MONTH_AT_MIDNIGHT)
+  // Off: resetting to 1 lets the counter climb back onto versions whose old
+  // entries are still stored, so stale results come back. Versions only need
+  // to go up. Kept for running by hand after a full cache flush.
+  // @Cron(CronExpression.EVERY_1ST_DAY_OF_MONTH_AT_MIDNIGHT)
   async resetCompanyCacheVersions() {
     const companies = await this.companyService.getAllCompanies();
     if (!companies?.length) {

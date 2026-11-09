@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, count, desc, eq, gte, sql } from 'drizzle-orm';
+import { count, desc, eq, gte, sql } from 'drizzle-orm';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { companies, employees } from 'src/drizzle/schema';
@@ -271,24 +271,26 @@ export class PlatformMetricsService {
   async getStatutoryTrend(interval: Interval = 'month', since?: Date) {
     const bucket = this.truncExpr(payroll.payrollDate, interval).as('period');
 
-    return this.db
-      .select({
-        period: bucket,
-        currency: companies.currency,
-        payeTax: sql<string>`coalesce(sum(${payroll.payeTax}), 0)::text`,
-        pension: sql<string>`coalesce(sum(${payroll.pensionContribution} + ${payroll.employerPensionContribution}), 0)::text`,
-        nhf: sql<string>`coalesce(sum(${payroll.nhfContribution}), 0)::text`,
-      })
-      .from(payroll)
-      .innerJoin(companies, eq(payroll.companyId, companies.id))
-      .where(
-        since
-          ? gte(payroll.payrollDate, sql`${since.toISOString().slice(0, 10)}`)
-          : undefined,
-      )
-      // Ordinals: 1 = period bucket, 2 = currency (select order).
-      .groupBy(sql`1`, sql`2`)
-      .orderBy(sql`1`);
+    return (
+      this.db
+        .select({
+          period: bucket,
+          currency: companies.currency,
+          payeTax: sql<string>`coalesce(sum(${payroll.payeTax}), 0)::text`,
+          pension: sql<string>`coalesce(sum(${payroll.pensionContribution} + ${payroll.employerPensionContribution}), 0)::text`,
+          nhf: sql<string>`coalesce(sum(${payroll.nhfContribution}), 0)::text`,
+        })
+        .from(payroll)
+        .innerJoin(companies, eq(payroll.companyId, companies.id))
+        .where(
+          since
+            ? gte(payroll.payrollDate, sql`${since.toISOString().slice(0, 10)}`)
+            : undefined,
+        )
+        // Ordinals: 1 = period bucket, 2 = currency (select order).
+        .groupBy(sql`1`, sql`2`)
+        .orderBy(sql`1`)
+    );
   }
 
   /**
@@ -575,7 +577,10 @@ export class PlatformMetricsService {
       currentlyActive,
       // Null when nothing has activated yet — the UI shows a dash rather than
       // implying a zero-day activation.
-      medianDaysToActivate: median === null || median === undefined ? null : Math.round(Number(median)),
+      medianDaysToActivate:
+        median === null || median === undefined
+          ? null
+          : Math.round(Number(median)),
       /**
        * Not yet instrumented. Payroll runs carry no start/finish timestamps and
        * there is no run-failure log, so average processing time and error rate
@@ -633,7 +638,10 @@ export class PlatformMetricsService {
         lastPayrollDate: lastPayroll.lastPayrollDate,
       })
       .from(companies)
-      .leftJoin(liveEmployeeCount, eq(companies.id, liveEmployeeCount.companyId))
+      .leftJoin(
+        liveEmployeeCount,
+        eq(companies.id, liveEmployeeCount.companyId),
+      )
       .leftJoin(lastPayroll, eq(companies.id, lastPayroll.companyId))
       .orderBy(desc(companies.createdAt))
       .limit(limit)

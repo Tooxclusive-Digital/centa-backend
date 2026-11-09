@@ -248,7 +248,8 @@ export class GenerateReportsService {
       absent: stats.absent,
       total: stats.total,
       attendanceRate:
-        (stats.total ? (stats.present / stats.total) * 100 : 0).toFixed(2) + '%',
+        (stats.total ? (stats.present / stats.total) * 100 : 0).toFixed(2) +
+        '%',
     }));
 
     const filename = `department_attendance_${companyId}_${yearMonth}`;
@@ -307,7 +308,7 @@ export class GenerateReportsService {
       hoursWorked: '',
     };
 
-    const exportData: typeof blankRow[] = [];
+    const exportData: (typeof blankRow)[] = [];
     let lastEmployeeId: string | null = null;
 
     for (const row of rows) {
@@ -325,7 +326,8 @@ export class GenerateReportsService {
         clockIn: row.clockIn ?? 'N/A',
         clockOut: row.clockOut ?? 'N/A',
         status: row.status,
-        latenessMinutes: row.latenessMinutes > 0 ? String(row.latenessMinutes) : '-',
+        latenessMinutes:
+          row.latenessMinutes > 0 ? String(row.latenessMinutes) : '-',
         hoursWorked: row.hoursWorked ?? 'N/A',
       });
       lastEmployeeId = row.employeeNumber;

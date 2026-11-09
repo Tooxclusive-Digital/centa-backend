@@ -25,7 +25,9 @@ export class AutoCreatePerformanceCronService {
     private readonly employeeService: EmployeesService,
   ) {}
 
-  @Cron(CronExpression.EVERY_YEAR)
+  // Daily, so the frequency setting and new joiners are picked up. Existing
+  // appraisals are skipped, so re-running is safe.
+  @Cron(CronExpression.EVERY_DAY_AT_4AM)
   async handlePerformanceAutomation() {
     const companies = await this.companyService.getAllCompanies();
     const MAX_APPRAISALS_PER_COMPANY = 100;
@@ -35,9 +37,10 @@ export class AutoCreatePerformanceCronService {
         company.id,
       );
 
-      const autoCreateCycles = settings.autoCreateCycles ?? true;
-      const autoCreateAppraisals = settings.autoCreateAppraisals ?? true;
-      const frequency = settings.appraisalFrequency ?? 'quarterly';
+      // Keys come back without the "performance." prefix, in snake_case.
+      const autoCreateCycles = settings.auto_create_cycles ?? true;
+      const autoCreateAppraisals = settings.auto_create_appraisals ?? true;
+      const frequency = settings.appraisals_frequency ?? 'quarterly';
 
       const now = new Date();
 

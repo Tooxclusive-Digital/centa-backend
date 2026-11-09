@@ -43,6 +43,8 @@ export const FinanceOfficerPermissions = [
   // Employees (view all & fallback managers)
   'employees.read_all',
   'employees.read_one',
+  'employees.read_self',
+  'payroll.run.approve',
   'employees.fallback_managers',
   'employees.search',
 

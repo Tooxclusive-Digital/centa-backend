@@ -31,14 +31,14 @@ export class OffersController extends BaseController {
 
   @Post()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['offers.manage'])
+  @SetMetadata('permissions', ['offers.manage'])
   create(@Body() createOfferDto: CreateOfferDto, @CurrentUser() user: User) {
     return this.offersService.create(createOfferDto, user);
   }
 
   @Get('variables')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['offers.manage'])
+  @SetMetadata('permissions', ['offers.manage'])
   getTemplateVariables(
     @Query() dto: GetOfferTemplateVariablesDto,
     @CurrentUser() user: User,
@@ -52,26 +52,27 @@ export class OffersController extends BaseController {
 
   @Get('variables/:id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['offers.manage'])
+  @SetMetadata('permissions', ['offers.manage'])
   getTemplateVariablesFromOffer(@Param('id') id: string) {
     return this.offersService.getTemplateVariablesFromOffer(id);
   }
 
   @Get()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['offers.manage'])
+  @SetMetadata('permissions', ['offers.manage'])
   findAll(@CurrentUser() user: User) {
     return this.offersService.findAll(user.companyId);
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.offersService.findOne(+id);
-  }
+  // Placeholder with no login check; returned text, not an offer.
+  // @Get(':id')
+  // findOne(@Param('id') id: string) {
+  //   return this.offersService.findOne(+id);
+  // }
 
   @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['offers.manage'])
+  @SetMetadata('permissions', ['offers.manage'])
   update(
     @Param('id') id: string,
     @Body() updateOfferDto: UpdateOfferDto,
@@ -82,7 +83,7 @@ export class OffersController extends BaseController {
 
   @Post(':offerId/send')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['offers.manage'])
+  @SetMetadata('permissions', ['offers.manage'])
   async sendOffer(
     @Param('offerId') offerId: string,
     @Body('email') email: string,

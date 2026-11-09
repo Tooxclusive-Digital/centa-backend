@@ -20,21 +20,21 @@ export class PayrollSettingsController extends BaseController {
 
   @Get('statutory-deductions')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll_settings.read'])
+  @SetMetadata('permissions', ['payroll_settings.read'])
   async getStatutoryDeductions(@CurrentUser() user: User) {
     return this.payrollSettingsService.payrollSettings(user.companyId);
   }
 
   @Get('allowance-settings')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll_settings.read'])
+  @SetMetadata('permissions', ['payroll_settings.read'])
   async getAllowanceSettings(@CurrentUser() user: User) {
     return this.payrollSettingsService.allowanceSettings(user.companyId);
   }
 
   @Get('approval-proration')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll_settings.read'])
+  @SetMetadata('permissions', ['payroll_settings.read'])
   async getApprovalAndProration(@CurrentUser() user: User) {
     return this.payrollSettingsService.getApprovalAndProrationSettings(
       user.companyId,
@@ -43,14 +43,14 @@ export class PayrollSettingsController extends BaseController {
 
   @Get('loan-settings')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll_settings.read'])
+  @SetMetadata('permissions', ['payroll_settings.read'])
   async getLoanSettings(@CurrentUser() user: User) {
     return this.payrollSettingsService.getLoanSettings(user.companyId);
   }
 
   @Get('13th-month')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll_settings.read'])
+  @SetMetadata('permissions', ['payroll_settings.read'])
   async getThirteenthMonthSettings(@CurrentUser() user: User) {
     return this.payrollSettingsService.getThirteenthMonthSettings(
       user.companyId,
@@ -59,7 +59,7 @@ export class PayrollSettingsController extends BaseController {
 
   @Patch('update-payroll-setting')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll_settings.manage'])
+  @SetMetadata('permissions', ['payroll_settings.manage'])
   async updatePayrollSetting(
     @CurrentUser() user: User,
     @Body('key') key: string,

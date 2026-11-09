@@ -7,15 +7,26 @@ import {
 import { Inject } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { CreateConclusionDto } from './dto/create-conclusion.dto';
 import { UpdateConclusionDto } from './dto/update-conclusion.dto';
 import { assessmentConclusions } from '../schema/performance-assessment-conclusions.schema';
 import { performanceAssessments } from '../schema/performance-assessments.schema';
 import { companyRoles, users } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
+import type { User } from 'src/common/types/user.type';
 
+// `approved` now means completed. `pending_hr` and `needs_changes` only exist on
+// reviews from before the HR step was dropped; they can still be completed.
 type ReviewStatus = 'draft' | 'pending_hr' | 'needs_changes' | 'approved';
+
+const hasText = (html?: string | null) =>
+  Boolean(
+    html
+      ?.replace(/<[^>]*>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .trim(),
+  );
 
 @Injectable()
 export class AssessmentConclusionsService {
@@ -31,9 +42,13 @@ export class AssessmentConclusionsService {
   async createConclusion(
     assessmentId: string,
     dto: CreateConclusionDto,
-    authorId: string,
+    user: User,
   ) {
-    const assessment = await this.getAssessmentOrThrow(assessmentId);
+    const authorId = user.id;
+    const assessment = await this.getAssessmentOrThrow(
+      assessmentId,
+      user.companyId,
+    );
 
     const isReviewer = assessment.reviewerId === authorId;
     const isHR = await this.isHR(authorId);
@@ -67,46 +82,18 @@ export class AssessmentConclusionsService {
     return created;
   }
 
-  /**
-   * Update body fields:
-   * - LM can edit when: draft OR needs_changes
-   * - HR can edit when: pending_hr (and optionally needs_changes if you want)
-   * - locked when: approved
-   */
+  /** Only the reviewer edits until it's complete. */
   async updateConclusion(
     assessmentId: string,
     dto: UpdateConclusionDto,
-    authorId: string,
+    user: User,
   ) {
-    const assessment = await this.getAssessmentOrThrow(assessmentId);
+    const assessment = await this.getAssessmentOrThrow(
+      assessmentId,
+      user.companyId,
+    );
     const conclusion = await this.getConclusionOrThrow(assessmentId);
-
-    if (conclusion.reviewStatus === 'approved') {
-      throw new BadRequestException(
-        'Conclusion is approved and cannot be edited',
-      );
-    }
-
-    const isReviewer = assessment.reviewerId === authorId;
-    const isHR = await this.isHR(authorId);
-
-    if (
-      conclusion.reviewStatus === 'draft' ||
-      conclusion.reviewStatus === 'needs_changes'
-    ) {
-      if (!isReviewer) {
-        // keep strict: only LM edits in these stages
-        throw new ForbiddenException(
-          'Only the line manager can edit at this stage',
-        );
-      }
-    } else if (conclusion.reviewStatus === 'pending_hr') {
-      if (!isHR) {
-        throw new ForbiddenException('Only HR can edit at this stage');
-      }
-    } else {
-      throw new BadRequestException('Invalid review status');
-    }
+    await this.assertCanWrite(assessment, conclusion, user);
 
     const [updated] = await this.db
       .update(assessmentConclusions)
@@ -118,119 +105,74 @@ export class AssessmentConclusionsService {
     return updated;
   }
 
-  /**
-   * LM -> HR: submit for HR review
-   * allowed when: draft OR needs_changes
-   */
-  async submitConclusionToHR(assessmentId: string, authorId: string) {
-    const assessment = await this.getAssessmentOrThrow(assessmentId);
+  /** Locks the conclusion and marks the review submitted. */
+  async completeReview(assessmentId: string, user: User) {
+    const assessment = await this.getAssessmentOrThrow(
+      assessmentId,
+      user.companyId,
+    );
     const conclusion = await this.getConclusionOrThrow(assessmentId);
+    await this.assertCanWrite(assessment, conclusion, user);
 
-    if (assessment.reviewerId !== authorId) {
-      throw new ForbiddenException('Only the line manager can submit to HR');
+    if (
+      !hasText(conclusion.summary) ||
+      !hasText(conclusion.strengths) ||
+      !hasText(conclusion.areasForImprovement)
+    ) {
+      throw new BadRequestException(
+        'Add a summary, strengths and areas for improvement first.',
+      );
     }
 
-    if (!['draft', 'needs_changes'].includes(conclusion.reviewStatus)) {
-      throw new BadRequestException('Conclusion is not ready to submit to HR');
-    }
-
-    const [updated] = await this.db
-      .update(assessmentConclusions)
-      .set({
-        reviewStatus: 'pending_hr' as ReviewStatus,
-        submittedToHrAt: new Date(),
-        submittedToHrBy: authorId,
-        // clear any old change request note so UI doesn’t show stale data
-        changesRequestedAt: null,
-        changesRequestedBy: null,
-        changesRequestNote: null,
-        updatedAt: new Date(),
-      } as any)
-      .where(eq(assessmentConclusions.assessmentId, assessmentId))
-      .returning();
-
-    // (Optional) keep your existing behavior: assessment becomes submitted when LM sends to HR
-    await this.db
-      .update(performanceAssessments)
-      .set({ status: 'submitted', submittedAt: new Date() })
-      .where(eq(performanceAssessments.id, assessmentId));
-
-    await this.invalidate(assessment.companyId);
-    return updated;
-  }
-
-  /**
-   * HR -> LM: request changes (send back)
-   * allowed when: pending_hr
-   */
-  async requestChanges(assessmentId: string, note: string, authorId: string) {
-    if (!note?.trim()) throw new BadRequestException('A note is required');
-
-    const assessment = await this.getAssessmentOrThrow(assessmentId);
-    const conclusion = await this.getConclusionOrThrow(assessmentId);
-
-    const isHR = await this.isHR(authorId);
-    if (!isHR) throw new ForbiddenException('Only HR can request changes');
-
-    if (conclusion.reviewStatus !== 'pending_hr') {
-      throw new BadRequestException('Conclusion is not pending HR review');
-    }
-
-    const [updated] = await this.db
-      .update(assessmentConclusions)
-      .set({
-        reviewStatus: 'needs_changes' as ReviewStatus,
-        changesRequestedAt: new Date(),
-        changesRequestedBy: authorId,
-        changesRequestNote: note.trim(),
-        updatedAt: new Date(),
-      } as any)
-      .where(eq(assessmentConclusions.assessmentId, assessmentId))
-      .returning();
-
-    // Reopen the review so the reviewer can actually make those changes.
-    await this.db
-      .update(performanceAssessments)
-      .set({ status: 'in_progress', submittedAt: null })
-      .where(eq(performanceAssessments.id, assessmentId));
-
-    await this.invalidate(assessment.companyId);
-    return updated;
-  }
-
-  /**
-   * HR final approve (locks)
-   * allowed when: pending_hr
-   */
-  async approveConclusion(assessmentId: string, authorId: string) {
-    const assessment = await this.getAssessmentOrThrow(assessmentId);
-    const conclusion = await this.getConclusionOrThrow(assessmentId);
-
-    const isHR = await this.isHR(authorId);
-    if (!isHR) throw new ForbiddenException('Only HR can approve');
-
-    if (conclusion.reviewStatus !== 'pending_hr') {
-      throw new BadRequestException('Conclusion is not pending HR review');
-    }
-
-    const [approved] = await this.db
+    const now = new Date();
+    const [completed] = await this.db
       .update(assessmentConclusions)
       .set({
         reviewStatus: 'approved' as ReviewStatus,
-        hrApprovedAt: new Date(),
-        hrApprovedBy: authorId,
-        updatedAt: new Date(),
+        // Who completed it, and when. The column names predate dropping HR approval.
+        hrApprovedAt: now,
+        hrApprovedBy: user.id,
+        updatedAt: now,
       } as any)
       .where(eq(assessmentConclusions.assessmentId, assessmentId))
       .returning();
 
+    await this.db
+      .update(performanceAssessments)
+      .set({ status: 'submitted', submittedAt: now })
+      .where(eq(performanceAssessments.id, assessmentId));
+
     await this.invalidate(assessment.companyId);
-    return approved;
+    return completed;
+  }
+
+  /**
+   * The reviewer can write until the review is complete. HR can only finish
+   * reviews that were left waiting for them under the old HR step.
+   */
+  private async assertCanWrite(
+    assessment: { reviewerId: string },
+    conclusion: { reviewStatus: ReviewStatus },
+    user: User,
+  ) {
+    if (conclusion.reviewStatus === 'approved') {
+      throw new BadRequestException(
+        'This review is complete and can no longer be edited.',
+      );
+    }
+    if (assessment.reviewerId === user.id) return;
+    if (
+      conclusion.reviewStatus === 'pending_hr' &&
+      (await this.isHR(user.id))
+    ) {
+      return;
+    }
+    throw new ForbiddenException('Only the reviewer can edit this review.');
   }
 
   /** Cached + versioned fetch. */
-  async getConclusionByAssessment(assessmentId: string) {
-    const assessment = await this.getAssessmentOrThrow(assessmentId);
+  async getConclusionByAssessment(assessmentId: string, companyId: string) {
+    const assessment = await this.getAssessmentOrThrow(assessmentId, companyId);
 
     return this.cache.getOrSetVersioned(
       assessment.companyId,
@@ -252,11 +194,16 @@ export class AssessmentConclusionsService {
   // Internals
   // ------------------------
 
-  private async getAssessmentOrThrow(assessmentId: string) {
+  private async getAssessmentOrThrow(assessmentId: string, companyId: string) {
     const [assessment] = await this.db
       .select()
       .from(performanceAssessments)
-      .where(eq(performanceAssessments.id, assessmentId))
+      .where(
+        and(
+          eq(performanceAssessments.id, assessmentId),
+          eq(performanceAssessments.companyId, companyId),
+        ),
+      )
       .limit(1);
 
     if (!assessment) throw new NotFoundException('Assessment not found');

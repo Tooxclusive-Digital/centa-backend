@@ -424,25 +424,24 @@ export class ReportService {
       upwardFeedback,
       selfFeedback,
       topEmployees,
-    ] =
-      await Promise.all([
-        this.getGoalReport(user, { cycleId: performanceCycle.id }),
-        this.getFeedbackReport(user, { type: 'peer' }, cyclePeriod),
-        this.getFeedbackReport(
-          user,
-          { type: 'manager_to_employee' },
-          cyclePeriod,
-        ),
-        this.getFeedbackReport(
-          user,
-          { type: 'employee_to_manager' },
-          cyclePeriod,
-        ),
-        this.getFeedbackReport(user, { type: 'self' }, cyclePeriod),
-        this.getTopEmployees(user, {
-          cycleType: 'performance',
-        }),
-      ]);
+    ] = await Promise.all([
+      this.getGoalReport(user, { cycleId: performanceCycle.id }),
+      this.getFeedbackReport(user, { type: 'peer' }, cyclePeriod),
+      this.getFeedbackReport(
+        user,
+        { type: 'manager_to_employee' },
+        cyclePeriod,
+      ),
+      this.getFeedbackReport(
+        user,
+        { type: 'employee_to_manager' },
+        cyclePeriod,
+      ),
+      this.getFeedbackReport(user, { type: 'self' }, cyclePeriod),
+      this.getTopEmployees(user, {
+        cycleType: 'performance',
+      }),
+    ]);
 
     // 3) Goal KPIs
     const totalGoals = goals.length;

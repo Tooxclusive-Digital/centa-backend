@@ -25,14 +25,18 @@ export class TaxController extends BaseController {
   }
 
   @Get('tax-filings-download/:id')
-  @SetMetadata('permission', ['tax.download'])
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['tax.download'])
   async downloadExcel(
+    @CurrentUser() user: User,
     @Param('id') tax_filing_id: string,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     try {
-      const buffer =
-        await this.taxService.generateTaxFilingExcel(tax_filing_id);
+      const buffer = await this.taxService.generateTaxFilingExcel(
+        tax_filing_id,
+        user.companyId,
+      );
 
       reply
         .header(
@@ -54,8 +58,10 @@ export class TaxController extends BaseController {
   }
 
   @Get('voluntary-download')
-  @SetMetadata('permission', ['tax.download'])
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['tax.download'])
   async downloadVoluntary(
+    @CurrentUser() user: User,
     @Query('type') type: string,
     @Query('month') month: string,
     @Res({ passthrough: true }) reply: FastifyReply,
@@ -64,6 +70,7 @@ export class TaxController extends BaseController {
       const buffer = await this.taxService.generateVoluntaryDeductionsExcel(
         type,
         month,
+        user.companyId,
       );
 
       reply
@@ -87,14 +94,14 @@ export class TaxController extends BaseController {
 
   @Get()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['tax.read'])
+  @SetMetadata('permissions', ['tax.read'])
   async getCompanyTaxFilings(@CurrentUser() user: User) {
     return this.taxService.getCompanyTaxFilings(user.companyId);
   }
 
   @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['tax.manage'])
+  @SetMetadata('permissions', ['tax.manage'])
   @Audit({ action: 'Update Company Tax Filings', entity: 'Tax' })
   async updateCompanyTaxFilings(
     @Param('id') id: string,
@@ -105,7 +112,7 @@ export class TaxController extends BaseController {
 
   @Post('tax-filing')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['tax.manage'])
+  @SetMetadata('permissions', ['tax.manage'])
   async createCompanyTaxFiling(@CurrentUser() user: User) {
     return this.taxService.onPayrollApproval(
       user.companyId,

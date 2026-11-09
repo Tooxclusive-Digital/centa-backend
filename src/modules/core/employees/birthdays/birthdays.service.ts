@@ -84,9 +84,10 @@ export class BirthdaysService {
               sql<string>`TO_CHAR(${employeeProfiles.dateOfBirth}, 'MM-DD')`.as(
                 'birthday_month_day',
               ),
-            nextOccurrence: sql<string>`TO_CHAR(${nextOccurrence}, 'YYYY-MM-DD')`.as(
-              'next_occurrence',
-            ),
+            nextOccurrence:
+              sql<string>`TO_CHAR(${nextOccurrence}, 'YYYY-MM-DD')`.as(
+                'next_occurrence',
+              ),
             daysAway: sql<number>`(${nextOccurrence} - CURRENT_DATE)::int`.as(
               'days_away',
             ),

@@ -267,7 +267,7 @@ export class TaxService {
     return { success: true };
   }
 
-  async generateTaxFilingExcel(tax_filing_id: string) {
+  async generateTaxFilingExcel(tax_filing_id: string, companyId: string) {
     const taxFiling = await this.db
       .select({
         company_name: companies.name,
@@ -277,7 +277,12 @@ export class TaxService {
       })
       .from(taxFilings)
       .innerJoin(companies, eq(taxFilings.companyId, companies.id))
-      .where(eq(taxFilings.id, tax_filing_id))
+      .where(
+        and(
+          eq(taxFilings.id, tax_filing_id),
+          eq(taxFilings.companyId, companyId),
+        ),
+      )
       .execute();
 
     if (!taxFiling.length)
@@ -428,6 +433,7 @@ export class TaxService {
   async generateVoluntaryDeductionsExcel(
     deductionName: string,
     payrollMonth: string,
+    companyId: string,
   ) {
     const records = await this.db
       .select({
@@ -441,6 +447,7 @@ export class TaxService {
       .from(filingVoluntaryDeductions)
       .where(
         and(
+          eq(filingVoluntaryDeductions.companyId, companyId),
           eq(filingVoluntaryDeductions.deductionName, deductionName),
           eq(filingVoluntaryDeductions.payrollMonth, payrollMonth),
         ),

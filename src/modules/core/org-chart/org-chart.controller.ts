@@ -11,6 +11,13 @@ export class OrgChartController extends BaseController {
     super();
   }
 
+  /** Flat list of active people; the org chart builds the tree from it. */
+  @Get('people')
+  @UseGuards(JwtAuthGuard)
+  async getPeople(@CurrentUser() user: User) {
+    return this.orgChartService.getPeople(user.companyId);
+  }
+
   @Get()
   @UseGuards(JwtAuthGuard)
   @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])

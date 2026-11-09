@@ -1373,14 +1373,47 @@ export class EmployeesService {
     );
   }
 
-  async assignManager(employeeId: string, managerId: string) {
+  /**
+   * Both people must be in the caller's company, and the new manager can't
+   * be the employee or anyone who already reports up to them (a loop).
+   */
+  async assignManager(
+    employeeId: string,
+    managerId: string,
+    companyId: string,
+  ) {
     const [employee] = await this.db
       .select({ companyId: employees.companyId })
       .from(this.table)
-      .where(eq(this.table.id, employeeId))
+      .where(
+        and(eq(this.table.id, employeeId), eq(this.table.companyId, companyId)),
+      )
       .execute();
 
     if (!employee) throw new NotFoundException('Employee not found');
+    if (managerId === employeeId) {
+      throw new BadRequestException('Someone can’t be their own manager.');
+    }
+
+    // Walk up from the new manager; reaching the employee would make a loop.
+    const chain = await this.db
+      .select({ id: employees.id, managerId: employees.managerId })
+      .from(employees)
+      .where(eq(employees.companyId, companyId))
+      .execute();
+    const managerOf = new Map(chain.map((row) => [row.id, row.managerId]));
+    if (!managerOf.has(managerId)) {
+      throw new NotFoundException('Manager not found');
+    }
+    let cursor: string | null | undefined = managerId;
+    for (let steps = 0; cursor && steps < chain.length; steps++) {
+      if (cursor === employeeId) {
+        throw new BadRequestException(
+          'That would make a reporting loop: the new manager already reports to this person.',
+        );
+      }
+      cursor = managerOf.get(cursor);
+    }
 
     const [updated] = await this.db
       .update(this.table)

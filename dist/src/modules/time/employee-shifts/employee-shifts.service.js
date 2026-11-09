@@ -100,9 +100,23 @@ let EmployeeShiftsService = class EmployeeShiftsService {
         if (!employeeShift) {
             throw new common_1.NotFoundException(`Employee shift ${employeeShiftId} not found.`);
         }
+        const [shift] = await this.db
+            .select({ id: schema_2.shifts.id })
+            .from(schema_2.shifts)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_2.shifts.id, dto.shiftId), (0, drizzle_orm_1.eq)(schema_2.shifts.companyId, user.companyId)))
+            .execute();
+        if (!shift) {
+            throw new common_1.BadRequestException(`Shift ${dto.shiftId} not found.`);
+        }
+        if (dto.shiftDate &&
+            dto.shiftDate !== employeeShift.shiftDate &&
+            employeeShift.employeeId) {
+            await this.assertNoOverlap(user.companyId, employeeShift.employeeId, dto.shiftDate);
+        }
         const [updatedRec] = await this.db
             .update(employee_shifts_schema_1.employeeShifts)
             .set({
+            shiftId: dto.shiftId,
             shiftDate: dto.shiftDate,
         })
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(employee_shifts_schema_1.employeeShifts.companyId, user.companyId), (0, drizzle_orm_1.eq)(employee_shifts_schema_1.employeeShifts.id, employeeShiftId)))

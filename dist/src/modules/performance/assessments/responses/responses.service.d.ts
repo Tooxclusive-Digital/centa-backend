@@ -18,6 +18,7 @@ export declare class AssessmentResponsesService {
         order: number | null;
         response: string | null;
     }[]>;
+    private assertCanAnswer;
     saveResponse(assessmentId: string, dto: SaveResponseDto, user: User): Promise<{
         success: boolean;
     }>;

@@ -163,6 +163,7 @@ export declare class AuthService {
             leave: boolean;
         };
     }>;
+    private accessTokenLifetime;
     refreshToken(user: JwtType): Promise<{
         accessToken: string;
         expiresIn: number;

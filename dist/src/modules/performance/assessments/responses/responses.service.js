@@ -62,17 +62,28 @@ let AssessmentResponsesService = class AssessmentResponsesService {
             return results;
         });
     }
+    assertCanAnswer(assessment, user) {
+        if (assessment.reviewerId !== user.id) {
+            throw new common_1.ForbiddenException('Not authorized to edit this assessment');
+        }
+        if (assessment.status === 'submitted') {
+            throw new common_1.BadRequestException('Assessment is already finalized');
+        }
+    }
     async saveResponse(assessmentId, dto, user) {
         const [meta] = await this.db
             .select({
             templateId: performance_assessments_schema_1.performanceAssessments.templateId,
             companyId: performance_assessments_schema_1.performanceAssessments.companyId,
+            reviewerId: performance_assessments_schema_1.performanceAssessments.reviewerId,
+            status: performance_assessments_schema_1.performanceAssessments.status,
         })
             .from(performance_assessments_schema_1.performanceAssessments)
             .where((0, drizzle_orm_1.eq)(performance_assessments_schema_1.performanceAssessments.id, assessmentId))
             .limit(1);
         if (!meta)
             throw new common_1.NotFoundException('Assessment not found');
+        this.assertCanAnswer(meta, user);
         const [belongs] = await this.db
             .select({ questionId: schema_1.performanceTemplateQuestions.questionId })
             .from(schema_1.performanceTemplateQuestions)
@@ -110,12 +121,15 @@ let AssessmentResponsesService = class AssessmentResponsesService {
             .select({
             templateId: performance_assessments_schema_1.performanceAssessments.templateId,
             companyId: performance_assessments_schema_1.performanceAssessments.companyId,
+            reviewerId: performance_assessments_schema_1.performanceAssessments.reviewerId,
+            status: performance_assessments_schema_1.performanceAssessments.status,
         })
             .from(performance_assessments_schema_1.performanceAssessments)
             .where((0, drizzle_orm_1.eq)(performance_assessments_schema_1.performanceAssessments.id, assessmentId))
             .limit(1);
         if (!meta)
             throw new common_1.NotFoundException('Assessment not found');
+        this.assertCanAnswer(meta, user);
         const ids = dto.responses.map((r) => r.questionId);
         if (ids.length === 0) {
             return { success: true, count: 0 };

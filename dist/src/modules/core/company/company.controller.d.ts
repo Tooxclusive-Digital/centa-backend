@@ -178,14 +178,21 @@ export declare class CompanyController extends BaseController {
                 balance: number;
             }[];
         };
-        pendingChecklists: {
+        pendingChecklists: ({
             statusId: string;
-            checkListStatus: "pending" | "in_progress" | "completed" | "overdue" | "skipped" | "cancelled" | null;
+            checkListStatus: "skipped" | "in_progress" | "completed" | "pending" | "overdue" | "cancelled" | null;
             checklistId: string;
             title: string;
             dueDaysAfterStart: number | null;
-            startDate: Date | null;
-        }[];
+            startDate: any;
+        } | {
+            statusId: string;
+            checkListStatus: "skipped" | "in_progress" | "completed" | "pending" | "overdue" | "cancelled" | null;
+            checklistId: string;
+            title: string;
+            dueDaysAfterStart: number | null;
+            startDate: any;
+        })[];
         upcomingBirthdays: import("src/modules/core/employees/birthdays/birthdays.service").BirthdayEntry[];
     }>;
     getCompanyElements(user: User): Promise<{

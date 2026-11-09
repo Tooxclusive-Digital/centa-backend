@@ -318,7 +318,11 @@ export declare class GoalsService {
         departmentId: any;
         jobRoleName: string | null;
     })[]>;
-    findOne(id: string, companyId: string): Promise<{
+    private canSeePrivateComments;
+    findOne(id: string, companyId: string, viewer?: {
+        id: string;
+        role: string;
+    }): Promise<{
         updates: {
             id: string;
             progress: number;
@@ -330,6 +334,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -373,6 +378,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -416,6 +422,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -459,6 +466,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -502,6 +510,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -545,6 +554,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -588,6 +598,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -631,6 +642,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -674,6 +686,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -717,6 +730,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -760,6 +774,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;
@@ -803,6 +818,7 @@ export declare class GoalsService {
         comments: {
             id: string;
             comment: string;
+            isPrivate: boolean | null;
             createdAt: Date | null;
             createdBy: string;
             createdByName: any;

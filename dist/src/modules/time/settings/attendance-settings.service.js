@@ -8,13 +8,39 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AttendanceSettingsService = void 0;
 const common_1 = require("@nestjs/common");
 const company_settings_service_1 = require("../../../company-settings/company-settings.service");
+const drizzle_orm_1 = require("drizzle-orm");
+const drizzle_module_1 = require("../../../drizzle/drizzle.module");
+const schema_1 = require("../../../drizzle/schema");
 let AttendanceSettingsService = class AttendanceSettingsService {
-    constructor(companySettingsService) {
+    constructor(db, companySettingsService) {
+        this.db = db;
         this.companySettingsService = companySettingsService;
+    }
+    async getCompanyTimeZone(companyId) {
+        const [location] = await this.db
+            .select({ timeZone: schema_1.companyLocations.timeZone })
+            .from(schema_1.companyLocations)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.companyLocations.companyId, companyId), (0, drizzle_orm_1.isNotNull)(schema_1.companyLocations.timeZone)))
+            .orderBy((0, drizzle_orm_1.desc)(schema_1.companyLocations.isPrimary))
+            .limit(1)
+            .execute();
+        const timeZone = location?.timeZone;
+        if (timeZone) {
+            try {
+                new Intl.DateTimeFormat('en-US', { timeZone });
+                return timeZone;
+            }
+            catch {
+            }
+        }
+        return process.env.DEFAULT_TZ || 'Africa/Lagos';
     }
     tags(companyId) {
         return [
@@ -70,6 +96,7 @@ let AttendanceSettingsService = class AttendanceSettingsService {
 exports.AttendanceSettingsService = AttendanceSettingsService;
 exports.AttendanceSettingsService = AttendanceSettingsService = __decorate([
     (0, common_1.Injectable)(),
-    __metadata("design:paramtypes", [company_settings_service_1.CompanySettingsService])
+    __param(0, (0, common_1.Inject)(drizzle_module_1.DRIZZLE)),
+    __metadata("design:paramtypes", [Object, company_settings_service_1.CompanySettingsService])
 ], AttendanceSettingsService);
 //# sourceMappingURL=attendance-settings.service.js.map

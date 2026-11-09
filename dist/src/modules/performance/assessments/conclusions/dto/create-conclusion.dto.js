@@ -17,7 +17,7 @@ exports.CreateConclusionDto = CreateConclusionDto;
 __decorate([
     (0, class_validator_1.IsOptional)(),
     (0, class_validator_1.IsString)(),
-    (0, class_validator_1.MaxLength)(2000),
+    (0, class_validator_1.MaxLength)(20000),
     __metadata("design:type", String)
 ], CreateConclusionDto.prototype, "summary", void 0);
 __decorate([

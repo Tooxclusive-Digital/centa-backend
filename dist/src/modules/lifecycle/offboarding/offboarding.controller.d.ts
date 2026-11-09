@@ -16,13 +16,13 @@ export declare class OffboardingController extends BaseController {
         companyId: string;
         status: string | null;
         employeeId: string;
+        notes: string | null;
+        startedAt: Date | null;
+        completedAt: Date | null;
         terminationType: string | null;
         terminationReason: string | null;
         terminationDate: string;
         eligibleForRehire: boolean | null;
-        notes: string | null;
-        startedAt: Date | null;
-        completedAt: Date | null;
     }>;
     addDetails(sessionId: string, dto: AddOffboardingDetailsDto, user: User): Promise<{
         sessionId: string;
@@ -85,24 +85,24 @@ export declare class OffboardingController extends BaseController {
             name: string;
             createdAt: Date | null;
             description: string | null;
-            completedAt: Date | null;
+            completed: boolean | null;
             order: number | null;
+            completedAt: Date | null;
             isAssetReturnStep: boolean | null;
             sessionId: string;
             assetId: string | null;
-            completed: boolean | null;
         }[];
         id: string;
         companyId: string;
         status: string | null;
         employeeId: string;
+        notes: string | null;
+        startedAt: Date | null;
+        completedAt: Date | null;
         terminationType: string | null;
         terminationReason: string | null;
         terminationDate: string;
         eligibleForRehire: boolean | null;
-        notes: string | null;
-        startedAt: Date | null;
-        completedAt: Date | null;
     }>;
     update(id: string, updateOffboardingDto: UpdateOffboardingDto, user: User): Promise<{
         id: string;

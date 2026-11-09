@@ -403,7 +403,10 @@ let GoalsService = class GoalsService {
         }));
         return enrichedGoals;
     }
-    async findOne(id, companyId) {
+    canSeePrivateComments(viewer) {
+        return ['manager', 'hr_manager', 'admin', 'super_admin'].includes(viewer.role);
+    }
+    async findOne(id, companyId, viewer) {
         const managerEmployee = (0, pg_core_1.alias)(schema_1.employees, 'manager_employee');
         const managerUser = (0, pg_core_1.alias)(schema_1.users, 'manager_user');
         const employeeUser = (0, pg_core_1.alias)(schema_1.users, 'employee_user');
@@ -459,6 +462,7 @@ let GoalsService = class GoalsService {
                 .select({
                 id: goal_comments_schema_1.goalComments.id,
                 comment: goal_comments_schema_1.goalComments.comment,
+                isPrivate: goal_comments_schema_1.goalComments.isPrivate,
                 createdAt: goal_comments_schema_1.goalComments.createdAt,
                 createdBy: goal_comments_schema_1.goalComments.authorId,
                 createdByName: (0, drizzle_orm_1.sql) `CONCAT(${schema_1.users.firstName}, ' ', ${schema_1.users.lastName})`,
@@ -483,7 +487,9 @@ let GoalsService = class GoalsService {
         return {
             ...goal,
             updates,
-            comments,
+            comments: viewer && !this.canSeePrivateComments(viewer)
+                ? comments.filter((c) => !c.isPrivate || c.createdBy === viewer.id)
+                : comments,
             attachments,
         };
     }

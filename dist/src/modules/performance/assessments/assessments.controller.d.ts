@@ -8,16 +8,16 @@ export declare class AssessmentsController extends BaseController {
     private readonly assessmentsService;
     constructor(assessmentsService: AssessmentsService);
     create(dto: CreateAssessmentDto, user: User): Promise<{
-        status: "in_progress" | "submitted" | "not_started" | null;
         id: string;
         createdAt: Date | null;
         companyId: string;
-        type: "manager" | "self" | "peer";
-        templateId: string;
-        submittedAt: Date | null;
+        status: "not_started" | "in_progress" | "submitted" | null;
         cycleId: string;
-        revieweeId: string;
+        type: "peer" | "self" | "manager";
+        submittedAt: Date | null;
+        templateId: string;
         reviewerId: string;
+        revieweeId: string;
     }>;
     start(id: string, user: User): Promise<void>;
     submit(id: string, dto: SubmitAssessmentDto, user: User): Promise<{
@@ -25,8 +25,8 @@ export declare class AssessmentsController extends BaseController {
     }>;
     getDashboard(user: User, filters: GetDashboardAssessmentsDto): Promise<{
         id: string;
-        type: "manager" | "self" | "peer";
-        status: "in_progress" | "submitted" | "not_started" | null;
+        type: "peer" | "self" | "manager";
+        status: "not_started" | "in_progress" | "submitted" | null;
         reviewer: any;
         employee: any;
         departmentName: any;
@@ -43,7 +43,7 @@ export declare class AssessmentsController extends BaseController {
         in_progress: number;
         submitted: number;
     }>;
-    getById(id: string): Promise<any>;
+    getById(id: string, user: User): Promise<any>;
     getOwnAssessments(user: User): Promise<{
         id: string;
         companyId: string;
@@ -51,16 +51,16 @@ export declare class AssessmentsController extends BaseController {
         templateId: string;
         reviewerId: string;
         revieweeId: string;
-        type: "manager" | "self" | "peer";
-        status: "in_progress" | "submitted" | "not_started" | null;
+        type: "peer" | "self" | "manager";
+        status: "not_started" | "in_progress" | "submitted" | null;
         submittedAt: Date | null;
         createdAt: Date | null;
     }[]>;
     getOwnSelfAssessments(employeeId: string): Promise<{
         id: string;
         cycleName: string | null;
-        type: "manager" | "self" | "peer";
-        status: "in_progress" | "submitted" | "not_started" | null;
+        type: "peer" | "self" | "manager";
+        status: "not_started" | "in_progress" | "submitted" | null;
         submittedAt: Date | null;
         createdAt: Date | null;
     }[]>;
@@ -71,8 +71,8 @@ export declare class AssessmentsController extends BaseController {
         templateId: string;
         reviewerId: string;
         revieweeId: string;
-        type: "manager" | "self" | "peer";
-        status: "in_progress" | "submitted" | "not_started" | null;
+        type: "peer" | "self" | "manager";
+        status: "not_started" | "in_progress" | "submitted" | null;
         submittedAt: Date | null;
         createdAt: Date | null;
     }[]>;
@@ -83,8 +83,8 @@ export declare class AssessmentsController extends BaseController {
         templateId: string;
         reviewerId: string;
         revieweeId: string;
-        type: "manager" | "self" | "peer";
-        status: "in_progress" | "submitted" | "not_started" | null;
+        type: "peer" | "self" | "manager";
+        status: "not_started" | "in_progress" | "submitted" | null;
         submittedAt: Date | null;
         createdAt: Date | null;
     }[]>;

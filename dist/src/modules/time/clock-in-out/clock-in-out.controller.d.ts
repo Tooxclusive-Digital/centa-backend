@@ -25,7 +25,7 @@ export declare class ClockInOutController extends BaseController {
             department: any;
             checkInTime: string | null;
             checkOutTime: string | null;
-            status: "absent" | "present" | "late" | "weekend";
+            status: "on_leave" | "absent" | "present" | "late" | "weekend" | "holiday";
             totalWorkedMinutes: number | null;
         }[];
     }>;
@@ -55,12 +55,12 @@ export declare class ClockInOutController extends BaseController {
             department: any;
             checkInTime: string | null;
             checkOutTime: string | null;
-            status: "absent" | "present" | "late";
+            status: "on_leave" | "absent" | "present" | "late" | "weekend" | "holiday";
             totalWorkedMinutes: number | null;
         }[];
         metrics: {
-            attendanceChangePercent: number;
-            lateChangePercent: number;
+            attendanceChangePercent: number | null;
+            lateChangePercent: number | null;
             averageCheckInTimeChange: {
                 today: Date | null;
                 yesterday: Date | null;
@@ -78,7 +78,7 @@ export declare class ClockInOutController extends BaseController {
         date: string;
         checkInTime: string | null;
         checkOutTime: string | null;
-        status: "absent" | "present" | "late" | "weekend";
+        status: "on_leave" | "absent" | "present" | "late" | "weekend" | "holiday";
         workDurationMinutes: number | null;
         overtimeMinutes: number;
         isLateArrival: boolean;
@@ -89,7 +89,7 @@ export declare class ClockInOutController extends BaseController {
             date: string;
             checkInTime: string | null;
             checkOutTime: string | null;
-            status: "absent" | "present" | "late" | "weekend";
+            status: "on_leave" | "absent" | "present" | "late" | "weekend" | "holiday";
         }>;
     }>;
     adjustAttendance(attendanceRecordId: string, dto: AdjustAttendanceDto, user: User, ip: string): Promise<string>;

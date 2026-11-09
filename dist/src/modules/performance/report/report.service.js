@@ -93,7 +93,7 @@ let ReportService = class ReportService {
             : undefined))
             .execute();
     }
-    async getFeedbackReport(user, filters) {
+    async getFeedbackReport(user, filters, period) {
         const { type, employeeId } = filters;
         const feedbackEntries = await this.db
             .select({
@@ -108,7 +108,7 @@ let ReportService = class ReportService {
             .from(performance_feedback_schema_1.performanceFeedback)
             .leftJoin(schema_1.employees, (0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.recipientId, schema_1.employees.id))
             .leftJoin(schema_1.users, (0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.senderId, schema_1.users.id))
-            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.companyId, user.companyId), (0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.type, type), (0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.isArchived, false), employeeId
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.companyId, user.companyId), (0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.type, type), (0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.isArchived, false), period ? (0, drizzle_orm_1.gte)(performance_feedback_schema_1.performanceFeedback.createdAt, period.from) : undefined, period ? (0, drizzle_orm_1.lte)(performance_feedback_schema_1.performanceFeedback.createdAt, period.to) : undefined, employeeId
             ? (0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.recipientId, employeeId)
             : (0, drizzle_orm_1.isNotNull)(performance_feedback_schema_1.performanceFeedback.recipientId)))
             .execute();
@@ -274,11 +274,16 @@ let ReportService = class ReportService {
                 topEmployees: [],
             };
         }
-        const [goals, peerFeedback, mgrFeedback, selfFeedback, topEmployees] = await Promise.all([
+        const cyclePeriod = {
+            from: new Date(performanceCycle.startDate),
+            to: new Date(`${String(performanceCycle.endDate).slice(0, 10)}T23:59:59.999Z`),
+        };
+        const [goals, peerFeedback, downwardFeedback, upwardFeedback, selfFeedback, topEmployees,] = await Promise.all([
             this.getGoalReport(user, { cycleId: performanceCycle.id }),
-            this.getFeedbackReport(user, { type: 'peer' }),
-            this.getFeedbackReport(user, { type: 'manager' }),
-            this.getFeedbackReport(user, { type: 'employee' }),
+            this.getFeedbackReport(user, { type: 'peer' }, cyclePeriod),
+            this.getFeedbackReport(user, { type: 'manager_to_employee' }, cyclePeriod),
+            this.getFeedbackReport(user, { type: 'employee_to_manager' }, cyclePeriod),
+            this.getFeedbackReport(user, { type: 'self' }, cyclePeriod),
             this.getTopEmployees(user, {
                 cycleType: 'performance',
             }),
@@ -286,6 +291,7 @@ let ReportService = class ReportService {
         const totalGoals = goals.length;
         const completedGoals = goals.filter((g) => g.status === 'completed').length;
         const overdueGoals = goals.filter((g) => new Date(g.dueDate) < new Date() && g.status !== 'completed').length;
+        const mgrFeedback = [...downwardFeedback, ...upwardFeedback];
         const peerCount = peerFeedback.length;
         const managerCount = mgrFeedback.length;
         const selfCount = selfFeedback.length;
@@ -324,7 +330,15 @@ let ReportService = class ReportService {
             acc[r] = (acc[r] || 0) + 1;
             return acc;
         }, {});
-        const [topEmployee] = topEmployees;
+        const seen = new Set();
+        const rankedEmployees = topEmployees
+            .filter((employee) => {
+            if (seen.has(employee.employeeId))
+                return false;
+            seen.add(employee.employeeId);
+            return true;
+        })
+            .slice(0, 5);
         return {
             performanceCycle,
             goalPerformance: {
@@ -347,7 +361,7 @@ let ReportService = class ReportService {
                 avgScore,
                 recommendationCounts,
             },
-            topEmployees: topEmployee ? [topEmployee] : [],
+            topEmployees: rankedEmployees,
         };
     }
 };

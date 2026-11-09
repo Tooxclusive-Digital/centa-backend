@@ -103,7 +103,7 @@ let AuthService = class AuthService {
             backendTokens: {
                 accessToken,
                 refreshToken,
-                expiresIn: Date.now() + 1000 * 60 * 10,
+                expiresIn: this.accessTokenLifetime(),
             },
             permissions,
             checklist: checklistStatus,
@@ -249,6 +249,9 @@ let AuthService = class AuthService {
             .execute();
         return await this.completeLogin(user, ip);
     }
+    accessTokenLifetime() {
+        return Number(this.configService.get('JWT_EXPIRATION'));
+    }
     async refreshToken(user) {
         const payload = {
             email: user.email,
@@ -257,7 +260,7 @@ let AuthService = class AuthService {
         const { accessToken } = await this.tokenGeneratorService.generateToken(payload);
         return {
             accessToken,
-            expiresIn: Date.now() + 1000 * 60 * 10,
+            expiresIn: this.accessTokenLifetime(),
         };
     }
     async rotateRefreshToken(user) {
@@ -269,7 +272,7 @@ let AuthService = class AuthService {
         return {
             accessToken,
             refreshToken,
-            expiresIn: Date.now() + 1000 * 60 * 10,
+            expiresIn: this.accessTokenLifetime(),
         };
     }
     async validateUser(email, password) {

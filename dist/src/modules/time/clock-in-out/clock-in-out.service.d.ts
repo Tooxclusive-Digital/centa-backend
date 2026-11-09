@@ -8,7 +8,7 @@ import type { User } from 'src/common/types/user.type';
 import { ReportService } from '../report/report.service';
 import { AdjustAttendanceDto } from './dto/adjust-attendance.dto';
 import { CacheService } from 'src/common/cache/cache.service';
-type DayStatus = 'absent' | 'present' | 'late' | 'weekend';
+type DayStatus = 'absent' | 'present' | 'late' | 'weekend' | 'holiday' | 'on_leave';
 export declare class ClockInOutService {
     private readonly db;
     private readonly auditService;
@@ -56,18 +56,18 @@ export declare class ClockInOutService {
             averageCheckInTime: Date | null;
         };
         summaryList: {
-            employeeId: any;
-            employeeNumber: any;
+            employeeId: string;
+            employeeNumber: string;
             name: string;
             department: any;
             checkInTime: string | null;
             checkOutTime: string | null;
-            status: "absent" | "present" | "late";
+            status: "on_leave" | "absent" | "present" | "late" | "weekend" | "holiday";
             totalWorkedMinutes: number | null;
         }[];
         metrics: {
-            attendanceChangePercent: number;
-            lateChangePercent: number;
+            attendanceChangePercent: number | null;
+            lateChangePercent: number | null;
             averageCheckInTimeChange: {
                 today: Date | null;
                 yesterday: Date | null;
@@ -76,13 +76,13 @@ export declare class ClockInOutService {
     }>;
     getDailyDashboardStatsByDate(companyId: string, date: string): Promise<{
         summaryList: {
-            employeeId: any;
-            employeeNumber: any;
+            employeeId: string;
+            employeeNumber: string;
             name: string;
             department: any;
             checkInTime: string | null;
             checkOutTime: string | null;
-            status: "absent" | "present" | "late" | "weekend";
+            status: "on_leave" | "absent" | "present" | "late" | "weekend" | "holiday";
             totalWorkedMinutes: number | null;
         }[];
     }>;

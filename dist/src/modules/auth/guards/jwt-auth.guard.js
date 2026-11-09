@@ -42,19 +42,22 @@ let JwtAuthGuard = JwtAuthGuard_1 = class JwtAuthGuard {
         if (requiredPermissions.length > 0) {
             const hasPermission = requiredPermissions.every((perm) => user?.permissions.includes(perm));
             if (!hasPermission) {
-                this.handleUnauthorized(request, `You don't have permission to perform this action.`);
+                this.reject(request, `You don't have permission to perform this action.`, 403);
             }
         }
         return true;
     }
     handleUnauthorized(request, error) {
+        this.reject(request, error, 401);
+    }
+    reject(request, error, statusCode) {
         const errorResponse = {
             status: 'error',
             error: { message: error },
         };
         const errorLog = this.logError(errorResponse, request);
         this.writeErrorLogToFile(errorLog);
-        throw new common_1.HttpException(errorResponse, 401);
+        throw new common_1.HttpException(errorResponse, statusCode);
     }
     logError(errorResponse, request) {
         return `URL: '${request.url}'\nMethod: ${request.method}\nTimestamp: '${new Date().toISOString()}'\nError Message: ${errorResponse.error.message}\n\n`;

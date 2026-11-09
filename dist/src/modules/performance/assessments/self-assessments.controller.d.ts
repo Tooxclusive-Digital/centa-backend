@@ -56,8 +56,8 @@ export declare class SelfAssessmentsController extends BaseController {
         templateId: string;
         reviewerId: string;
         revieweeId: string;
-        type: "manager" | "self" | "peer";
-        status: "in_progress" | "submitted" | "not_started" | null;
+        type: "peer" | "self" | "manager";
+        status: "not_started" | "in_progress" | "submitted" | null;
         submittedAt: Date | null;
         createdAt: Date | null;
     }>;
@@ -67,9 +67,9 @@ export declare class SelfAssessmentsController extends BaseController {
         id: string;
         createdAt: Date | null;
         updatedAt: Date | null;
-        createdBy: string;
-        summary: string;
         assessmentId: string;
+        summary: string;
+        createdBy: string;
         updatedBy: string;
     }>;
 }

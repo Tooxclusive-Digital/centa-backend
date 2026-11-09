@@ -29,6 +29,7 @@ const performance_feedback_responses_schema_1 = require("../feedback/schema/perf
 const performance_assessment_conclusions_schema_1 = require("./schema/performance-assessment-conclusions.schema");
 const cache_service_1 = require("../../../common/cache/cache.service");
 const performance_assessment_self_summaries_schema_1 = require("./schema/performance-assessment-self-summaries.schema");
+const pg_core_1 = require("drizzle-orm/pg-core");
 let AssessmentsService = class AssessmentsService {
     constructor(db, clockInOutService, auditService, cache) {
         this.db = db;
@@ -332,6 +333,7 @@ let AssessmentsService = class AssessmentsService {
             throw new common_1.NotFoundException('Assessment not found');
         }
         return this.cache.getOrSetVersioned(meta.companyId, ['assessments', 'one', assessmentId], async () => {
+            const revieweeUser = (0, pg_core_1.alias)(schema_1.users, 'reviewee_user');
             const [assessment] = await this.db
                 .select({
                 id: performance_assessments_schema_1.performanceAssessments.id,
@@ -340,11 +342,13 @@ let AssessmentsService = class AssessmentsService {
                 createdAt: performance_assessments_schema_1.performanceAssessments.createdAt,
                 submittedAt: performance_assessments_schema_1.performanceAssessments.submittedAt,
                 cycleId: performance_assessments_schema_1.performanceAssessments.cycleId,
+                cycleName: schema_1.performanceCycles.name,
                 dueDate: schema_1.performanceCycles.endDate,
                 templateId: performance_assessments_schema_1.performanceAssessments.templateId,
                 companyId: performance_assessments_schema_1.performanceAssessments.companyId,
                 revieweeId: performance_assessments_schema_1.performanceAssessments.revieweeId,
                 revieweeName: (0, drizzle_orm_1.sql) `concat(${schema_1.employees.firstName}, ' ', ${schema_1.employees.lastName})`,
+                revieweeAvatar: revieweeUser.avatar,
                 departmentName: schema_1.departments.name,
                 reviewerId: performance_assessments_schema_1.performanceAssessments.reviewerId,
                 reviewerName: (0, drizzle_orm_1.sql) `concat(${schema_1.users.firstName}, ' ', ${schema_1.users.lastName})`,
@@ -353,6 +357,7 @@ let AssessmentsService = class AssessmentsService {
                 .leftJoin(schema_1.performanceCycles, (0, drizzle_orm_1.eq)(schema_1.performanceCycles.id, performance_assessments_schema_1.performanceAssessments.cycleId))
                 .leftJoin(schema_1.employees, (0, drizzle_orm_1.eq)(schema_1.employees.id, performance_assessments_schema_1.performanceAssessments.revieweeId))
                 .leftJoin(schema_1.users, (0, drizzle_orm_1.eq)(schema_1.users.id, performance_assessments_schema_1.performanceAssessments.reviewerId))
+                .leftJoin(revieweeUser, (0, drizzle_orm_1.eq)(revieweeUser.id, schema_1.employees.userId))
                 .leftJoin(schema_1.departments, (0, drizzle_orm_1.eq)(schema_1.departments.id, schema_1.employees.departmentId))
                 .where((0, drizzle_orm_1.eq)(performance_assessments_schema_1.performanceAssessments.id, assessmentId));
             if (!assessment) {
@@ -471,7 +476,7 @@ let AssessmentsService = class AssessmentsService {
                     departmentId: schema_1.departments.id,
                 })
                     .from(performance_feedback_schema_1.performanceFeedback)
-                    .where((0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.recipientId, assessment.revieweeId))
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.recipientId, assessment.revieweeId), (0, drizzle_orm_1.eq)(performance_feedback_schema_1.performanceFeedback.isArchived, false), (0, drizzle_orm_1.gte)(performance_feedback_schema_1.performanceFeedback.createdAt, new Date(cycle.startDate)), (0, drizzle_orm_1.lte)(performance_feedback_schema_1.performanceFeedback.createdAt, new Date(`${String(cycle.endDate).slice(0, 10)}T23:59:59.999Z`))))
                     .leftJoin(schema_1.employees, (0, drizzle_orm_1.eq)(schema_1.employees.id, performance_feedback_schema_1.performanceFeedback.recipientId))
                     .leftJoin(schema_1.departments, (0, drizzle_orm_1.eq)(schema_1.departments.id, schema_1.employees.departmentId))
                     .leftJoin(schema_1.users, (0, drizzle_orm_1.eq)(schema_1.users.id, performance_feedback_schema_1.performanceFeedback.senderId));

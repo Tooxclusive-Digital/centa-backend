@@ -495,14 +495,21 @@ export declare class CompanyService {
                 balance: number;
             }[];
         };
-        pendingChecklists: {
+        pendingChecklists: ({
             statusId: string;
-            checkListStatus: "pending" | "in_progress" | "completed" | "overdue" | "skipped" | "cancelled" | null;
+            checkListStatus: "in_progress" | "pending" | "skipped" | "completed" | "overdue" | "cancelled" | null;
             checklistId: string;
             title: string;
             dueDaysAfterStart: number | null;
-            startDate: Date | null;
-        }[];
+            startDate: any;
+        } | {
+            statusId: string;
+            checkListStatus: "in_progress" | "pending" | "skipped" | "completed" | "overdue" | "cancelled" | null;
+            checklistId: string;
+            title: string;
+            dueDaysAfterStart: number | null;
+            startDate: any;
+        })[];
         upcomingBirthdays: import("src/modules/core/employees/birthdays/birthdays.service").BirthdayEntry[];
     }>;
     getCompanyElements(companyId: string): Promise<{

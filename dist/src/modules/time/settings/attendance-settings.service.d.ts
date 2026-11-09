@@ -1,7 +1,10 @@
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
+import type { db } from 'src/drizzle/types/drizzle';
 export declare class AttendanceSettingsService {
+    private readonly db;
     private readonly companySettingsService;
-    constructor(companySettingsService: CompanySettingsService);
+    constructor(db: db, companySettingsService: CompanySettingsService);
+    getCompanyTimeZone(companyId: string): Promise<string>;
     private tags;
     getAllAttendanceSettings(companyId: string): Promise<Record<string, any>>;
     getAttendanceSettings(companyId: string): Promise<{

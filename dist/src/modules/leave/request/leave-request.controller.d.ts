@@ -6,21 +6,21 @@ export declare class LeaveRequestController extends BaseController {
     private readonly leaveRequest;
     constructor(leaveRequest: LeaveRequestService);
     createLeaveRequest(dto: CreateLeaveRequestDto, user: User, ip: string): Promise<{
-        status: string;
         id: string;
         createdAt: Date | null;
         updatedAt: Date | null;
         companyId: string;
         startDate: string;
-        employeeId: string;
         endDate: string;
+        status: string;
+        employeeId: string;
         reason: string | null;
+        rejectionReason: string | null;
         requestedAt: Date | null;
+        approvedAt: Date | null;
         leaveTypeId: string;
         totalDays: string;
         approverId: string | null;
-        approvedAt: Date | null;
-        rejectionReason: string | null;
         approvalChain: unknown;
         currentApprovalIndex: number | null;
         approvalHistory: unknown;

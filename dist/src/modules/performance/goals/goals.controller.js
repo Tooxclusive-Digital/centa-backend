@@ -41,7 +41,7 @@ let GoalsController = class GoalsController extends base_controller_1.BaseContro
         return this.goalsService.findAllByEmployeeId(user.companyId, employeeId, status);
     }
     findOne(id, user) {
-        return this.goalsService.findOne(id, user.companyId);
+        return this.goalsService.findOne(id, user.companyId, user);
     }
     async getStatusCounts(user) {
         return this.goalsService.getStatusCount(user.companyId);

@@ -159,7 +159,7 @@ let GoalActivityService = class GoalActivityService {
         const [comment] = await this.db
             .select()
             .from(goal_comments_schema_1.goalComments)
-            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(goal_comments_schema_1.goalComments.id, commentId), (0, drizzle_orm_1.eq)(goal_comments_schema_1.goalComments.authorId, userId), (0, drizzle_orm_1.eq)(goal_comments_schema_1.goalComments.isPrivate, false)));
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(goal_comments_schema_1.goalComments.id, commentId), (0, drizzle_orm_1.eq)(goal_comments_schema_1.goalComments.authorId, userId)));
         if (!comment) {
             throw new common_1.BadRequestException('Comment not found or inaccessible');
         }
@@ -183,7 +183,7 @@ let GoalActivityService = class GoalActivityService {
         const [comment] = await this.db
             .select()
             .from(goal_comments_schema_1.goalComments)
-            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(goal_comments_schema_1.goalComments.id, commentId), (0, drizzle_orm_1.eq)(goal_comments_schema_1.goalComments.authorId, userId), (0, drizzle_orm_1.eq)(goal_comments_schema_1.goalComments.isPrivate, false)));
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(goal_comments_schema_1.goalComments.id, commentId), (0, drizzle_orm_1.eq)(goal_comments_schema_1.goalComments.authorId, userId)));
         if (!comment) {
             throw new common_1.BadRequestException('Comment not found or inaccessible');
         }

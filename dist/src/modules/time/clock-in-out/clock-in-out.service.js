@@ -26,6 +26,7 @@ const date_fns_1 = require("date-fns");
 const date_fns_tz_1 = require("date-fns-tz");
 const cache_service_1 = require("../../../common/cache/cache.service");
 const employee_allowed_locations_schema_1 = require("../../core/company/schema/employee-allowed-locations.schema");
+const attendance_days_1 = require("../lib/attendance-days");
 let ClockInOutService = class ClockInOutService {
     constructor(db, auditService, employeesService, attendanceSettingsService, employeeShiftsService, reportService, cache) {
         this.db = db;
@@ -132,7 +133,8 @@ let ClockInOutService = class ClockInOutService {
     }
     async clockIn(user, dto) {
         const employee = await this.employeesService.findOneByUserId(user.id);
-        const tz = this.pickTz(dto.tz ?? 'Africa/Lagos');
+        const tz = this.pickTz(dto.tz ??
+            (await this.attendanceSettingsService.getCompanyTimeZone(user.companyId)));
         const now = new Date();
         const { localDate, startOfDayUtc, endOfDayUtc } = this.getTodayWindow(tz);
         const [existing] = await this.db
@@ -189,7 +191,8 @@ let ClockInOutService = class ClockInOutService {
     }
     async clockOut(user, latitude, longitude, tz) {
         const employee = await this.employeesService.findOneByUserId(user.id);
-        const zone = this.pickTz(tz ?? 'Africa/Lagos');
+        const zone = this.pickTz(tz ??
+            (await this.attendanceSettingsService.getCompanyTimeZone(user.companyId)));
         const { localDate, startOfDayUtc, endOfDayUtc } = this.getTodayWindow(zone);
         const now = new Date();
         const [attendance] = await this.db
@@ -255,7 +258,7 @@ let ClockInOutService = class ClockInOutService {
         return 'Clocked out successfully.';
     }
     async getAttendanceStatus(employeeId, companyId, tz) {
-        const zone = this.pickTz(tz ?? 'Africa/Lagos');
+        const zone = this.pickTz(tz ?? (await this.attendanceSettingsService.getCompanyTimeZone(companyId)));
         const todayLocal = (0, date_fns_tz_1.formatInTimeZone)(new Date(), zone, 'yyyy-MM-dd');
         const startOfDayUtc = (0, date_fns_tz_1.fromZonedTime)(`${todayLocal}T00:00:00.000`, zone);
         const endOfDayUtc = (0, date_fns_tz_1.fromZonedTime)(`${todayLocal}T23:59:59.999`, zone);
@@ -354,8 +357,9 @@ let ClockInOutService = class ClockInOutService {
                     tolerance = shift.lateToleranceMinutes ?? lateToleranceMins;
                 }
             }
-            const shiftStart = (0, date_fns_1.parseISO)(`${target}T${startTimeStr}:00`);
-            const shiftEnd = (0, date_fns_1.parseISO)(`${target}T${endTimeStr}:00`);
+            const tz = await this.attendanceSettingsService.getCompanyTimeZone(companyId);
+            const shiftStart = (0, attendance_days_1.zonedTimeOn)(target, startTimeStr, tz);
+            const shiftEnd = (0, attendance_days_1.zonedTimeOn)(target, endTimeStr, tz);
             const checkIn = new Date(rec.clockIn);
             const checkOut = rec.clockOut ? new Date(rec.clockOut) : null;
             const diffLate = (checkIn.getTime() - shiftStart.getTime()) / 60000;
@@ -376,7 +380,7 @@ let ClockInOutService = class ClockInOutService {
         });
     }
     async getEmployeeAttendanceByMonth(employeeId, companyId, yearMonth) {
-        const tz = 'Africa/Lagos';
+        const tz = await this.attendanceSettingsService.getCompanyTimeZone(companyId);
         return this.cache.getOrSetVersioned(companyId, ['attendance', 'employee', employeeId, 'by-month-fast', yearMonth], async () => {
             const [y, m] = yearMonth.split('-').map(Number);
             const firstDay = `${yearMonth}-01`;
@@ -407,6 +411,11 @@ let ClockInOutService = class ClockInOutService {
             const useShifts = s['use_shifts'] ?? false;
             const defaultStart = s['default_start_time'] ?? '09:00';
             const defaultTol = Number(s['late_tolerance_minutes'] ?? 10);
+            const [holidayKeys, leaveDays] = await Promise.all([
+                this.reportService.loadHolidayKeys(companyId, firstDay, lastDay),
+                this.reportService.loadApprovedLeaveDays(companyId),
+            ]);
+            const onLeave = leaveDays.get(employeeId);
             const out = [];
             for (const dateKey of days) {
                 const rec = byDay.get(dateKey);
@@ -455,7 +464,11 @@ let ClockInOutService = class ClockInOutService {
                         date: dateKey,
                         checkInTime: null,
                         checkOutTime: null,
-                        status: 'absent',
+                        status: holidayKeys.has(dateKey)
+                            ? 'holiday'
+                            : onLeave?.has(dateKey)
+                                ? 'on_leave'
+                                : 'absent',
                     });
                     continue;
                 }

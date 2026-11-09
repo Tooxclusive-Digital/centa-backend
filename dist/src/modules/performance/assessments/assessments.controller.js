@@ -41,8 +41,15 @@ let AssessmentsController = class AssessmentsController extends base_controller_
     getCounts(user) {
         return this.assessmentsService.getCounts(user.companyId);
     }
-    getById(id) {
-        return this.assessmentsService.getAssessmentById(id);
+    async getById(id, user) {
+        const assessment = await this.assessmentsService.getAssessmentById(id);
+        return {
+            ...assessment,
+            viewer: {
+                isReviewer: assessment.reviewerId === user.id,
+                isHr: ['hr_manager', 'admin', 'super_admin'].includes(user.role),
+            },
+        };
     }
     getOwnAssessments(user) {
         return this.assessmentsService.getAssessmentsForUser(user.id);
@@ -101,9 +108,10 @@ __decorate([
 __decorate([
     (0, common_1.Get)(':id'),
     __param(0, (0, common_1.Param)('id')),
+    __param(1, (0, current_user_decorator_1.CurrentUser)()),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:paramtypes", [String, Object]),
+    __metadata("design:returntype", Promise)
 ], AssessmentsController.prototype, "getById", null);
 __decorate([
     (0, common_1.Get)('me/list'),

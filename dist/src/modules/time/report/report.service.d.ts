@@ -4,6 +4,7 @@ import { AttendanceSettingsService } from '../settings/attendance-settings.servi
 import { EmployeesService } from 'src/modules/core/employees/employees.service';
 import { LeaveRequestService } from 'src/modules/leave/request/leave-request.service';
 import { DepartmentService } from 'src/modules/core/department/department.service';
+type DailyStatus = 'absent' | 'present' | 'late' | 'weekend' | 'holiday' | 'on_leave';
 export declare class ReportService {
     private readonly db;
     private readonly attendanceSettingsService;
@@ -12,6 +13,10 @@ export declare class ReportService {
     private readonly leaveRequestService;
     private readonly departmentsService;
     constructor(db: db, attendanceSettingsService: AttendanceSettingsService, employeeShiftsService: EmployeeShiftsService, employeesService: EmployeesService, leaveRequestService: LeaveRequestService, departmentsService: DepartmentService);
+    private companyTz;
+    loadHolidayKeys(companyId: string, fromKey: string, toKey: string): Promise<Set<string>>;
+    loadApprovedLeaveDays(companyId: string): Promise<Map<string, Set<string>>>;
+    private lateBoundaryFor;
     getDailyAttendanceSummary(companyId: string): Promise<{
         details: {
             date: string;
@@ -23,18 +28,18 @@ export declare class ReportService {
             averageCheckInTime: Date | null;
         };
         summaryList: {
-            employeeId: any;
-            employeeNumber: any;
+            employeeId: string;
+            employeeNumber: string;
             name: string;
             department: any;
             checkInTime: string | null;
             checkOutTime: string | null;
-            status: "absent" | "present" | "late";
+            status: DailyStatus;
             totalWorkedMinutes: number | null;
         }[];
         metrics: {
-            attendanceChangePercent: number;
-            lateChangePercent: number;
+            attendanceChangePercent: number | null;
+            lateChangePercent: number | null;
             averageCheckInTimeChange: {
                 today: Date | null;
                 yesterday: Date | null;
@@ -53,16 +58,17 @@ export declare class ReportService {
         };
     }>;
     getDailySummaryList(companyId: string, date: string): Promise<{
-        employeeId: any;
-        employeeNumber: any;
+        employeeId: string;
+        employeeNumber: string;
         name: string;
         department: any;
         checkInTime: string | null;
         checkOutTime: string | null;
-        status: "absent" | "present" | "late" | "weekend";
+        status: DailyStatus;
         totalWorkedMinutes: number | null;
     }[]>;
     getMonthlyAttendanceSummary(companyId: string, yearMonth: string): Promise<{
+        employeeUuid: string;
         employeeId: string;
         name: string;
         present: number;
@@ -116,18 +122,18 @@ export declare class ReportService {
                 averageCheckInTime: Date | null;
             };
             summaryList: {
-                employeeId: any;
-                employeeNumber: any;
+                employeeId: string;
+                employeeNumber: string;
                 name: string;
                 department: any;
                 checkInTime: string | null;
                 checkOutTime: string | null;
-                status: "absent" | "present" | "late";
+                status: DailyStatus;
                 totalWorkedMinutes: number | null;
             }[];
             metrics: {
-                attendanceChangePercent: number;
-                lateChangePercent: number;
+                attendanceChangePercent: number | null;
+                lateChangePercent: number | null;
                 averageCheckInTimeChange: {
                     today: Date | null;
                     yesterday: Date | null;
@@ -146,6 +152,7 @@ export declare class ReportService {
             };
         };
         monthlySummary: {
+            employeeUuid: string;
             employeeId: string;
             name: string;
             present: number;
@@ -300,3 +307,4 @@ export declare class ReportService {
         })[];
     }>;
 }
+export {};

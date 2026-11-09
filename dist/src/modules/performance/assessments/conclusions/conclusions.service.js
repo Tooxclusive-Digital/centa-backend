@@ -138,6 +138,10 @@ let AssessmentConclusionsService = class AssessmentConclusionsService {
         })
             .where((0, drizzle_orm_1.eq)(performance_assessment_conclusions_schema_1.assessmentConclusions.assessmentId, assessmentId))
             .returning();
+        await this.db
+            .update(performance_assessments_schema_1.performanceAssessments)
+            .set({ status: 'in_progress', submittedAt: null })
+            .where((0, drizzle_orm_1.eq)(performance_assessments_schema_1.performanceAssessments.id, assessmentId));
         await this.invalidate(assessment.companyId);
         return updated;
     }

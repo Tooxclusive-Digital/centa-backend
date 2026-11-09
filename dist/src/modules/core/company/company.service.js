@@ -314,8 +314,8 @@ let CompanyService = class CompanyService {
                 })
                     .from(leave_requests_schema_1.leaveRequests)
                     .innerJoin(leave_types_schema_1.leaveTypes, (0, drizzle_orm_1.eq)(leave_requests_schema_1.leaveRequests.leaveTypeId, leave_types_schema_1.leaveTypes.id))
-                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(leave_requests_schema_1.leaveRequests.employeeId, employeeId), (0, drizzle_orm_1.eq)(leave_requests_schema_1.leaveRequests.status, 'approved'), (0, drizzle_orm_1.lte)(leave_requests_schema_1.leaveRequests.startDate, today.toISOString()), (0, drizzle_orm_1.gte)(leave_requests_schema_1.leaveRequests.endDate, today.toISOString())))
-                    .orderBy((0, drizzle_orm_1.desc)(leave_requests_schema_1.leaveRequests.startDate))
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(leave_requests_schema_1.leaveRequests.employeeId, employeeId), (0, drizzle_orm_1.eq)(leave_requests_schema_1.leaveRequests.status, 'approved'), (0, drizzle_orm_1.gte)(leave_requests_schema_1.leaveRequests.endDate, today.toISOString()), (0, drizzle_orm_1.lte)(leave_requests_schema_1.leaveRequests.startDate, endDate.toISOString())))
+                    .orderBy((0, drizzle_orm_1.asc)(leave_requests_schema_1.leaveRequests.startDate))
                     .execute(),
                 this.db
                     .select({
@@ -329,6 +329,7 @@ let CompanyService = class CompanyService {
                     .innerJoin(schema_2.announcementCategories, (0, drizzle_orm_1.eq)(schema_2.announcements.categoryId, schema_2.announcementCategories.id))
                     .where((0, drizzle_orm_1.eq)(schema_2.announcements.companyId, companyId))
                     .orderBy((0, drizzle_orm_1.desc)(schema_2.announcements.createdAt))
+                    .limit(10)
                     .execute(),
                 this.leaveBalanceService.findByEmployeeId(employeeId),
                 this.db
@@ -338,9 +339,10 @@ let CompanyService = class CompanyService {
                     checklistId: schema_3.employeeChecklistStatus.checklistId,
                     title: schema_3.onboardingTemplateChecklists.title,
                     dueDaysAfterStart: schema_3.onboardingTemplateChecklists.dueDaysAfterStart,
-                    startDate: schema_3.employeeChecklistStatus.completedAt,
+                    startDate: schema_1.employees.employmentStartDate,
                 })
                     .from(schema_3.employeeChecklistStatus)
+                    .innerJoin(schema_1.employees, (0, drizzle_orm_1.eq)(schema_1.employees.id, schema_3.employeeChecklistStatus.employeeId))
                     .innerJoin(schema_3.onboardingTemplateChecklists, (0, drizzle_orm_1.eq)(schema_3.onboardingTemplateChecklists.id, schema_3.employeeChecklistStatus.checklistId))
                     .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_3.employeeChecklistStatus.employeeId, employeeId), (0, drizzle_orm_1.eq)(schema_3.employeeChecklistStatus.status, 'pending'))),
                 this.birthdaysService.getUpcomingBirthdays(companyId, 30),

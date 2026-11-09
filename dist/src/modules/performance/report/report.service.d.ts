@@ -132,7 +132,10 @@ export declare class ReportService {
         startDate: any;
         dueDate: any;
     })[]>;
-    getFeedbackReport(user: User, filters: GetFeedbackReportDto): Promise<({
+    getFeedbackReport(user: User, filters: GetFeedbackReportDto, period?: {
+        from: Date;
+        to: Date;
+    }): Promise<({
         senderName: any;
         responses: {
             questionText: string;
@@ -163,7 +166,7 @@ export declare class ReportService {
         id: string;
         employeeId: string;
         type: "manager" | "self" | "peer";
-        status: "in_progress" | "submitted" | "not_started" | null;
+        status: "in_progress" | "not_started" | "submitted" | null;
         submittedAt: Date | null;
         createdAt: Date | null;
         reviewerId: string;
@@ -177,7 +180,7 @@ export declare class ReportService {
         id: string;
         employeeId: string;
         type: "manager" | "self" | "peer";
-        status: "in_progress" | "submitted" | "not_started" | null;
+        status: "in_progress" | "not_started" | "submitted" | null;
         submittedAt: Date | null;
         createdAt: Date | null;
         reviewerId: string;
@@ -191,7 +194,7 @@ export declare class ReportService {
         id: string;
         employeeId: string;
         type: "manager" | "self" | "peer";
-        status: "in_progress" | "submitted" | "not_started" | null;
+        status: "in_progress" | "not_started" | "submitted" | null;
         submittedAt: Date | null;
         createdAt: Date | null;
         reviewerId: string;

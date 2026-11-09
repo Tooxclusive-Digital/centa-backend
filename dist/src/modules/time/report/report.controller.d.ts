@@ -24,12 +24,12 @@ export declare class ReportController extends BaseController {
                 department: any;
                 checkInTime: string | null;
                 checkOutTime: string | null;
-                status: "absent" | "present" | "late";
+                status: "on_leave" | "absent" | "present" | "late" | "weekend" | "holiday";
                 totalWorkedMinutes: number | null;
             }[];
             metrics: {
-                attendanceChangePercent: number;
-                lateChangePercent: number;
+                attendanceChangePercent: number | null;
+                lateChangePercent: number | null;
                 averageCheckInTimeChange: {
                     today: Date | null;
                     yesterday: Date | null;
@@ -48,6 +48,7 @@ export declare class ReportController extends BaseController {
             };
         };
         monthlySummary: {
+            employeeUuid: string;
             employeeId: string;
             name: string;
             present: number;
@@ -101,12 +102,12 @@ export declare class ReportController extends BaseController {
             department: any;
             checkInTime: string | null;
             checkOutTime: string | null;
-            status: "absent" | "present" | "late";
+            status: "on_leave" | "absent" | "present" | "late" | "weekend" | "holiday";
             totalWorkedMinutes: number | null;
         }[];
         metrics: {
-            attendanceChangePercent: number;
-            lateChangePercent: number;
+            attendanceChangePercent: number | null;
+            lateChangePercent: number | null;
             averageCheckInTimeChange: {
                 today: Date | null;
                 yesterday: Date | null;
@@ -125,6 +126,7 @@ export declare class ReportController extends BaseController {
         };
     }>;
     getMonthlyAttendanceSummary(user: User, yearMonth: string): Promise<{
+        employeeUuid: string;
         employeeId: string;
         name: string;
         present: number;

@@ -7,18 +7,18 @@ export declare class AssetsRequestController extends BaseController {
     private readonly assetsRequestService;
     constructor(assetsRequestService: AssetsRequestService);
     create(createAssetsRequestDto: CreateAssetsRequestDto, user: User): Promise<{
-        status: string | null;
         id: string;
         createdAt: Date | null;
         updatedAt: Date | null;
         companyId: string;
+        status: string | null;
         employeeId: string;
         notes: string | null;
-        rejectionReason: string | null;
+        requestDate: string;
         assetType: string;
         purpose: string;
         urgency: string;
-        requestDate: string;
+        rejectionReason: string | null;
     }>;
     findAll(user: User): Promise<({
         id: string;

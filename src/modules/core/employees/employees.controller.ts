@@ -14,6 +14,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { EmployeesService } from './employees.service';
+import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
 import { Audit } from 'src/modules/audit/audit.decorator';
 import { AuditInterceptor } from 'src/modules/audit/audit.interceptor';
 import type { User } from 'src/common/types/user.type';
@@ -33,16 +34,21 @@ import { EmployeesBulkImportWriteService } from './employees-bulk-import-write.s
 export class EmployeesController extends BaseController {
   constructor(
     private readonly employeesService: EmployeesService,
+    private readonly permissionsService: PermissionsService,
     private readonly employeesBulk: EmployeesBulkImportWriteService,
   ) {
     super();
   }
 
   @Get('template')
-  @SetMetadata('permission', ['employees.download_template'])
-  async downloadTemplate(@Res() reply: FastifyReply) {
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['employees.download_template'])
+  async downloadTemplate(
+    @CurrentUser() user: User,
+    @Res() reply: FastifyReply,
+  ) {
     const workbook = await this.employeesService.buildTemplateWorkbook(
-      'bf82fb49-2d08-4a2b-a117-be9039041f5f',
+      user.companyId,
     );
     const buffer = await workbook.xlsx.writeBuffer();
     reply
@@ -60,7 +66,7 @@ export class EmployeesController extends BaseController {
   @Post('bulk')
   @UseGuards(JwtAuthGuard)
   @Audit({ action: 'Department Bulk Up', entity: 'Departments' })
-  @SetMetadata('permission', ['employees.bulk_create'])
+  @SetMetadata('permissions', ['employees.bulk_create'])
   @UseInterceptors(FileParseInterceptor({ field: 'file', maxRows: 600 }))
   async bulkCreate(@Body() rows: any[], @CurrentUser() user: User) {
     return this.employeesBulk.bulkCreate(user, rows);
@@ -68,14 +74,14 @@ export class EmployeesController extends BaseController {
 
   @Post('generate-id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.generate_id'])
+  @SetMetadata('permissions', ['employees.generate_id'])
   async createEmployeeNumber(@CurrentUser() user: User) {
     return this.employeesService.createEmployeeNumber(user.companyId);
   }
 
   @Post()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.manage'])
+  @SetMetadata('permissions', ['employees.manage'])
   @Audit({
     action: 'Create',
     entity: 'Employee',
@@ -90,7 +96,7 @@ export class EmployeesController extends BaseController {
 
   @Post('multi/:employeeId?')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.manage'])
+  @SetMetadata('permissions', ['employees.manage'])
   @Audit({
     action: 'Create',
     entity: 'Employee',
@@ -110,21 +116,22 @@ export class EmployeesController extends BaseController {
 
   @Get('')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.read_all'])
+  @SetMetadata('permissions', ['employees.read_all'])
   findAllEmployees(@CurrentUser() user: User) {
     return this.employeesService.findAllEmployees(user.companyId);
   }
 
   @Get('all')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.read_all'])
+  @SetMetadata('permissions', ['employees.read_all'])
   findAllCompanyEmployees(@CurrentUser() user: User) {
     return this.employeesService.findAllEmployees(user.companyId);
   }
 
+  // Names and employee numbers for pickers, which staff use too.
   @Get('all/summary')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.read_all'])
+  @SetMetadata('permissions', ['employees.read_self'])
   findAllCompanyEmployeesSummary(
     @CurrentUser() user: User,
     @Query('search') search?: string,
@@ -137,44 +144,57 @@ export class EmployeesController extends BaseController {
 
   @Get('employee-active')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.read_self'])
+  @SetMetadata('permissions', ['employees.read_self'])
   getActiveEmployees(@CurrentUser() user: User) {
     return this.employeesService.getEmployeeByUserId(user.id);
   }
 
   @Get('employee/salary/:employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.read_self'])
-  getEmployeeSalary(
+  async getEmployeeSalary(
     @CurrentUser() user: User,
     @Param('employeeId') employeeId: string,
   ) {
+    await this.permissionsService.assertEmployeeAccess(user, employeeId, {
+      self: 'employees.read_self',
+      any: 'employees.read_full',
+    });
     return this.employeesService.employeeSalaryDetails(user, employeeId);
   }
 
   @Get('employee/finance/:employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.read_self'])
-  employeeFinanceDetails(@Param('employeeId') employeeId: string) {
+  async employeeFinanceDetails(
+    @CurrentUser() user: User,
+    @Param('employeeId') employeeId: string,
+  ) {
+    await this.permissionsService.assertEmployeeAccess(user, employeeId, {
+      self: 'employees.read_self',
+      any: 'employees.read_full',
+    });
     return this.employeesService.employeeFinanceDetails(employeeId);
   }
 
   // @Get(':id/full')
   // @UseGuards(JwtAuthGuard)
-  // @SetMetadata('permission', ['employees.read_full'])
+  // @SetMetadata('permissions', ['employees.read_full'])
   // findAll(@CurrentUser() user: User, @Param('id') id: string) {
   //   return this.employeesService.findAll(id, user.companyId);
   // }
 
   @Get(':id/full')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.read_full'])
   async getEmployeeFull(
     @Param('id') id: string,
     @CurrentUser() user: User,
     @Query('sections') sectionsCsv = 'core',
     @Query('month') month?: string,
   ) {
+    await this.permissionsService.assertEmployeeAccess(user, id, {
+      self: 'employees.read_self',
+      any: 'employees.read_full',
+    });
+
     const sections = new Set(
       (sectionsCsv || 'core')
         .split(',')
@@ -205,14 +225,14 @@ export class EmployeesController extends BaseController {
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.read_one'])
+  @SetMetadata('permissions', ['employees.read_one'])
   findOne(@Param('id') id: string, @CurrentUser() user: User) {
     return this.employeesService.findOne(id, user.companyId);
   }
 
   @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.manage'])
+  @SetMetadata('permissions', ['employees.manage'])
   update(
     @Param('id') id: string,
     @Body() dto: EmployeeProfileDto,
@@ -224,7 +244,7 @@ export class EmployeesController extends BaseController {
 
   @Delete(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.manage'])
+  @SetMetadata('permissions', ['employees.manage'])
   @Audit({
     action: 'Delete',
     entity: 'Employee',
@@ -236,14 +256,14 @@ export class EmployeesController extends BaseController {
 
   @Get('company-managers/all')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.read_all'])
+  @SetMetadata('permissions', ['employees.read_all'])
   findAllManagers(@CurrentUser() user: User) {
     return this.employeesService.getManagers(user.companyId);
   }
 
   @Patch('assign-manager/:id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.assign_manager'])
+  @SetMetadata('permissions', ['employees.assign_manager'])
   @Audit({
     action: 'Update',
     entity: 'Employee',
@@ -258,7 +278,7 @@ export class EmployeesController extends BaseController {
 
   @Patch('remove-manager/:id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.assign_manager'])
+  @SetMetadata('permissions', ['employees.assign_manager'])
   @Audit({
     action: 'Update',
     entity: 'Employee',
@@ -270,14 +290,14 @@ export class EmployeesController extends BaseController {
 
   @Get('fallback-managers')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.fallback_managers'])
+  @SetMetadata('permissions', ['employees.fallback_managers'])
   async getFallbackManagers(@CurrentUser() user: User) {
     return this.employeesService.findFallbackManagers(user.companyId);
   }
 
   @Get('search')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.search'])
+  @SetMetadata('permissions', ['employees.search'])
   search(@Query() params: SearchEmployeesDto, @CurrentUser() user: User) {
     return this.employeesService.search(params, user.companyId);
   }

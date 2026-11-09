@@ -26,7 +26,7 @@ export class PayGroupsController extends BaseController {
 
   @Post()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_groups.manage'])
+  @SetMetadata('permissions', ['payroll.pay_groups.manage'])
   createEmployeeGroup(
     @Body() dto: CreatePayGroupDto,
     @CurrentUser() user: User,
@@ -37,21 +37,21 @@ export class PayGroupsController extends BaseController {
 
   @Get()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_groups.read'])
+  @SetMetadata('permissions', ['payroll.pay_groups.read'])
   getEmployeeGroups(@CurrentUser() user: User) {
     return this.payGroupsService.findAll(user.companyId);
   }
 
   @Get(':groupId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_groups.read'])
+  @SetMetadata('permissions', ['payroll.pay_groups.read'])
   getEmployeeGroup(@Param('groupId') groupId: string) {
     return this.payGroupsService.findOne(groupId);
   }
 
   @Patch(':groupId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_groups.manage'])
+  @SetMetadata('permissions', ['payroll.pay_groups.manage'])
   updateEmployeeGroup(
     @Body() dto: UpdatePayGroupDto,
     @Param('groupId') groupId: string,
@@ -63,7 +63,7 @@ export class PayGroupsController extends BaseController {
 
   @Delete(':groupId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_groups.manage'])
+  @SetMetadata('permissions', ['payroll.pay_groups.manage'])
   deleteEmployeeGroup(
     @Param('groupId') groupId: string,
     @CurrentUser() user: User,
@@ -74,14 +74,14 @@ export class PayGroupsController extends BaseController {
 
   @Get(':groupId/employees')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['employees.generate_id'])
+  @SetMetadata('permissions', ['payroll.pay_groups.read'])
   getEmployeesInGroup(@Param('groupId') groupId: string) {
     return this.payGroupsService.findEmployeesInGroup(groupId);
   }
 
   @Post(':groupId/employees')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_groups.manage'])
+  @SetMetadata('permissions', ['payroll.pay_groups.manage'])
   addEmployeeToGroup(
     @Body() employees: string | string[],
     @Param('groupId') groupId: string,
@@ -98,7 +98,7 @@ export class PayGroupsController extends BaseController {
 
   @Delete(':groupId/employees')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_groups.manage'])
+  @SetMetadata('permissions', ['payroll.pay_groups.manage'])
   removeEmployeeFromGroup(
     @Body() employeeIds: { employee_id: string },
     @CurrentUser() user: User,

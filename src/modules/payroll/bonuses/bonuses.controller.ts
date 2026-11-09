@@ -10,6 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { BonusesService } from './bonuses.service';
+import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
 import { CreateBonusDto } from './dto/create-bonus.dto';
 import { UpdateBonusDto } from './dto/update-bonus.dto';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
@@ -19,38 +20,44 @@ import { BaseController } from 'src/common/interceptor/base.controller';
 
 @Controller('bonuses')
 export class BonusesController extends BaseController {
-  constructor(private readonly bonusesService: BonusesService) {
+  constructor(
+    private readonly bonusesService: BonusesService,
+    private readonly permissionsService: PermissionsService,
+  ) {
     super();
   }
 
   @Post()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.bonuses.manage'])
+  @SetMetadata('permissions', ['payroll.bonuses.manage'])
   create(@Body() createBonusDto: CreateBonusDto, @CurrentUser() user: User) {
     return this.bonusesService.create(user, createBonusDto);
   }
 
   @Get()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.bonuses.read'])
+  @SetMetadata('permissions', ['payroll.bonuses.read'])
   findAll(@CurrentUser() user: User) {
     return this.bonusesService.findAll(user.companyId);
   }
 
   @Get(':bonusId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.bonuses.read'])
+  @SetMetadata('permissions', ['payroll.bonuses.read'])
   findOne(@Param('bonusId') bonusId: string) {
     return this.bonusesService.findOne(bonusId);
   }
 
   @Get('employee-bonuses/:employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.bonuses.read'])
-  findEmployeeBonuses(
+  async findEmployeeBonuses(
     @Param('employeeId') employeeId: string,
     @CurrentUser() user: User,
   ) {
+    await this.permissionsService.assertEmployeeAccess(user, employeeId, {
+      self: 'employees.read_self',
+      any: 'payroll.bonuses.read',
+    });
     return this.bonusesService.findAllEmployeeBonuses(
       user.companyId,
       employeeId,
@@ -59,7 +66,7 @@ export class BonusesController extends BaseController {
 
   @Patch(':bonusId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.bonuses.manage'])
+  @SetMetadata('permissions', ['payroll.bonuses.manage'])
   update(
     @Param('bonusId') bonusId: string,
     @Body() updateBonusDto: UpdateBonusDto,
@@ -70,7 +77,7 @@ export class BonusesController extends BaseController {
 
   @Delete(':bonusId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.bonuses.manage'])
+  @SetMetadata('permissions', ['payroll.bonuses.manage'])
   remove(@Param('bonusId') bonusId: string, @CurrentUser() user: User) {
     return this.bonusesService.remove(user, bonusId);
   }

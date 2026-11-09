@@ -101,11 +101,16 @@ export class PlatformMetricsController {
 
   @Get('companies/top')
   getTopCompanies(@Query('limit') limit?: string) {
-    return this.metrics.getTopCompanies(Math.min(Math.max(Number(limit) || 6, 1), 20));
+    return this.metrics.getTopCompanies(
+      Math.min(Math.max(Number(limit) || 6, 1), 20),
+    );
   }
 
   @Get('companies/list')
-  getCompanyList(@Query('limit') limit?: string, @Query('offset') offset?: string) {
+  getCompanyList(
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+  ) {
     const parsedLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
     const parsedOffset = Math.max(Number(offset) || 0, 0);
     return this.metrics.getCompanyList(parsedLimit, parsedOffset);

@@ -75,7 +75,9 @@ export class CompanyController extends BaseController {
     @Query('windowDays') windowDays?: string,
   ) {
     const parsed = Number(windowDays);
-    const days = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 0), 365) : 30;
+    const days = Number.isFinite(parsed)
+      ? Math.min(Math.max(parsed, 0), 365)
+      : 30;
     return this.birthdaysService.getUpcomingBirthdays(user.companyId, days);
   }
 

@@ -1,4 +1,4 @@
-import { Controller, Post } from '@nestjs/common';
+import { Controller } from '@nestjs/common';
 import { SeedService } from './seeder.service';
 import { BaseController } from 'src/common/interceptor/base.controller';
 
@@ -8,8 +8,9 @@ export class SeedController extends BaseController {
     super();
   }
 
-  @Post()
-  async seedDatabase() {
-    await this.seedService.seedDatabase();
-  }
+  // Closed: seeded the database with no login check. Uncomment locally if needed.
+  // @Post()
+  // async seedDatabase() {
+  //   await this.seedService.seedDatabase();
+  // }
 }

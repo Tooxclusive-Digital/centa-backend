@@ -20,9 +20,18 @@ export class CacheService {
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly config: ConfigService,
   ) {
-    // CACHE_TTL provided in SECONDS -> convert to MS for cache-manager v6
-    const ttlSeconds = parseInt(this.config.get('CACHE_TTL') ?? '86400', 10); // default 24h
-    this.ttlMs = Number.isFinite(ttlSeconds) ? ttlSeconds * 1000 : 86400 * 1000;
+    // CACHE_TTL in seconds. Writes already invalidate through the company
+    // version, so this mainly caps how stale time-based results can get
+    // ("today", "next pay date"). Default 10 minutes.
+    const DEFAULT_TTL_SECONDS = 600;
+    const ttlSeconds = parseInt(
+      this.config.get('CACHE_TTL') ?? String(DEFAULT_TTL_SECONDS),
+      10,
+    );
+    this.ttlMs =
+      (Number.isFinite(ttlSeconds) && ttlSeconds > 0
+        ? ttlSeconds
+        : DEFAULT_TTL_SECONDS) * 1000;
     this.logger.debug(`Cache TTL set to ${this.ttlMs} ms`);
   }
 

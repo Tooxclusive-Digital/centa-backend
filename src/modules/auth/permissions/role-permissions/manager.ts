@@ -57,6 +57,7 @@ export const ManagerPermissions = [
 
   // Employees (self + direct reports; server should restrict scope)
   'employees.read_self',
+  'payroll.pay_schedules.read',
   'employees.read_one',
   'employees.search',
 

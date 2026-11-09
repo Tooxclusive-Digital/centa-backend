@@ -27,7 +27,7 @@ export class DeductionsController extends BaseController {
 
   @Post('types')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.deductions.types.manage'])
+  @SetMetadata('permissions', ['payroll.deductions.types.manage'])
   createDeductionType(
     @Body() createDeductionTypeDto: CreateDeductionTypeDto,
     @CurrentUser() user: User,
@@ -40,14 +40,14 @@ export class DeductionsController extends BaseController {
 
   @Get('types')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.deductions.types.read'])
+  @SetMetadata('permissions', ['payroll.deductions.types.read'])
   findAllDeductionTypes() {
     return this.deductionsService.getDeductionTypes();
   }
 
   @Patch('types/:deductionTypeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.deductions.types.manage'])
+  @SetMetadata('permissions', ['payroll.deductions.types.manage'])
   updateDeductionType(
     @CurrentUser() user: User,
     @Param('deductionTypeId') deductionTypeId: string,
@@ -62,7 +62,7 @@ export class DeductionsController extends BaseController {
 
   @Delete('types/:deductionTypeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.deductions.types.manage'])
+  @SetMetadata('permissions', ['payroll.deductions.types.manage'])
   removeDeductionType(
     @Param('deductionTypeId') deductionTypeId: string,
     @CurrentUser() user: User,
@@ -74,7 +74,7 @@ export class DeductionsController extends BaseController {
 
   @Post('employee-deductions')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.deductions.employee.manage'])
+  @SetMetadata('permissions', ['payroll.deductions.employee.manage'])
   assignDeductionToEmployee(
     @Body() dto: CreateEmployeeDeductionDto,
     @CurrentUser() user: User,
@@ -84,7 +84,7 @@ export class DeductionsController extends BaseController {
 
   @Get('company/employee-deductions')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.deductions.employee.read'])
+  @SetMetadata('permissions', ['payroll.deductions.employee.read'])
   getAllEmployeeDeductionsForCompany(@CurrentUser() user: User) {
     return this.deductionsService.getAllEmployeeDeductionsForCompany(
       user.companyId,
@@ -93,14 +93,14 @@ export class DeductionsController extends BaseController {
 
   @Get('employee-deductions/:employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.deductions.employee.read'])
+  @SetMetadata('permissions', ['payroll.deductions.employee.read'])
   getEmployeeDeductions(@Param('employeeId') employeeId: string) {
     return this.deductionsService.getEmployeeDeductions(employeeId);
   }
 
   @Patch('employee-deductions/:employeeDeductionId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.deductions.employee.manage'])
+  @SetMetadata('permissions', ['payroll.deductions.employee.manage'])
   updateEmployeeDeduction(
     @Param('employeeDeductionId') employeeDeductionId: string,
     @Body() dto: CreateEmployeeDeductionDto,
@@ -115,7 +115,7 @@ export class DeductionsController extends BaseController {
 
   @Delete('employee-deductions/:employeeDeductionId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.deductions.employee.manage'])
+  @SetMetadata('permissions', ['payroll.deductions.employee.manage'])
   removeEmployeeDeduction(
     @Param('employeeDeductionId') employeeDeductionId: string,
     @CurrentUser() user: User,

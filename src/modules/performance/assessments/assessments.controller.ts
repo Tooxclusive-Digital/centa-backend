@@ -34,7 +34,7 @@ export class AssessmentsController extends BaseController {
   // Start an assessment (by reviewer)
   @Patch(':id/start')
   start(@Param('id') id: string, @CurrentUser() user: User) {
-    return this.assessmentsService.startAssessment(id, user.id);
+    return this.assessmentsService.startAssessment(id, user);
   }
 
   // Submit section comments (intermediate save)

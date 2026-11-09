@@ -25,10 +25,11 @@ export class HolidaysController extends BaseController {
     super();
   }
 
-  @Post('year-public-holidays')
-  async getYearPublicHolidays(@Body() dto: CreateHolidayDto[]) {
-    return this.holidaysService.createHolidaysBulk(dto);
-  }
+  // Closed: wrote holidays for any company, with no login check.
+  // @Post('year-public-holidays')
+  // async getYearPublicHolidays(@Body() dto: CreateHolidayDto[]) {
+  //   return this.holidaysService.createHolidaysBulk(dto);
+  // }
 
   @Get('custom-holidays')
   @UseGuards(JwtAuthGuard)

@@ -1,4 +1,12 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+} from '@nestjs/common';
 import { CalibrationService } from './calibration.service';
 import { CreateCalibrationDto } from './dto/create-calibration.dto';
 import { UpdateCalibrationDto } from './dto/update-calibration.dto';
@@ -23,7 +31,10 @@ export class CalibrationController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() updateCalibrationDto: UpdateCalibrationDto) {
+  update(
+    @Param('id') id: string,
+    @Body() updateCalibrationDto: UpdateCalibrationDto,
+  ) {
     return this.calibrationService.update(+id, updateCalibrationDto);
   }
 

@@ -58,6 +58,7 @@ export class FinanceController extends BaseController {
   }
 
   @Get('verify-account/:accountNumber/:bankCode')
+  @UseGuards(JwtAuthGuard)
   verifyAccount(
     @Param('accountNumber') accountNumber: string,
     @Param('bankCode') bankCode: string,

@@ -21,6 +21,14 @@ The server-side engine for CentaHR, a multi-tenant HR management platform built 
 | Logging | Pino + Logtail (Better Stack) |
 | Deployment | Railway |
 
+
+## CI/CD
+
+- **CI:** `.github/workflows/ci.yml` runs on every push to `main` and every pull request into it: ESLint, typecheck, unit tests and `nest build`.
+- **CD:** Railway deploys `main` from GitHub once CI passes ("Wait for CI" is on in the service settings). `railway.json` sets the build (`npm run build`), the start command and the health check.
+- **Health check:** `GET /api/health` returns `{ "status": "ok" }`. Railway only moves traffic to a new deploy once it answers.
+- `dist/` isn't committed; Railway builds it on every deploy.
+
 ---
 
 ## Modules

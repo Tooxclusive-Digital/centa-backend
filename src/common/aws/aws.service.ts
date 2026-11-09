@@ -71,7 +71,10 @@ export class AwsService {
       }),
     );
 
-    return `https://${this.configService.get('AWS_BUCKET_NAME')}.s3.amazonaws.com/${email}/${fileName}`; //
+    // Callers reuse file names (avatar, company-logo), so the object URL never
+    // changes. The version makes each upload a new URL, or browsers keep
+    // showing the cached old image. S3 ignores the query string.
+    return `https://${this.configService.get('AWS_BUCKET_NAME')}.s3.amazonaws.com/${email}/${fileName}?v=${Date.now()}`;
   }
 
   async uploadPdfToS3(email: string, fileName: string, pdfBuffer: Buffer) {

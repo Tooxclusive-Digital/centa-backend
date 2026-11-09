@@ -31,7 +31,7 @@ export class RunController extends BaseController {
 
   @Post('calculate-payroll-for-company/:date?')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.run.calculate'])
+  @SetMetadata('permissions', ['payroll.run.calculate'])
   async calculatePayrollForCompany(
     @CurrentUser() user: User,
     @Param('date') date: string,
@@ -42,21 +42,27 @@ export class RunController extends BaseController {
 
   @Get(':payRunId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.run.read'])
-  async getOnePayRun(@Param('payRunId') payRunId: string) {
-    return this.runService.findOnePayRun(payRunId);
+  @SetMetadata('permissions', ['payroll.run.read'])
+  async getOnePayRun(
+    @CurrentUser() user: User,
+    @Param('payRunId') payRunId: string,
+  ) {
+    return this.runService.findOnePayRun(payRunId, user.companyId);
   }
 
   @Get(':payRunId/summary')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.run.read'])
-  async getPayrollSummary(@Param('payRunId') payRunId: string) {
-    return this.runService.getPayrollSummaryByRunId(payRunId);
+  @SetMetadata('permissions', ['payroll.run.read'])
+  async getPayrollSummary(
+    @CurrentUser() user: User,
+    @Param('payRunId') payRunId: string,
+  ) {
+    return this.runService.getPayrollSummaryByRunId(payRunId, user.companyId);
   }
 
   @Patch(':payRunId/send-for-approval')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.run.send_for_approval'])
+  @SetMetadata('permissions', ['payroll.run.send_for_approval'])
   async sendForApproval(
     @Param('payRunId') payRunId: string,
     @CurrentUser() user: User,
@@ -66,7 +72,7 @@ export class RunController extends BaseController {
 
   @Patch(':payRunId/approve')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.run.approve'])
+  @SetMetadata('permissions', ['payroll.run.approve'])
   async updatePayRun(
     @Param('payRunId') payRunId: string,
     @CurrentUser() user: User,
@@ -77,7 +83,7 @@ export class RunController extends BaseController {
 
   @Patch(':payRunId/payment-in-progress')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.run.mark_in_progress'])
+  @SetMetadata('permissions', ['payroll.run.mark_in_progress'])
   async updatePaymentStatus(
     @Param('payRunId') payRunId: string,
     @CurrentUser() user: User,
@@ -87,14 +93,17 @@ export class RunController extends BaseController {
 
   @Get('approval-status/:payRunId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.run.approval_status'])
-  async getApprovalStatus(@Param('payRunId') payRunId: string) {
-    return this.runService.checkApprovalStatus(payRunId);
+  @SetMetadata('permissions', ['payroll.run.approval_status'])
+  async getApprovalStatus(
+    @CurrentUser() user: User,
+    @Param('payRunId') payRunId: string,
+  ) {
+    return this.runService.checkApprovalStatus(payRunId, user.companyId);
   }
 
   @Patch('approve-payroll/:id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.run.update_payment_status'])
+  @SetMetadata('permissions', ['payroll.run.update_payment_status'])
   async updatePayrollPaymentStatus(
     @CurrentUser() user: User,
     @Param('id') id: string,
@@ -105,7 +114,7 @@ export class RunController extends BaseController {
 
   @Delete(':runId/discard')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.run.update_payment_status'])
+  @SetMetadata('permissions', ['payroll.run.update_payment_status'])
   discardRun(@CurrentUser() user: User, @Param('runId') runId: string) {
     return this.runService.discardPayrollRun(user, runId);
   }

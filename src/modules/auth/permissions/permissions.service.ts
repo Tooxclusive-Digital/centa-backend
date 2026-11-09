@@ -1,8 +1,11 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  OnApplicationBootstrap,
 } from '@nestjs/common';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -17,15 +20,26 @@ import { CacheService } from 'src/common/cache/cache.service';
 import { DefaultRolePermissions, PermissionKeys } from './permission-keys';
 import type { User } from 'src/common/types/user.type';
 import { AuditService } from 'src/modules/audit/audit.service';
-import { companies } from 'src/drizzle/schema';
+import { companies, employees } from 'src/drizzle/schema';
 
 @Injectable()
-export class PermissionsService {
+export class PermissionsService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(PermissionsService.name);
+
   constructor(
     @Inject(DRIZZLE) private db: db,
     private readonly cache: CacheService,
     private readonly auditService: AuditService,
   ) {}
+
+  /** Keeps the permissions table in step with the keys in code. Only adds. */
+  async onApplicationBootstrap() {
+    try {
+      await this.create();
+    } catch (error) {
+      this.logger.warn(`Permission catalog seed skipped: ${error}`);
+    }
+  }
 
   // List of permission keys that are used in the application.
   create() {
@@ -304,6 +318,35 @@ export class PermissionsService {
     await this.cache.bumpCompanyVersion(companyId);
   }
 
+  /** Allows someone their own record, or anyone in their company with `any`. */
+  async assertEmployeeAccess(
+    user: User,
+    employeeId: string,
+    required: { self: string; any: string },
+  ) {
+    const [employee] = await this.db
+      .select({ userId: employees.userId })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, employeeId),
+          eq(employees.companyId, user.companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!employee) throw new NotFoundException('Employee not found.');
+
+    const isOwn =
+      employee.userId === user.id && user.permissions.includes(required.self);
+    if (!isOwn && !user.permissions.includes(required.any)) {
+      throw new ForbiddenException(
+        `You don't have permission to perform this action.`,
+      );
+    }
+  }
+
   async syncAllCompanyPermissions() {
     const allCompanies = await this.db.select().from(companies);
 
@@ -377,7 +420,8 @@ export class PermissionsService {
 
     return this.cache.getOrSetVersioned(
       role.companyId,
-      ['role', roleId, 'permission-keys'],
+      // v2: ignore lists cached before the permission rollout grants.
+      ['role', roleId, 'permission-keys-v2'],
       async () => {
         const rows = await this.db
           .select({ permissionKey: permissions.key })

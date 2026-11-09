@@ -104,7 +104,12 @@ export class LeaveReportService {
       .from(leaveRequests)
       .innerJoin(employees, eq(leaveRequests.employeeId, employees.id))
       .innerJoin(departments, eq(employees.departmentId, departments.id))
-      .where(eq(leaveRequests.companyId, companyId))
+      .where(
+        and(
+          eq(leaveRequests.companyId, companyId),
+          eq(leaveRequests.status, 'approved'),
+        ),
+      )
       .groupBy(departments.name)
       .execute();
   }
@@ -129,6 +134,7 @@ export class LeaveReportService {
 
     const maybeClauses = [
       eq(leaveRequests.companyId, companyId),
+      eq(leaveRequests.status, 'approved'),
       year && sql`EXTRACT(YEAR FROM ${leaveRequests.startDate}) = ${year}`,
     ];
 

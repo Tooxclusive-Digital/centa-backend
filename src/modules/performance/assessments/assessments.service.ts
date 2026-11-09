@@ -213,9 +213,33 @@ export class AssessmentsService {
     return assessment;
   }
 
-  async startAssessment(assessmentId: string, userId: string) {
-    const assessment = await this.getAssessmentById(assessmentId);
-    if (assessment.reviewerId !== userId) {
+  /** The reviewer starts it, or HR does so on their behalf. Only the reviewer answers. */
+  async startAssessment(assessmentId: string, user: User) {
+    const userId = user.id;
+    const [assessment] = await this.db
+      .select({
+        id: performanceAssessments.id,
+        companyId: performanceAssessments.companyId,
+        status: performanceAssessments.status,
+        reviewerId: performanceAssessments.reviewerId,
+        revieweeId: performanceAssessments.revieweeId,
+        cycleId: performanceAssessments.cycleId,
+      })
+      .from(performanceAssessments)
+      .where(
+        and(
+          eq(performanceAssessments.id, assessmentId),
+          eq(performanceAssessments.companyId, user.companyId),
+        ),
+      )
+      .limit(1);
+
+    if (!assessment) {
+      throw new NotFoundException('Assessment not found');
+    }
+
+    const isHr = ['hr_manager', 'admin', 'super_admin'].includes(user.role);
+    if (assessment.reviewerId !== userId && !isHr) {
       throw new ForbiddenException('Not authorized to start this assessment');
     }
     if (assessment.status !== 'not_started') {
@@ -723,7 +747,9 @@ export class AssessmentsService {
                 gte(performanceFeedback.createdAt, new Date(cycle.startDate)),
                 lte(
                   performanceFeedback.createdAt,
-                  new Date(`${String(cycle.endDate).slice(0, 10)}T23:59:59.999Z`),
+                  new Date(
+                    `${String(cycle.endDate).slice(0, 10)}T23:59:59.999Z`,
+                  ),
                 ),
               ),
             )

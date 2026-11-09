@@ -47,6 +47,8 @@ export const PayrollSpecialistPermissions = [
   // Employees (view all & assign manager)
   'employees.read_all',
   'employees.read_one',
+  'employees.read_self',
+  'payroll.run.approve',
   'employees.assign_manager',
   'employees.fallback_managers',
   'employees.search',

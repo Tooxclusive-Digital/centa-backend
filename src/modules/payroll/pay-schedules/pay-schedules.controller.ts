@@ -25,7 +25,7 @@ export class PaySchedulesController extends BaseController {
 
   @Post()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_schedules.manage'])
+  @SetMetadata('permissions', ['payroll.pay_schedules.manage'])
   createPaySchedule(
     @Body() dto: CreatePayScheduleDto,
     @CurrentUser() user: User,
@@ -35,35 +35,35 @@ export class PaySchedulesController extends BaseController {
 
   @Get()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_schedules.read'])
+  @SetMetadata('permissions', ['payroll.pay_schedules.read'])
   listPaySchedules(@CurrentUser() user: User) {
     return this.paySchedulesService.getCompanyPaySchedule(user.companyId);
   }
 
   @Get(':scheduleId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_schedules.read'])
+  @SetMetadata('permissions', ['payroll.pay_schedules.read'])
   findOne(@Param('scheduleId') scheduleId: string) {
     return this.paySchedulesService.findOne(scheduleId);
   }
 
   @Get('next-pay-date')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_schedules.read'])
+  @SetMetadata('permissions', ['payroll.pay_schedules.read'])
   getNextPayDate(@CurrentUser() user: User) {
     return this.paySchedulesService.getNextPayDate(user.companyId);
   }
 
   @Get('raw')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_schedules.read'])
+  @SetMetadata('permissions', ['payroll.pay_schedules.read'])
   getRawPaySchedules(@CurrentUser() user: User) {
     return this.paySchedulesService.listPaySchedulesForCompany(user.companyId);
   }
 
   @Patch(':scheduleId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_schedules.manage'])
+  @SetMetadata('permissions', ['payroll.pay_schedules.manage'])
   updatePaySchedule(
     @Param('scheduleId') scheduleId: string,
     @Body() dto: CreatePayScheduleDto,
@@ -74,7 +74,7 @@ export class PaySchedulesController extends BaseController {
 
   @Delete(':scheduleId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.pay_schedules.manage'])
+  @SetMetadata('permissions', ['payroll.pay_schedules.manage'])
   deletePaySchedule(
     @Param('scheduleId') scheduleId: string,
     @CurrentUser() user: User,

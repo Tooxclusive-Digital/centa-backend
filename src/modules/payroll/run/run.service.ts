@@ -891,7 +891,7 @@ export class RunService {
     }
   }
 
-  async getPayrollSummaryByRunId(runId: string) {
+  async getPayrollSummaryByRunId(runId: string, companyId: string) {
     // Pull everything you already persisted in `payroll`
     const rows = await this.db
       .select({
@@ -927,7 +927,9 @@ export class RunService {
       })
       .from(payroll)
       .leftJoin(employees, eq(employees.id, payroll.employeeId))
-      .where(eq(payroll.payrollRunId, runId))
+      .where(
+        and(eq(payroll.payrollRunId, runId), eq(payroll.companyId, companyId)),
+      )
       .execute();
 
     // Compute isLeaver per employee for the payroll month window.
@@ -976,12 +978,14 @@ export class RunService {
     return out;
   }
 
-  async findOnePayRun(runId: string) {
+  async findOnePayRun(runId: string, companyId: string) {
     // 1) Verify it exists
     const exists = await this.db
       .select()
       .from(payroll)
-      .where(eq(payroll.payrollRunId, runId))
+      .where(
+        and(eq(payroll.payrollRunId, runId), eq(payroll.companyId, companyId)),
+      )
       .execute();
     if (!exists.length) {
       throw new BadRequestException(`Payroll run ${runId} not found`);
@@ -1015,7 +1019,9 @@ export class RunService {
       .from(payroll)
       .innerJoin(employees, eq(payroll.employeeId, employees.id))
       .leftJoin(paySlips, eq(paySlips.payrollId, payroll.id))
-      .where(eq(payroll.payrollRunId, runId))
+      .where(
+        and(eq(payroll.payrollRunId, runId), eq(payroll.companyId, companyId)),
+      )
       .execute();
 
     // 3) Aggregate metrics
@@ -1298,7 +1304,7 @@ export class RunService {
     return 'Payroll run approved successfully';
   }
 
-  async checkApprovalStatus(runId: string) {
+  async checkApprovalStatus(runId: string, companyId: string) {
     // 1) Make sure that run exists and grab its workflowId + status
     const [payrollRow] = await this.db
       .select({
@@ -1307,7 +1313,9 @@ export class RunService {
         payrollDate: payroll.payrollDate,
       })
       .from(payroll)
-      .where(eq(payroll.payrollRunId, runId))
+      .where(
+        and(eq(payroll.payrollRunId, runId), eq(payroll.companyId, companyId)),
+      )
       .limit(1)
       .execute();
 

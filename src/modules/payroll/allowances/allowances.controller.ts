@@ -22,7 +22,7 @@ export class AllowancesController {
 
   @Post()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.allowances.manage'])
+  @SetMetadata('permissions', ['payroll.allowances.manage'])
   create(
     @Body() createAllowanceDto: CreateAllowanceDto,
     @CurrentUser() user: User,
@@ -32,21 +32,21 @@ export class AllowancesController {
 
   @Get()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.allowances.read'])
+  @SetMetadata('permissions', ['payroll.allowances.read'])
   findAll() {
     return this.allowancesService.findAll();
   }
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.allowances.read'])
+  @SetMetadata('permissions', ['payroll.allowances.read'])
   findOne(@Param('id') id: string) {
     return this.allowancesService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.allowances.manage'])
+  @SetMetadata('permissions', ['payroll.allowances.manage'])
   update(
     @Param('id') id: string,
     @Body() updateAllowanceDto: UpdateAllowanceDto,
@@ -57,7 +57,7 @@ export class AllowancesController {
 
   @Delete(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permission', ['payroll.allowances.manage'])
+  @SetMetadata('permissions', ['payroll.allowances.manage'])
   remove(@Param('id') id: string, @CurrentUser() user: User) {
     return this.allowancesService.remove(id, user);
   }

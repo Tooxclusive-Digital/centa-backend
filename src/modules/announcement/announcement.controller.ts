@@ -8,6 +8,7 @@ import {
   Delete,
   UseGuards,
   SetMetadata,
+  Query,
 } from '@nestjs/common';
 import { AnnouncementService } from './announcement.service';
 import { CreateAnnouncementDto } from './dto/create-announcement.dto';
@@ -46,8 +47,15 @@ export class AnnouncementController extends BaseController {
   @Get()
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', [Permission.AnnouncementsRead])
-  findAll(@CurrentUser() user: User) {
-    return this.announcementService.findAll(user.companyId);
+  findAll(
+    @CurrentUser() user: User,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+  ) {
+    return this.announcementService.findAll(user.companyId, {
+      limit: limit ? Number(limit) : undefined,
+      offset: offset ? Number(offset) : undefined,
+    });
   }
 
   @Get('limit-two')
@@ -57,11 +65,25 @@ export class AnnouncementController extends BaseController {
     return this.announcementService.findAllLimitTwo(user.companyId);
   }
 
+  @Get('category')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', [Permission.AnnouncementsCategoryRead])
+  listCategories(@CurrentUser() user: User) {
+    return this.categoryService.listCategories(user.companyId);
+  }
+
+  @Get('create-elements')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['announcements.read'])
+  getCreateElements(@CurrentUser() user: User) {
+    return this.announcementService.getAllCreateElements(user.companyId);
+  }
+
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', [Permission.AnnouncementsRead])
   findOne(@Param('id') id: string, @CurrentUser() user: User) {
-    return this.announcementService.findOne(id, user.id);
+    return this.announcementService.findOne(id, user);
   }
 
   @Patch(':id')
@@ -101,7 +123,7 @@ export class AnnouncementController extends BaseController {
     @Body('reactionType') reactionType: string,
     @CurrentUser() user: User,
   ) {
-    return this.commentService.toggleCommentReaction(id, user.id, reactionType);
+    return this.commentService.toggleCommentReaction(id, user, reactionType);
   }
 
   @Post(':id/reaction')
@@ -139,19 +161,5 @@ export class AnnouncementController extends BaseController {
   @SetMetadata('permissions', [Permission.AnnouncementsManage])
   deleteCategory(@Param('id') id: string, @CurrentUser() user: User) {
     return this.categoryService.deleteCategory(id, user);
-  }
-
-  @Get('category')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', [Permission.AnnouncementsCategoryRead])
-  listCategories(@CurrentUser() user: User) {
-    return this.categoryService.listCategories(user.companyId);
-  }
-
-  @Get('create-elements')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['announcements.read'])
-  getCreateElements(@CurrentUser() user: User) {
-    return this.announcementService.getAllCreateElements(user.companyId);
   }
 }

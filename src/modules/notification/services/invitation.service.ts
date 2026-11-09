@@ -20,7 +20,10 @@ export class InvitationService {
       const { error } = await this.resend.client.emails.send({
         to: email,
         // was noreply@centa.africa — consolidated onto the verified domain
-        from: fromHeader(`Invitation to Join as ${role}`, 'noreply@centahr.com'),
+        from: fromHeader(
+          `Invitation to Join as ${role}`,
+          'noreply@centahr.com',
+        ),
         subject: `Invitation to Join ${companyName} as ${role}`,
         html: invitationHtml({ name, companyName, role, verifyLink: url }),
       });

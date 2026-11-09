@@ -505,7 +505,7 @@ export class GroupsService {
   /** ---------- Remove group ---------- */
   async remove(id: string, user: User) {
     const group = await this.getGroupOrThrow(id);
-    // optional: auth scope via user?.companyId
+    this.assertSameCompany(group.companyId, user.companyId);
     await this.db.delete(this.table).where(eq(this.table.id, id)).execute();
 
     await this.auditService.logAction({

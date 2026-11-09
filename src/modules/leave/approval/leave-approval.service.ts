@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -9,6 +10,7 @@ import type { db } from 'src/drizzle/types/drizzle';
 import type { User } from 'src/common/types/user.type';
 import { leaveRequests } from '../schema/leave-requests.schema';
 import { eq, and } from 'drizzle-orm';
+import { format, subDays } from 'date-fns';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { LeaveBalanceService } from '../balance/leave-balance.service';
 import { ApproveRejectLeaveDto } from './dto/approve-reject.dto';
@@ -22,6 +24,8 @@ import { leaveTypes } from '../schema/leave-types.schema';
 
 @Injectable()
 export class LeaveApprovalService {
+  private readonly logger = new Logger(LeaveApprovalService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly auditService: AuditService,
@@ -376,6 +380,143 @@ export class LeaveApprovalService {
     await this.cache.bumpCompanyVersion(user.companyId);
 
     return updatedLeaveRequest;
+  }
+
+  /**
+   * Approves pending requests nobody has decided within each company's
+   * auto-approve window. 0 turns it off. Leave that has already started is
+   * left for a person to decide. Run daily.
+   */
+  async autoApproveStaleRequests(now = new Date()) {
+    const pending = await this.db
+      .select()
+      .from(leaveRequests)
+      .where(eq(leaveRequests.status, 'pending'))
+      .execute();
+
+    const byCompany = new Map<string, typeof pending>();
+    for (const request of pending) {
+      const list = byCompany.get(request.companyId) ?? [];
+      list.push(request);
+      byCompany.set(request.companyId, list);
+    }
+
+    const today = format(now, 'yyyy-MM-dd');
+    let approved = 0;
+
+    for (const [companyId, requests] of byCompany) {
+      let days = 0;
+      try {
+        days = Number(
+          await this.leaveSettingsService.getAutoApproveAfterDays(companyId),
+        );
+      } catch {
+        continue;
+      }
+      if (!Number.isFinite(days) || days <= 0) continue;
+
+      const cutoff = subDays(now, days);
+      for (const request of requests) {
+        const requestedAt = request.requestedAt ?? request.createdAt;
+        if (!requestedAt || requestedAt > cutoff) continue;
+        if (request.startDate < today) continue;
+
+        try {
+          if (await this.autoApprove(request, days)) approved++;
+        } catch (error) {
+          this.logger.warn(`Leave ${request.id} not auto-approved: ${error}`);
+        }
+      }
+    }
+    return approved;
+  }
+
+  private async autoApprove(
+    request: typeof leaveRequests.$inferSelect,
+    days: number,
+  ) {
+    const actionedAt = new Date().toISOString();
+    const approvalChain = Array.isArray(request.approvalChain)
+      ? (request.approvalChain as Array<{ status: string }>).map((level) =>
+          level.status === 'pending'
+            ? { ...level, status: 'approved', actionedAt, autoApproved: true }
+            : level,
+        )
+      : request.approvalChain;
+
+    // Only if it's still pending, so a decision made meanwhile wins.
+    const [updated] = await this.db
+      .update(leaveRequests)
+      .set({
+        status: 'approved',
+        approvedAt: new Date(),
+        approvalChain,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(leaveRequests.id, request.id),
+          eq(leaveRequests.status, 'pending'),
+        ),
+      )
+      .returning()
+      .execute();
+    if (!updated) return false;
+
+    await this.leaveBalanceService.updateLeaveBalanceOnLeaveApproval(
+      request.leaveTypeId,
+      request.employeeId,
+      new Date().getFullYear(),
+      request.totalDays,
+      null,
+    );
+
+    await this.auditService.logAction({
+      action: 'approve',
+      entity: 'leave_request',
+      details: `Auto-approved: no decision in ${days} days`,
+      entityId: request.id,
+      userId: null,
+      changes: { status: 'approved', autoApproved: true },
+    });
+    await this.cache.bumpCompanyVersion(request.companyId);
+
+    // The approval stands even if a notification fails.
+    try {
+      const ctx = await this.getLeaveEmailContext(
+        request.employeeId,
+        request.companyId,
+        request.leaveTypeId,
+      );
+      await this.leaveNotificationService.sendLeaveDecisionEmail({
+        toEmail: ctx.employeeEmail,
+        managerName: ctx.managerName,
+        employeeName: ctx.employeeName,
+        leaveType: ctx.leaveTypeName,
+        startDate: request.startDate,
+        endDate: request.endDate,
+        totalDays: request.totalDays,
+        companyName: ctx.companyName,
+        status: 'approved',
+        leaveRequestId: request.id,
+      });
+      await this.pusher.createEmployeeNotification(
+        request.companyId,
+        request.employeeId,
+        `Your leave request has been approved!`,
+        'leave',
+      );
+      await this.push.createAndSendToEmployee(request.employeeId, {
+        title: 'Update on your leave request',
+        body: `Your leave request has been approved!`,
+        route: '/screens/dashboard/leave/leave-history',
+        data: { leaveRequestId: request.id },
+        type: 'message',
+      });
+    } catch (error) {
+      this.logger.warn(`Leave ${request.id} approved; notice failed: ${error}`);
+    }
+    return true;
   }
 
   // Reject Leave Request

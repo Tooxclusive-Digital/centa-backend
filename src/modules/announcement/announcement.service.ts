@@ -276,7 +276,12 @@ export class AnnouncementService {
       const [existingAnnouncement] = await tx
         .select()
         .from(announcements)
-        .where(eq(announcements.title, dto.title))
+        .where(
+          and(
+            eq(announcements.companyId, user.companyId),
+            eq(announcements.title, dto.title),
+          ),
+        )
         .limit(1)
         .execute();
 
@@ -358,16 +363,27 @@ export class AnnouncementService {
     });
   }
 
-  async findAll(companyId: string) {
+  /** Newest first, a page at a time. Defaults to the first 20. */
+  async findAll(
+    companyId: string,
+    page: { limit?: number; offset?: number } = {},
+  ) {
+    const limit = Math.min(
+      Math.max(Math.trunc(Number(page.limit)) || 20, 1),
+      50,
+    );
+    const offset = Math.max(Math.trunc(Number(page.offset)) || 0, 0);
+
     return this.cache.getOrSetVersioned(
       companyId,
-      ['announcements', 'feed', 'limit:20'],
+      ['announcements', 'feed', `limit:${limit}`, `offset:${offset}`],
       async () => {
         const allAnnouncements = await this.db
           .select({
             id: announcements.id,
             title: announcements.title,
             body: announcements.body,
+            image: announcements.image,
             publishedAt: announcements.publishedAt,
             category: announcementCategories.name,
             categoryId: announcements.categoryId,
@@ -386,8 +402,9 @@ export class AnnouncementService {
             eq(announcements.categoryId, announcementCategories.id),
           )
           .where(eq(announcements.companyId, companyId))
-          .orderBy(desc(announcements.publishedAt))
-          .limit(20)
+          .orderBy(desc(announcements.publishedAt), desc(announcements.id))
+          .limit(limit)
+          .offset(offset)
           .execute();
 
         const announcementIds = allAnnouncements.map((a) => a.id);
@@ -436,6 +453,7 @@ export class AnnouncementService {
           categoryId: a.categoryId,
           title: a.title,
           body: a.body,
+          image: a.image || null,
           reactionCounts: reactionMap.get(a.id) || {},
           commentCount: commentCountMap.get(a.id) || 0,
           publishedAt: a.publishedAt,
@@ -534,14 +552,20 @@ export class AnnouncementService {
     );
   }
 
-  async findOne(id: string, userId: string) {
+  async findOne(id: string, user: User) {
+    const userId = user.id;
     // User-specific; do not cache the entire object by default.
     const [announcement, likeCount, likedByCurrentUser, comments] =
       await Promise.all([
         this.db
           .select()
           .from(announcements)
-          .where(eq(announcements.id, id))
+          .where(
+            and(
+              eq(announcements.id, id),
+              eq(announcements.companyId, user.companyId),
+            ),
+          )
           .execute()
           .then(([res]) => {
             if (!res)
@@ -568,7 +592,12 @@ export class AnnouncementService {
       const [announcement] = await tx
         .select()
         .from(announcements)
-        .where(eq(announcements.id, id))
+        .where(
+          and(
+            eq(announcements.id, id),
+            eq(announcements.companyId, user.companyId),
+          ),
+        )
         .execute();
 
       if (!announcement) {
@@ -626,7 +655,12 @@ export class AnnouncementService {
       const [announcement] = await tx
         .select()
         .from(announcements)
-        .where(eq(announcements.id, id))
+        .where(
+          and(
+            eq(announcements.id, id),
+            eq(announcements.companyId, user.companyId),
+          ),
+        )
         .execute();
 
       if (!announcement) {

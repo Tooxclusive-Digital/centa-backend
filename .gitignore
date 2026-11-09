@@ -1,4 +1,5 @@
-# compiled output
+# compiled output (Railway builds it on deploy)
+/dist
 /node_modules
 /build
 

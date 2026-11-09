@@ -1,3 +1,4 @@
+import { HealthController } from './health.controller';
 import { Module } from '@nestjs/common';
 import { LoggerModule } from './common/logger';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -63,5 +64,6 @@ import { CacheModule } from './common/cache/cache.module';
     CompanySettingsModule,
     HolidaysModule,
   ],
+  controllers: [HealthController],
 })
 export class AppModule {}

@@ -10,6 +10,7 @@ import { GetAssessmentReportDto } from './dto/get-assessment-report.dto';
 import { GetTopEmployeesDto } from './dto/get-top-employees.dto';
 import { PerformanceExportService } from './csv-performance-export.service';
 import { PerformancePdfExportService } from './performance-pdf-export.service';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('performance-report')
 @UseGuards(JwtAuthGuard)
@@ -19,13 +20,17 @@ export class ReportController extends BaseController {
     private readonly reportService: ReportService,
     private readonly csv: PerformanceExportService,
     private readonly pdf: PerformancePdfExportService,
+    private readonly scope: TeamScopeService,
   ) {
     super();
   }
 
   @Get('overview')
   async getOverview(@CurrentUser() user: User) {
-    return this.reportService.getPerformanceOverview(user);
+    return this.reportService.getPerformanceOverview(
+      user,
+      await this.scope.visibleEmployeeIds(user, 'performance'),
+    );
   }
 
   @Get('reports-filters')
@@ -38,7 +43,13 @@ export class ReportController extends BaseController {
     @CurrentUser() user: User,
     @Query() filter?: GetGoalReportDto,
   ) {
-    return this.reportService.getGoalReport(user, filter);
+    const rows = await this.reportService.getGoalReport(user, filter);
+    return this.scope.filter(
+      user,
+      'performance',
+      rows,
+      (row) => row.employeeId,
+    );
   }
 
   @Get('feedback-report')
@@ -46,7 +57,13 @@ export class ReportController extends BaseController {
     @CurrentUser() user: User,
     @Query() filter: GetFeedbackReportDto,
   ) {
-    return this.reportService.getFeedbackReport(user, filter);
+    const rows = await this.reportService.getFeedbackReport(user, filter);
+    return this.scope.filter(
+      user,
+      'performance',
+      rows,
+      (row) => row.recipientId,
+    );
   }
 
   @Get('assessment-report')
@@ -54,7 +71,16 @@ export class ReportController extends BaseController {
     @CurrentUser() user: User,
     @Query() filter?: GetAssessmentReportDto,
   ) {
-    return this.reportService.getAssessmentReportSummary(user, filter);
+    const rows = await this.reportService.getAssessmentReportSummary(
+      user,
+      filter,
+    );
+    return this.scope.filter(
+      user,
+      'performance',
+      rows,
+      (row) => row.employeeId,
+    );
   }
 
   @Get('top-employees')
@@ -62,7 +88,13 @@ export class ReportController extends BaseController {
     @CurrentUser() user: User,
     @Query() filter: GetTopEmployeesDto,
   ) {
-    return this.reportService.getTopEmployees(user, filter);
+    const rows = await this.reportService.getTopEmployees(user, filter);
+    return this.scope.filter(
+      user,
+      'performance',
+      rows,
+      (row) => row.employeeId,
+    );
   }
 
   // GENERATE REPORTS

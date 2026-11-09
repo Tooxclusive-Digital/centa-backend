@@ -27,6 +27,7 @@ import {
 import { alias } from 'drizzle-orm/pg-core';
 import { PolicyService } from './goal-policy.service';
 import { GoalNotificationService } from 'src/modules/notification/services/goal-notification.service';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Injectable()
 export class GoalsService {
@@ -35,7 +36,28 @@ export class GoalsService {
     private readonly auditService: AuditService,
     private readonly policy: PolicyService,
     private readonly goalNotification: GoalNotificationService,
+    private readonly scope: TeamScopeService,
   ) {}
+
+  /** HR and admins manage every task. */
+  private isHr(user: User) {
+    const role = (user as any).role ?? (user as any).userRole ?? null;
+    return (
+      ['super_admin', 'admin', 'hr_admin', 'hr_manager'].includes(role) ||
+      this.scope.seesEveryone(user, 'performance')
+    );
+  }
+
+  /** HR, anyone the owner reports to, or the default manager standing in for theirs. */
+  private async managesOwner(user: User, employeeId: string | null) {
+    if (this.isHr(user)) return true;
+    if (!employeeId) return false;
+    if (await this.scope.isUnder(user, employeeId)) return true;
+    return (
+      (await this.scope.lineManagerUserId(user.companyId, employeeId)) ===
+      user.id
+    );
+  }
 
   isHrOrAdmin = (user: User) =>
     ['super_admin', 'admin', 'hr_admin'].includes((user as any).role);
@@ -227,15 +249,25 @@ export class GoalsService {
        * 5) ESS guardrails: employee can only create for self
        * ---------------------------------------------------
        */
+      // Anyone can add their own task (it then needs their manager's
+      // approval); people with reports can assign tasks down their line.
+      let assignsDownTheLine = false;
       if (!creatorIsPrivileged && creatorIsEmployee) {
-        if (groupId) {
-          throw new BadRequestException('You cannot create goals for a group.');
-        }
         const selfId = creatorEmployee!.id;
-        if (targetEmployeeIds.length !== 1 || targetEmployeeIds[0] !== selfId) {
-          throw new BadRequestException(
-            'You can only create goals for yourself.',
-          );
+        const onlySelf =
+          !groupId &&
+          targetEmployeeIds.length === 1 &&
+          targetEmployeeIds[0] === selfId;
+        if (!onlySelf) {
+          const below = await this.scope.below(user.companyId, selfId);
+          if (!targetEmployeeIds.every((id) => below.has(id))) {
+            throw new BadRequestException(
+              groupId
+                ? 'Everyone in this team must report to you before you can give them a task.'
+                : 'You can only create tasks for yourself or people who report to you.',
+            );
+          }
+          assignsDownTheLine = true;
         }
       }
 
@@ -279,9 +311,10 @@ export class GoalsService {
        * 7) Status rules (do NOT trust dto.status for ESS)
        * ---------------------------------------------------
        */
-      const computedStatus = creatorIsPrivileged
-        ? (status ?? 'draft')
-        : 'pending_approval';
+      const computedStatus =
+        creatorIsPrivileged || assignsDownTheLine
+          ? (status ?? 'draft')
+          : 'pending_approval';
 
       /**
        * ---------------------------------------------------
@@ -351,6 +384,7 @@ export class GoalsService {
           ownerType: employeeId ? 'employee' : 'group',
           count: targetEmployeeIds.length,
           creatorIsPrivileged,
+          assignsDownTheLine,
         },
       });
 
@@ -386,9 +420,14 @@ export class GoalsService {
       const emp = employeesInfo[0];
       const goalId = goalIdByEmployee.get(emp.id) ?? null;
 
-      if (!emp?.managerId) {
+      // Their line manager, or the default manager if they have none.
+      const managerUserId = await this.scope.lineManagerUserId(
+        user.companyId,
+        emp.id,
+      );
+      if (!managerUserId) {
         throw new BadRequestException(
-          'Cannot request approval: this employee has no manager assigned.',
+          'Cannot request approval: you have no manager, and no default manager is set.',
         );
       }
 
@@ -398,9 +437,8 @@ export class GoalsService {
           firstName: users.firstName,
           lastName: users.lastName,
         })
-        .from(employees)
-        .innerJoin(users, eq(users.id, employees.userId))
-        .where(eq(employees.id, emp.managerId))
+        .from(users)
+        .where(eq(users.id, managerUserId))
         .limit(1);
 
       if (!manager?.email) {
@@ -758,14 +796,23 @@ export class GoalsService {
     return counts;
   }
 
-  async getStatusCount(companyId: string) {
+  async getStatusCount(
+    companyId: string,
+    /** Only these people's tasks (a manager's team); null for all. */
+    employeeIds: Set<string> | null = null,
+  ) {
+    const scope = employeeIds
+      ? employeeIds.size
+        ? inArray(performanceGoals.employeeId, [...employeeIds])
+        : sql`false`
+      : undefined;
     const rows = await this.db
       .select({
         status: performanceGoals.status,
         count: sql<number>`cast(count(*) as int)`,
       })
       .from(performanceGoals)
-      .where(eq(performanceGoals.companyId, companyId))
+      .where(and(eq(performanceGoals.companyId, companyId), scope))
       .groupBy(performanceGoals.status);
 
     // Normalize with zeros for any missing statuses your UI expects
@@ -814,11 +861,35 @@ export class GoalsService {
       throw new BadRequestException('Cannot update a completed goal');
     }
 
-    // ✅ allow toggling recurring
-    // UpdateGoalDto should include: isRecurring?: boolean
+    const manages = await this.managesOwner(user, existing.employeeId);
+    const ownerEmployeeId = await this.scope.employeeIdOf(user);
+    const isOwner = Boolean(
+      ownerEmployeeId && ownerEmployeeId === existing.employeeId,
+    );
+    if (!manages && !isOwner) {
+      throw new BadRequestException('You can’t edit this task.');
+    }
+
+    const changes: Record<string, unknown> = { ...dto };
+    if (!manages) {
+      // Owners edit the content; status and who it's for stay with their manager.
+      delete changes.status;
+      delete changes.employeeId;
+      delete changes.groupId;
+    } else if (
+      changes.employeeId &&
+      changes.employeeId !== existing.employeeId &&
+      !(await this.managesOwner(user, changes.employeeId as string))
+    ) {
+      throw new BadRequestException(
+        'You can only give a task to someone who reports to you.',
+      );
+    }
+    delete changes.groupId; // not a column; group tasks are set on create
+
+    // "assignedBy" stays the person who assigned it.
     const patch: any = {
-      ...dto,
-      assignedBy: user.id,
+      ...changes,
       updatedAt: new Date(),
     };
 
@@ -916,20 +987,43 @@ export class GoalsService {
     return { message: 'Goal archived successfully' };
   }
 
-  async publishGoalAndSubGoals(goalId: string) {
+  async publishGoalAndSubGoals(goalId: string, user: User) {
     // Step 1: Find the goal
     const goal = await this.db
       .select({
         id: performanceGoals.id,
         parentGoalId: performanceGoals.parentGoalId,
+        employeeId: performanceGoals.employeeId,
+        status: performanceGoals.status,
       })
       .from(performanceGoals)
-      .where(eq(performanceGoals.id, goalId))
+      .where(
+        and(
+          eq(performanceGoals.id, goalId),
+          eq(performanceGoals.companyId, user.companyId),
+        ),
+      )
       .limit(1)
       .then((res) => res[0]);
 
     if (!goal) {
-      throw new Error('Goal not found');
+      throw new NotFoundException('Task not found');
+    }
+    // The owner can start a task they were given; one waiting for approval
+    // needs their manager (or HR).
+    const ownerStartsDraft =
+      goal.status === 'draft' &&
+      Boolean(goal.employeeId) &&
+      (await this.scope.employeeIdOf(user)) === goal.employeeId;
+    if (
+      !ownerStartsDraft &&
+      !(await this.managesOwner(user, goal.employeeId))
+    ) {
+      throw new BadRequestException(
+        goal.status === 'pending_approval'
+          ? 'This task needs your manager’s approval first.'
+          : 'Only HR or this person’s manager can start their task.',
+      );
     }
 
     // Step 2: Determine the groupId (parent or self)
@@ -940,9 +1034,12 @@ export class GoalsService {
       .update(performanceGoals)
       .set({ status: 'active', updatedAt: new Date() })
       .where(
-        or(
-          eq(performanceGoals.id, groupId), // parent
-          eq(performanceGoals.parentGoalId, groupId), // subgoals
+        and(
+          eq(performanceGoals.companyId, user.companyId),
+          or(
+            eq(performanceGoals.id, groupId), // parent
+            eq(performanceGoals.parentGoalId, groupId), // subgoals
+          ),
         ),
       );
   }
@@ -985,6 +1082,14 @@ export class GoalsService {
       throw new BadRequestException('Goal is already archived');
     }
 
+    // HR, their manager, or the owner removing a task they added themselves.
+    const ownTask =
+      existingGoal.assignedBy === user.id &&
+      (await this.scope.employeeIdOf(user)) === employeeId;
+    if (!ownTask && !(await this.managesOwner(user, employeeId))) {
+      throw new BadRequestException('You can’t archive this task.');
+    }
+
     // 3) Check for activity (updates, comments, attachments)
     const [{ updatesCount }] = await this.db
       .select({ updatesCount: sql<number>`COUNT(*)::int` })
@@ -1017,7 +1122,6 @@ export class GoalsService {
         isArchived: true,
         status: 'archived', // keep if you want status to reflect archive
         updatedAt: new Date(),
-        assignedBy: user.id,
       })
       .where(eq(performanceGoals.id, goalId))
       .execute();
@@ -1040,13 +1144,7 @@ export class GoalsService {
   }
 
   async approveGoal(goalId: string, user: User) {
-    const role = (user as any).role ?? (user as any).userRole ?? null;
-    const isPrivileged = [
-      'super_admin',
-      'admin',
-      'hr_admin',
-      'hr_manager',
-    ].includes(role);
+    const isPrivileged = this.isHr(user);
 
     return await this.db.transaction(async (tx) => {
       const [goal] = await tx
@@ -1068,48 +1166,16 @@ export class GoalsService {
       if (!goal.employeeId)
         throw new BadRequestException('Goal has no employee owner');
 
-      // If not HR/admin, validate that user is the employee’s manager
+      // HR, or anyone above the owner in the reporting line.
       if (!isPrivileged) {
-        const [managerEmp] = await tx
-          .select({
-            id: employees.id,
-          })
-          .from(employees)
-          .where(
-            and(
-              eq(employees.userId, user.id),
-              eq(employees.companyId, user.companyId),
-            ),
-          )
-          .limit(1);
-
-        if (!managerEmp) {
-          throw new BadRequestException('Manager employee record not found.');
-        }
-
-        // 2) Resolve goal owner's employee record
-        const [targetEmp] = await tx
-          .select({
-            id: employees.id,
-            managerId: employees.managerId,
-          })
-          .from(employees)
-          .where(
-            and(
-              eq(employees.id, goal.employeeId),
-              eq(employees.companyId, user.companyId),
-            ),
-          )
-          .limit(1);
-
-        if (!targetEmp) {
-          throw new NotFoundException('Target employee not found.');
-        }
-
-        // 3) Enforce reporting relationship
-        if (targetEmp.managerId !== managerEmp.id) {
+        if (goal.status !== 'pending_approval') {
           throw new BadRequestException(
-            'You are not allowed to approve goals for this employee.',
+            'Only tasks waiting for approval can be approved.',
+          );
+        }
+        if (!(await this.managesOwner(user, goal.employeeId))) {
+          throw new BadRequestException(
+            'You can only approve tasks for people who report to you.',
           );
         }
       }
@@ -1118,8 +1184,6 @@ export class GoalsService {
         .update(performanceGoals)
         .set({
           status: 'active', // or 'published' depending on your model
-          assignedBy: user.id,
-          assignedAt: new Date(),
           updatedAt: new Date(),
         })
         .where(eq(performanceGoals.id, goalId))
@@ -1170,6 +1234,11 @@ export class GoalsService {
       if (goal.status !== 'pending_approval') {
         throw new BadRequestException(
           'Only pending approval goals can be rejected.',
+        );
+      }
+      if (!(await this.managesOwner(user, goal.employeeId))) {
+        throw new BadRequestException(
+          'You can only reject tasks for people who report to you.',
         );
       }
 

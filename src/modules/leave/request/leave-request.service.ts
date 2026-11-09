@@ -28,6 +28,7 @@ import { BlockedDaysService } from '../blocked-days/blocked-days.service';
 import { ReservedDaysService } from '../reserved-days/reserved-days.service';
 import { CacheService } from 'src/common/cache/cache.service';
 import { LeaveNotificationService } from 'src/modules/notification/services/leave-notification.service';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Injectable()
 export class LeaveRequestService {
@@ -43,6 +44,7 @@ export class LeaveRequestService {
     private readonly reservedDaysService: ReservedDaysService,
     private readonly cache: CacheService,
     private readonly leaveNotificationService: LeaveNotificationService,
+    private readonly scope: TeamScopeService,
   ) {}
 
   /** Common cache tags for this domain */
@@ -360,9 +362,10 @@ export class LeaveRequestService {
     role: string,
   ): Promise<string> {
     if (role === 'manager') {
-      return await this.employeesService.findManagerByEmployeeId(
-        employeeId,
-        companyId,
+      // Line manager, then the company's default manager, then the super admin.
+      return (
+        (await this.scope.lineManagerUserId(companyId, employeeId)) ??
+        (await this.employeesService.findSuperAdminUser(companyId))
       );
     }
     if (role === 'hr_manager') {

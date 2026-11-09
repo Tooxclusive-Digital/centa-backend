@@ -364,7 +364,10 @@ export class ReportService {
    * - assessmentActivity
    * - topEmployees (top five, highest score first)
    */
-  async getPerformanceOverview(user: User) {
+  /** `visible`: the employees to count (a manager's team), or null for everyone. */
+  async getPerformanceOverview(user: User, visible: Set<string> | null = null) {
+    const keep = <T>(rows: T[], id: (row: T) => string | null | undefined) =>
+      visible ? rows.filter((row) => visible.has(id(row) ?? '')) : rows;
     // 1) Active performance cycle
     const [performanceCycle] = await this.db
       .select({
@@ -418,12 +421,12 @@ export class ReportService {
     };
 
     const [
-      goals,
-      peerFeedback,
-      downwardFeedback,
-      upwardFeedback,
-      selfFeedback,
-      topEmployees,
+      allGoals,
+      allPeerFeedback,
+      allDownwardFeedback,
+      allUpwardFeedback,
+      allSelfFeedback,
+      allTopEmployees,
     ] = await Promise.all([
       this.getGoalReport(user, { cycleId: performanceCycle.id }),
       this.getFeedbackReport(user, { type: 'peer' }, cyclePeriod),
@@ -442,6 +445,13 @@ export class ReportService {
         cycleType: 'performance',
       }),
     ]);
+
+    const goals = keep(allGoals, (g) => g.employeeId);
+    const peerFeedback = keep(allPeerFeedback, (f) => f.recipientId);
+    const downwardFeedback = keep(allDownwardFeedback, (f) => f.recipientId);
+    const upwardFeedback = keep(allUpwardFeedback, (f) => f.recipientId);
+    const selfFeedback = keep(allSelfFeedback, (f) => f.recipientId);
+    const topEmployees = keep(allTopEmployees, (e) => e.employeeId);
 
     // 3) Goal KPIs
     const totalGoals = goals.length;
@@ -474,8 +484,9 @@ export class ReportService {
     const anonymityRate = totalFeedback ? anonymityCount / totalFeedback : 0;
 
     // 5) Assessment activity KPIs (cycle-scoped)
-    const assessmentRows = await this.db
+    const allAssessmentRows = await this.db
       .select({
+        revieweeId: performanceAssessments.revieweeId,
         status: performanceAssessments.status,
         finalScore: assessmentConclusions.finalScore,
         promotionRecommendation: assessmentConclusions.promotionRecommendation,
@@ -492,6 +503,7 @@ export class ReportService {
         ),
       )
       .execute();
+    const assessmentRows = keep(allAssessmentRows, (a) => a.revieweeId);
 
     const totalAssessments = assessmentRows.length;
     const submitted = assessmentRows.filter(

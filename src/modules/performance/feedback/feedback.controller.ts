@@ -17,11 +17,15 @@ import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import type { User } from 'src/common/types/user.type';
 import { BaseController } from 'src/common/interceptor/base.controller';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('feedback')
 @UseGuards(JwtAuthGuard)
 export class FeedbackController extends BaseController {
-  constructor(private readonly feedbackService: FeedbackService) {
+  constructor(
+    private readonly feedbackService: FeedbackService,
+    private readonly scope: TeamScopeService,
+  ) {
     super();
   }
 
@@ -42,31 +46,42 @@ export class FeedbackController extends BaseController {
   // View all feedbacks (admin/super admin)
   @Get()
   @SetMetadata('permissions', ['performance.reviews.read'])
-  findAll(
+  async findAll(
     @CurrentUser() user: User,
     @Query('type') type?: string,
     @Query('departmentId') departmentId?: string,
   ) {
-    return this.feedbackService.findAll(user.companyId, {
+    const rows = await this.feedbackService.findAll(user.companyId, {
       type,
       departmentId,
     });
+    return this.scope.filter(
+      user,
+      'performance',
+      rows,
+      (row) => row.recipientId,
+    );
   }
 
   // Get feedback counts (if user is admin or manager)
   @Get('counts')
   @SetMetadata('permissions', ['performance.reviews.read'])
-  getCounts(@CurrentUser() user: User) {
-    return this.feedbackService.getCounts(user.companyId);
+  async getCounts(@CurrentUser() user: User) {
+    return this.feedbackService.getCounts(
+      user.companyId,
+      [],
+      await this.scope.visibleEmployeeIds(user, 'performance'),
+    );
   }
 
   // Get feedback counts for a specific employee
   @Get('counts/employee/:employeeId')
   @SetMetadata('permissions', ['performance.reviews.read'])
-  getCountsForEmployee(
+  async getCountsForEmployee(
     @Param('employeeId') employeeId: string,
     @CurrentUser() user: User,
   ) {
+    await this.scope.assertCanSee(user, 'performance', employeeId);
     return this.feedbackService.getCountsForEmployee(
       user.companyId,
       employeeId,
@@ -76,11 +91,12 @@ export class FeedbackController extends BaseController {
   // Get feedbacks for a specific employee (if user is admin or manager)
   @Get('employee/:employeeId')
   @SetMetadata('permissions', ['performance.reviews.read'])
-  getForEmployee(
+  async getForEmployee(
     @Param('employeeId') employeeId: string,
     @CurrentUser() user: User,
     @Query('type') type?: string,
   ) {
+    await this.scope.assertCanSee(user, 'performance', employeeId);
     return this.feedbackService.findAllByEmployeeId(
       user.companyId,
       employeeId,

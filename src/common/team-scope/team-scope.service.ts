@@ -1,0 +1,186 @@
+import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+
+import { CacheService } from 'src/common/cache/cache.service';
+import type { User } from 'src/common/types/user.type';
+import { CompanySettingsService } from 'src/company-settings/company-settings.service';
+import { DRIZZLE } from 'src/drizzle/drizzle.module';
+import { employees } from 'src/drizzle/schema';
+import type { db } from 'src/drizzle/types/drizzle';
+
+export type ScopeArea =
+  | 'performance'
+  | 'leave'
+  | 'attendance'
+  | 'expenses'
+  | 'assets';
+
+/**
+ * Who sees everyone in an area. Everybody else sees themselves and the
+ * people under them in the reporting line, whatever their role.
+ */
+const COMPANY_WIDE: Record<ScopeArea, readonly string[]> = {
+  performance: ['super_admin', 'admin', 'hr_manager'],
+  leave: ['super_admin', 'admin', 'hr_manager'],
+  attendance: ['super_admin', 'admin', 'hr_manager'],
+  assets: ['super_admin', 'admin', 'hr_manager'],
+  // Finance and payroll pay expenses out, so they need them all.
+  expenses: [
+    'super_admin',
+    'admin',
+    'hr_manager',
+    'finance_officer',
+    'payroll_specialist',
+  ],
+};
+
+type Line = { id: string; managerId: string | null; userId: string | null };
+
+/**
+ * Reporting-line access. Being a manager means having people under you,
+ * not holding the "manager" role.
+ */
+@Injectable()
+export class TeamScopeService {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly cache: CacheService,
+    private readonly companySettings: CompanySettingsService,
+  ) {}
+
+  /** Every employee (any status) with their manager, cached per company version. */
+  private lines(companyId: string): Promise<Line[]> {
+    return this.cache.getOrSetVersioned(
+      companyId,
+      ['team-scope', 'lines'],
+      () =>
+        this.db
+          .select({
+            id: employees.id,
+            managerId: employees.managerId,
+            userId: employees.userId,
+          })
+          .from(employees)
+          .where(eq(employees.companyId, companyId))
+          .execute(),
+    );
+  }
+
+  seesEveryone(user: User, area: ScopeArea) {
+    return COMPANY_WIDE[area].includes(user.role as string);
+  }
+
+  async employeeIdOf(user: User): Promise<string | null> {
+    const rows = await this.lines(user.companyId);
+    return rows.find((row) => row.userId === user.id)?.id ?? null;
+  }
+
+  /** Everyone below an employee, at any depth, not including them. */
+  async below(companyId: string, employeeId: string): Promise<Set<string>> {
+    const rows = await this.lines(companyId);
+    const reportsOf = new Map<string, string[]>();
+    for (const row of rows) {
+      if (!row.managerId) continue;
+      const list = reportsOf.get(row.managerId) ?? [];
+      list.push(row.id);
+      reportsOf.set(row.managerId, list);
+    }
+    const found = new Set<string>();
+    const stack = [...(reportsOf.get(employeeId) ?? [])];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (found.has(id) || id === employeeId) continue; // reporting loops
+      found.add(id);
+      stack.push(...(reportsOf.get(id) ?? []));
+    }
+    return found;
+  }
+
+  /**
+   * The employees this user may see in an area: null means everyone;
+   * otherwise themselves and everyone under them.
+   */
+  async visibleEmployeeIds(
+    user: User,
+    area: ScopeArea,
+  ): Promise<Set<string> | null> {
+    if (this.seesEveryone(user, area)) return null;
+    const me = await this.employeeIdOf(user);
+    if (!me) return new Set();
+    const ids = await this.below(user.companyId, me);
+    ids.add(me);
+    return ids;
+  }
+
+  /** Keeps only rows about people the user may see. */
+  async filter<T>(
+    user: User,
+    area: ScopeArea,
+    rows: T[],
+    employeeIdOf: (row: T) => string | null | undefined,
+  ): Promise<T[]> {
+    const visible = await this.visibleEmployeeIds(user, area);
+    if (!visible || !Array.isArray(rows)) return rows;
+    return rows.filter((row) => {
+      const id = employeeIdOf(row);
+      return Boolean(id && visible.has(id));
+    });
+  }
+
+  /**
+   * Stops a read about someone outside the user's company or reporting line.
+   * Also the company check for routes that look records up by ID alone.
+   */
+  async assertCanSee(
+    user: User,
+    area: ScopeArea,
+    employeeId: string | null | undefined,
+  ): Promise<void> {
+    const rows = await this.lines(user.companyId);
+    if (employeeId && rows.some((row) => row.id === employeeId)) {
+      const visible = await this.visibleEmployeeIds(user, area);
+      if (!visible || visible.has(employeeId)) return;
+      // The default manager stands in for people with no manager.
+      if (
+        (await this.lineManagerUserId(user.companyId, employeeId)) === user.id
+      ) {
+        return;
+      }
+    }
+    throw new ForbiddenException(
+      'You can only see yourself and people who report to you.',
+    );
+  }
+
+  /** Whether the employee is somewhere under this user in the reporting line. */
+  async isUnder(user: User, employeeId: string): Promise<boolean> {
+    const me = await this.employeeIdOf(user);
+    if (!me || me === employeeId) return false;
+    return (await this.below(user.companyId, me)).has(employeeId);
+  }
+
+  /**
+   * The user account that approves for someone's line manager: their manager,
+   * else the company's default manager (Settings › Team and security).
+   */
+  async lineManagerUserId(
+    companyId: string,
+    employeeId: string,
+  ): Promise<string | null> {
+    const rows = await this.lines(companyId);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const managerId = byId.get(employeeId)?.managerId;
+    const direct = managerId ? byId.get(managerId)?.userId : null;
+    if (direct) return direct;
+
+    const { defaultManager } =
+      await this.companySettings.getDefaultManager(companyId);
+    if (!defaultManager || defaultManager === employeeId) return null;
+    // Stored as an employee ID; older companies may hold a user ID.
+    const fallback =
+      byId.get(defaultManager)?.userId ??
+      rows.find((row) => row.userId === defaultManager)?.userId ??
+      null;
+    return fallback === byId.get(employeeId)?.userId ? null : fallback;
+  }
+}

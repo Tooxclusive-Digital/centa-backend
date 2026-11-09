@@ -18,10 +18,14 @@ import { BaseController } from 'src/common/interceptor/base.controller';
 import { EmployeeShiftsService } from './employee-shifts.service';
 import { CreateEmployeeShiftDto } from './dto/create-employee-shift.dto';
 import { BulkCreateEmployeeShiftDto } from './dto/bulk-assign-employee-shifts.dto';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('employee-shifts')
 export class EmployeeShiftsController extends BaseController {
-  constructor(private readonly employeeShiftsService: EmployeeShiftsService) {
+  constructor(
+    private readonly employeeShiftsService: EmployeeShiftsService,
+    private readonly scope: TeamScopeService,
+  ) {
     super();
   }
 
@@ -56,10 +60,18 @@ export class EmployeeShiftsController extends BaseController {
     @Query('start') start: string,
     @Query('end') end: string,
   ) {
-    return this.employeeShiftsService.getCalendarEvents(
+    const days = await this.employeeShiftsService.getCalendarEvents(
       user.companyId,
       start,
       end,
+    );
+    const visible = await this.scope.visibleEmployeeIds(user, 'attendance');
+    if (!visible) return days;
+    return Object.fromEntries(
+      Object.entries(days).map(([day, events]) => [
+        day,
+        events.filter((event) => visible.has(event.employeeId)),
+      ]),
     );
   }
 
@@ -122,6 +134,7 @@ export class EmployeeShiftsController extends BaseController {
     @Param('employeeId') employeeId: string,
     @CurrentUser() user: User,
   ) {
+    await this.scope.assertCanSee(user, 'attendance', employeeId);
     return this.employeeShiftsService.listByEmployee(
       user.companyId,
       employeeId,

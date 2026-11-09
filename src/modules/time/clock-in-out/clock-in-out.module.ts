@@ -13,5 +13,6 @@ import { ReportService } from '../report/report.service';
     EmployeeShiftsService,
     ReportService,
   ],
+  exports: [ClockInOutService, AttendanceSettingsService],
 })
 export class ClockInOutModule {}

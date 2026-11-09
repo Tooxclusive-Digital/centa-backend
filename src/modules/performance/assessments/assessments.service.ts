@@ -249,8 +249,8 @@ export class AssessmentsService {
   }
 
   /**
-   * Reads of a review's answers and conclusion: the reviewer, HR and
-   * managers. The person reviewed waits until it's finished.
+   * Reads of a review's answers and conclusion: the reviewer, or anyone who
+   * may see the person reviewed. The reviewee waits until it's finished.
    */
   async assertCanRead(assessmentId: string, user: User) {
     const [row] = await this.db
@@ -270,21 +270,12 @@ export class AssessmentsService {
       .execute();
     if (!row) throw new NotFoundException('Assessment not found');
     if (row.reviewerId === user.id) return;
-    if (
-      user.permissions?.includes('performance.reviews.manage_all') ||
-      user.permissions?.includes('performance.reviews.read_team')
-    ) {
-      return;
-    }
 
-    const [me] = await this.db
-      .select({ id: employees.id })
-      .from(employees)
-      .where(eq(employees.userId, user.id))
-      .limit(1)
-      .execute();
-    if (me?.id === row.revieweeId && row.status === 'submitted') return;
-    throw new ForbiddenException('You can’t see this review.');
+    await this.scope.assertCanSee(user, 'performance', row.revieweeId);
+    const me = await this.scope.employeeIdOf(user);
+    if (me === row.revieweeId && row.status !== 'submitted') {
+      throw new ForbiddenException('This review isn’t finished yet.');
+    }
   }
 
   /** The reviewer starts it, or HR does so on their behalf. Only the reviewer answers. */

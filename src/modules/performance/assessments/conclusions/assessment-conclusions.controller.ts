@@ -17,7 +17,10 @@ import { AssessmentConclusionsService } from './conclusions.service';
 import { AssessmentsService } from '../assessments.service';
 import { BaseController } from 'src/common/interceptor/base.controller';
 
-/** The service allows only the reviewer, whatever role they hold. */
+/**
+ * Being the reviewer is what counts, and that comes from the reporting line,
+ * so a line manager may hold any role. The service allows only the reviewer.
+ */
 const WRITE_REVIEW = [
   'performance.reviews.submit_self',
   'performance.reviews.submit_manager',

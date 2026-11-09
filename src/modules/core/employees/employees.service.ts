@@ -827,43 +827,18 @@ export class EmployeesService {
       .execute();
   }
 
+  /**
+   * People pickers. Name, number, contact and role for each active employee,
+   * matched on first, last or full name, email or employee number.
+   * Up to 30 results; with no search, the first 30 by name.
+   */
   async findAllCompanyEmployeesSummary(companyId: string, search?: string) {
-    // No search → cached top 10
-    if (!search) {
-      return this.cacheService.getOrSetVersioned(
-        companyId,
-        this.kCompany(companyId, 'employees', 'summary', 'top10'),
-        async () => {
-          return this.db
-            .select({
-              id: employees.id,
-              firstName: employees.firstName,
-              lastName: employees.lastName,
-              employeeNumber: employees.employeeNumber,
-            })
-            .from(employees)
-            .where(
-              and(
-                eq(employees.companyId, companyId),
-                eq(employees.employmentStatus, 'active'),
-              ),
-            )
-            .limit(5)
-            .execute();
-        },
-        {
-          ttlSeconds: 60 * 60 * 12, // 12h
-          tags: ['employees:summary'],
-        },
-      );
-    }
-
-    // With search → query DB (not filtering the top10)
-    const q = search.toLowerCase();
+    const q = (search ?? '').trim().toLowerCase();
+    const pattern = `%${q}%`;
 
     return this.cacheService.getOrSetVersioned(
       companyId,
-      this.kCompany(companyId, 'employees', 'summary', 'search', q),
+      this.kCompany(companyId, 'employees', 'summary', 'v2', q || 'all'),
       async () => {
         return this.db
           .select({
@@ -871,26 +846,39 @@ export class EmployeesService {
             firstName: employees.firstName,
             lastName: employees.lastName,
             employeeNumber: employees.employeeNumber,
+            email: employees.email,
+            jobRoleName: jobRoles.title,
+            departmentName: departments.name,
+            avatarUrl: users.avatar,
           })
           .from(employees)
+          .leftJoin(jobRoles, eq(employees.jobRoleId, jobRoles.id))
+          .leftJoin(departments, eq(employees.departmentId, departments.id))
+          .leftJoin(users, eq(employees.userId, users.id))
           .where(
             and(
               eq(employees.companyId, companyId),
               eq(employees.employmentStatus, 'active'),
-              // Match first, last or employeeNumber
-              // (use ilike if your dialect supports it; otherwise like + lower())
-              or(
-                ilike(employees.firstName, `%${q}%`),
-                ilike(employees.lastName, `%${q}%`),
-                ilike(employees.employeeNumber, `%${q}%`),
-              ),
+              q
+                ? or(
+                    ilike(employees.firstName, pattern),
+                    ilike(employees.lastName, pattern),
+                    ilike(
+                      sql`concat(${employees.firstName}, ' ', ${employees.lastName})`,
+                      pattern,
+                    ),
+                    ilike(employees.email, pattern),
+                    ilike(employees.employeeNumber, pattern),
+                  )
+                : undefined,
             ),
           )
-          .limit(10)
+          .orderBy(employees.firstName, employees.lastName)
+          .limit(30)
           .execute();
       },
       {
-        ttlSeconds: 60 * 60 * 12, // 12h
+        ttlSeconds: 60 * 10,
         tags: ['employees:summary', 'employees:search'],
       },
     );

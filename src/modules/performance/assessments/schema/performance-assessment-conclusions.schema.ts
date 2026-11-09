@@ -38,6 +38,14 @@ export const assessmentConclusions = pgTable(
     strengths: text('strengths'),
     areasForImprovement: text('areas_for_improvement'),
     finalScore: integer('final_score'),
+    // What the task ratings pointed to, and why the final score differs.
+    suggestedScore: integer('suggested_score'),
+    scoreAdjustmentReason: text('score_adjustment_reason'),
+    // Set when calibration changed finalScore; holds the reviewer's own score.
+    calibratedFrom: integer('calibrated_from'),
+    calibratedBy: uuid('calibrated_by'),
+    calibratedAt: timestamp('calibrated_at'),
+    calibrationReason: text('calibration_reason'),
     promotionRecommendation: text('promotion_recommendation'),
     potentialFlag: boolean('potential_flag').default(false),
 

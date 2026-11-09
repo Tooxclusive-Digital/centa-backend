@@ -15,6 +15,7 @@ import { performanceAssessments } from '../schema/performance-assessments.schema
 import { companyRoles, users } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
 import type { User } from 'src/common/types/user.type';
+import { TaskGradingService } from '../task-grading.service';
 
 // `approved` now means completed. `pending_hr` and `needs_changes` only exist on
 // reviews from before the HR step was dropped; they can still be completed.
@@ -33,6 +34,7 @@ export class AssessmentConclusionsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
+    private readonly grading: TaskGradingService,
   ) {}
 
   private async invalidate(companyId: string) {
@@ -72,6 +74,7 @@ export class AssessmentConclusionsService {
       .values({
         assessmentId,
         ...dto,
+        ...(await this.scoreFields(assessment.id, user.companyId, dto)),
         reviewStatus: 'draft' as ReviewStatus,
         createdAt: now,
         updatedAt: now,
@@ -80,6 +83,25 @@ export class AssessmentConclusionsService {
 
     await this.invalidate(assessment.companyId);
     return created;
+  }
+
+  /** A draft can hold any score; a reason is only demanded on completing. */
+  private async scoreFields(
+    assessmentId: string,
+    companyId: string,
+    dto: { finalScore?: number; scoreAdjustmentReason?: string },
+  ) {
+    const suggestedScore = await this.grading.suggestedFor(
+      assessmentId,
+      companyId,
+    );
+    // A score that matches again needs no explanation.
+    const matches =
+      suggestedScore !== null && dto.finalScore === suggestedScore;
+    return {
+      suggestedScore,
+      ...(matches ? { scoreAdjustmentReason: null } : {}),
+    };
   }
 
   /** Only the reviewer edits until it's complete. */
@@ -97,7 +119,11 @@ export class AssessmentConclusionsService {
 
     const [updated] = await this.db
       .update(assessmentConclusions)
-      .set({ ...dto, updatedAt: new Date() })
+      .set({
+        ...dto,
+        ...(await this.scoreFields(assessment.id, user.companyId, dto)),
+        updatedAt: new Date(),
+      })
       .where(eq(assessmentConclusions.assessmentId, assessmentId))
       .returning();
 
@@ -124,10 +150,28 @@ export class AssessmentConclusionsService {
       );
     }
 
+    // The ratings can have moved since the draft, so check against them now.
+    const suggested = await this.grading.suggestedFor(
+      assessmentId,
+      user.companyId,
+    );
+    const finalScore = conclusion.finalScore ?? suggested;
+    if (
+      suggested !== null &&
+      finalScore !== suggested &&
+      !hasText(conclusion.scoreAdjustmentReason)
+    ) {
+      throw new BadRequestException(
+        `The ratings suggest ${suggested}. Use that, or say why your score is different.`,
+      );
+    }
+
     const now = new Date();
     const [completed] = await this.db
       .update(assessmentConclusions)
       .set({
+        finalScore,
+        suggestedScore: suggested,
         reviewStatus: 'approved' as ReviewStatus,
         // Who completed it, and when. The column names predate dropping HR approval.
         hrApprovedAt: now,

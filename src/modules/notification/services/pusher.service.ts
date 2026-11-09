@@ -76,6 +76,7 @@ export class PusherService {
       expense: `${baseUrl}/reimbursements`, // expenses
       asset: `${baseUrl}/assets`,
       approval: `${baseUrl}/approvals`,
+      team: `${baseUrl}/team`,
     };
 
     const url = urlMap[type] ?? `${baseUrl}/notifications`;

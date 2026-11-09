@@ -204,6 +204,20 @@
       "when": 1794249302908,
       "tag": "0028_approval_delegations",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1794251358962,
+      "tag": "0029_team_grading",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1794252696334,
+      "tag": "0030_manager_lifecycle_and_extras",
+      "breakpoints": true
     }
   ]
 }

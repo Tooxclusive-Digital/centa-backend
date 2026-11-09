@@ -15,7 +15,14 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-export const APPROVAL_KINDS = ['leave', 'expense', 'asset', 'task'] as const;
+export const APPROVAL_KINDS = [
+  'leave',
+  'expense',
+  'asset',
+  'task',
+  'timesheet',
+  'probation',
+] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 
 export class ActOnApprovalDto {

@@ -8,6 +8,7 @@ import {
   SetMetadata,
   Patch,
   Query,
+  Put,
 } from '@nestjs/common';
 import { AssessmentsService } from './assessments.service';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
@@ -18,6 +19,8 @@ import type { User } from 'src/common/types/user.type';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { GetDashboardAssessmentsDto } from './dto/get-dashboard-assessments.dto';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { TaskGradingService } from './task-grading.service';
+import { RateTaskDto } from './dto/rate-task.dto';
 
 @Controller('performance-assessments')
 @UseGuards(JwtAuthGuard)
@@ -25,6 +28,7 @@ export class AssessmentsController extends BaseController {
   constructor(
     private readonly assessmentsService: AssessmentsService,
     private readonly scope: TeamScopeService,
+    private readonly grading: TaskGradingService,
   ) {
     super();
   }
@@ -91,6 +95,38 @@ export class AssessmentsController extends BaseController {
         isHr: ['hr_manager', 'admin', 'super_admin'].includes(user.role),
       },
     };
+  }
+
+  // Task ratings and the score they suggest. The service allows only the reviewer.
+  @Get(':id/grading')
+  getGrading(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.grading.grading(id, user);
+  }
+
+  @Put(':id/task-ratings/:goalId')
+  rateTask(
+    @Param('id') id: string,
+    @Param('goalId') goalId: string,
+    @Body() dto: RateTaskDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.grading.rateTask(id, goalId, dto.rating, dto.comment, user);
+  }
+
+  @Put(':id/team-results/:sharedTaskId')
+  rateTeamResult(
+    @Param('id') id: string,
+    @Param('sharedTaskId') sharedTaskId: string,
+    @Body() dto: RateTaskDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.grading.rateTeamResult(
+      id,
+      sharedTaskId,
+      dto.rating,
+      dto.comment,
+      user,
+    );
   }
 
   // Get assessments where user is the reviewee

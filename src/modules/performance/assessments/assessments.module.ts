@@ -8,8 +8,11 @@ import { AssessmentResponsesService } from './responses/responses.service';
 import { AssessmentConclusionsService } from './conclusions/conclusions.service';
 import { SelfAssessmentsController } from './self-assessments.controller';
 import { SelfAssessmentsService } from './self-assessments.service';
+import { TaskGradingService } from './task-grading.service';
+import { CompanySettingsModule } from 'src/company-settings/company-settings.module';
 
 @Module({
+  imports: [CompanySettingsModule],
   controllers: [
     AssessmentsController,
     AssessmentResponsesController,
@@ -22,6 +25,8 @@ import { SelfAssessmentsService } from './self-assessments.service';
     AssessmentResponsesService,
     AssessmentConclusionsService,
     SelfAssessmentsService,
+    TaskGradingService,
   ],
+  exports: [AssessmentsService],
 })
 export class AssessmentsModule {}

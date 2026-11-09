@@ -23,6 +23,8 @@ import { AuditService } from 'src/modules/audit/audit.service';
 import { ExpensesService } from 'src/modules/expenses/expenses.service';
 import { LeaveApprovalService } from 'src/modules/leave/approval/leave-approval.service';
 import { GoalsService } from 'src/modules/performance/goals/goals.service';
+import { ProbationService } from 'src/modules/probation/probation.service';
+import { AttendanceCorrectionsService } from 'src/modules/time/corrections/corrections.service';
 
 import type {
   ActOnApprovalDto,
@@ -53,6 +55,8 @@ export class ApprovalsService {
     private readonly expenses: ExpensesService,
     private readonly assets: AssetsRequestService,
     private readonly goals: GoalsService,
+    private readonly corrections: AttendanceCorrectionsService,
+    private readonly probation: ProbationService,
   ) {}
 
   // ---- Inbox --------------------------------------------------------------
@@ -89,6 +93,9 @@ export class ApprovalsService {
             amount: item.amount,
             urgency: item.urgency,
             receiptUrl: item.receiptUrl,
+            clockIn: item.clockIn,
+            clockOut: item.clockOut,
+            recommendation: item.recommendation,
             submittedAt: item.since,
             ageDays: this.routing.ageDays(item.since),
             step: {
@@ -173,6 +180,10 @@ export class ApprovalsService {
         return approve
           ? this.goals.approveGoal(item.id, user)
           : this.goals.rejectGoal(item.id, reason as string, user);
+      case 'timesheet':
+        return this.corrections.decide(user, item.id, approve, reason);
+      case 'probation':
+        return this.probation.decide(user, item.id, approve, reason);
     }
   }
 

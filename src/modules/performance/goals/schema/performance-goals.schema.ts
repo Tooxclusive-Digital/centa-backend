@@ -16,6 +16,7 @@ import {
   performanceCycles,
   users,
 } from 'src/drizzle/schema';
+import { performanceObjectives } from '../../objectives/schema/performance-objectives.schema';
 
 export const performanceGoals = pgTable(
   'performance_goals',
@@ -37,6 +38,18 @@ export const performanceGoals = pgTable(
     employeeGroupId: uuid('employee_group_id').references(() => groups.id, {
       onDelete: 'cascade',
     }),
+
+    // One team task: every member has a row, and these rows share this ID,
+    // their progress and their comments.
+    sharedTaskId: uuid('shared_task_id'),
+
+    // The company or team objective this task contributes to.
+    objectiveId: uuid('objective_id').references(
+      () => performanceObjectives.id,
+      {
+        onDelete: 'set null',
+      },
+    ),
 
     title: text('title').notNull(),
     description: text('description'),
@@ -67,5 +80,7 @@ export const performanceGoals = pgTable(
     index('idx_goals_cycle_id').on(t.cycleId),
     index('idx_goals_employee_id').on(t.employeeId),
     index('idx_goals_employee_group_id').on(t.employeeGroupId),
+    index('idx_goals_shared_task_id').on(t.sharedTaskId),
+    index('idx_goals_objective_id').on(t.objectiveId),
   ],
 );

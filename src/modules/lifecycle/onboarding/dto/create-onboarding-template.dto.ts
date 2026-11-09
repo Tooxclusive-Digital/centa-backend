@@ -22,8 +22,8 @@ export class OnboardingTemplateChecklistDto {
   @IsNotEmpty()
   title: string;
 
-  @IsIn(['employee', 'hr'])
-  assignee: 'employee' | 'hr';
+  @IsIn(['employee', 'hr', 'manager'])
+  assignee: 'employee' | 'hr' | 'manager';
 
   @IsNumber()
   @IsOptional()

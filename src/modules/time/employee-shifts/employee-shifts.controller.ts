@@ -32,12 +32,13 @@ export class EmployeeShiftsController extends BaseController {
   @Post(':employeeId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['employee_shifts.assign'])
-  create(
+  async create(
     @Param('employeeId') employeeId: string,
     @Body() dto: CreateEmployeeShiftDto,
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
+    await this.scope.assertCanSee(user, 'attendance', employeeId);
     return this.employeeShiftsService.assignShift(employeeId, dto, user, ip);
   }
 
@@ -50,6 +51,7 @@ export class EmployeeShiftsController extends BaseController {
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
+    await this.assertOwnsAssignment(user, assignmentId);
     return this.employeeShiftsService.updateShift(assignmentId, dto, user, ip);
   }
   @Get('events/calendar')
@@ -83,6 +85,10 @@ export class EmployeeShiftsController extends BaseController {
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
+    await this.assertAllVisible(
+      user,
+      dto.map((row) => row.employeeId),
+    );
     return this.employeeShiftsService.bulkAssignMany(
       user.companyId,
       dto,
@@ -153,12 +159,13 @@ export class EmployeeShiftsController extends BaseController {
 
   @Post('bulk-remove')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
+  @SetMetadata('permissions', ['employee_shifts.assign'])
   async bulkRemove(
     @Body() employeeIds: string[],
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
+    await this.assertAllVisible(user, employeeIds);
     return this.employeeShiftsService.bulkRemoveAssignments(
       employeeIds,
       user,
@@ -168,12 +175,28 @@ export class EmployeeShiftsController extends BaseController {
 
   @Delete(':assignmentId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
+  @SetMetadata('permissions', ['employee_shifts.assign'])
   async removeOne(
     @Param('assignmentId') assignmentId: string,
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
+    await this.assertOwnsAssignment(user, assignmentId);
     return this.employeeShiftsService.removeAssignment(assignmentId, user, ip);
+  }
+
+  /** Managers change shifts for their own people only; HR for anyone. */
+  private async assertAllVisible(user: User, employeeIds: string[]) {
+    for (const id of new Set(employeeIds)) {
+      await this.scope.assertCanSee(user, 'attendance', id);
+    }
+  }
+
+  private async assertOwnsAssignment(user: User, assignmentId: string) {
+    const assignment = await this.employeeShiftsService.getOne(
+      user.companyId,
+      assignmentId,
+    );
+    await this.scope.assertCanSee(user, 'attendance', assignment.employeeId);
   }
 }

@@ -65,6 +65,8 @@ export const employee_termination_checklist = pgTable(
     name: text('name').notNull(),
     description: text('description'),
     isAssetReturnStep: boolean('is_asset_return_step').default(false),
+    // hr | manager
+    assignee: varchar('assignee', { length: 20 }).notNull().default('hr'),
     order: integer('order').default(0),
 
     completed: boolean('completed').default(false),

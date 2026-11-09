@@ -14,6 +14,8 @@ import { BenefitsModule } from './benefits/benefits.module';
 import { ExpensesModule } from './expenses/expenses.module';
 import { ApprovalsModule } from './approvals/approvals.module';
 import { TeamModule } from './team/team.module';
+import { ProbationModule } from './probation/probation.module';
+import { AttendanceCorrectionsModule } from './time/corrections/corrections.module';
 import { AssetsModule } from './assets/assets.module';
 import { AnnouncementModule } from './announcement/announcement.module';
 import { ExportCleanupService } from 'src/common/services/export-clean.service';
@@ -43,6 +45,8 @@ import { PlatformAdminModule } from './platform-admin/platform-admin.module';
     ExpensesModule,
     ApprovalsModule,
     TeamModule,
+    ProbationModule,
+    AttendanceCorrectionsModule,
     AssetsModule,
     AnnouncementModule,
     RecruitmentModule,
@@ -68,6 +72,8 @@ import { PlatformAdminModule } from './platform-admin/platform-admin.module';
     ExpensesModule,
     ApprovalsModule,
     TeamModule,
+    ProbationModule,
+    AttendanceCorrectionsModule,
     AssetsModule,
     AnnouncementModule,
     RecruitmentModule,

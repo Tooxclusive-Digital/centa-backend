@@ -10,3 +10,6 @@ export * from '../goals/schema/performance-goals.schema';
 export * from '../goals/schema/performance-goal-updates.schema';
 export * from '../goals/schema/goal-comments.schema';
 export * from '../goals/schema/policies-and-checkins.schema';
+export * from '../assessments/schema/performance-task-ratings.schema';
+export * from '../objectives/schema/performance-objectives.schema';
+export * from '../one-on-ones/schema/one-on-ones.schema';

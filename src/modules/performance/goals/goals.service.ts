@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import {
   Injectable,
   BadRequestException,
@@ -20,6 +21,7 @@ import {
   departments,
   employees,
   groupMemberships,
+  groups,
   jobRoles,
   performanceCycles,
   users,
@@ -29,6 +31,7 @@ import { PolicyService } from './goal-policy.service';
 import { GoalNotificationService } from 'src/modules/notification/services/goal-notification.service';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
+import { performanceObjectives } from '../objectives/schema/performance-objectives.schema';
 
 @Injectable()
 export class GoalsService {
@@ -78,6 +81,25 @@ export class GoalsService {
     return Boolean(await this.routing.canActFor(user, approver, since));
   }
 
+  private async assertObjective(
+    id: string | null | undefined,
+    companyId: string,
+  ) {
+    if (!id) return;
+    const [objective] = await this.db
+      .select({ id: performanceObjectives.id })
+      .from(performanceObjectives)
+      .where(
+        and(
+          eq(performanceObjectives.id, id),
+          eq(performanceObjectives.companyId, companyId),
+          eq(performanceObjectives.isArchived, false),
+        ),
+      )
+      .limit(1);
+    if (!objective) throw new BadRequestException('Objective not found.');
+  }
+
   isHrOrAdmin = (user: User) =>
     ['super_admin', 'admin', 'hr_admin'].includes((user as any).role);
 
@@ -108,8 +130,12 @@ export class GoalsService {
       employeeId,
       groupId,
       status, // DO NOT trust for ESS users
+      sharing,
+      objectiveId,
       cycleId: inputCycleId, // ✅ optional (add to CreateGoalDto)
     } = dto as any;
+
+    await this.assertObjective(objectiveId, user.companyId);
 
     if (!!employeeId === !!groupId) {
       throw new BadRequestException(
@@ -340,6 +366,9 @@ export class GoalsService {
        * 8) Insert goals (one per employee)
        * ---------------------------------------------------
        */
+      const sharedTaskId =
+        groupId && sharing === 'shared' ? randomUUID() : null;
+
       const goalsToInsert: (typeof performanceGoals.$inferInsert)[] =
         employeesInfo.map((emp) => ({
           title,
@@ -354,6 +383,8 @@ export class GoalsService {
           status: computedStatus,
           employeeId: emp.id,
           employeeGroupId: groupId ?? null,
+          sharedTaskId,
+          objectiveId: objectiveId ?? null,
         }));
 
       const created = await tx
@@ -401,6 +432,7 @@ export class GoalsService {
           weight: weight ?? 0,
           status: computedStatus,
           ownerType: employeeId ? 'employee' : 'group',
+          sharedTaskId,
           count: targetEmployeeIds.length,
           creatorIsPrivileged,
           assignsDownTheLine,
@@ -515,6 +547,7 @@ export class GoalsService {
 
     const goals = await this.db
       .select({
+        sharedTaskId: performanceGoals.sharedTaskId,
         id: performanceGoals.id,
         title: performanceGoals.title,
         isRecurring: performanceGoals.isRecurring,
@@ -609,6 +642,7 @@ export class GoalsService {
 
     const goals = await this.db
       .select({
+        sharedTaskId: performanceGoals.sharedTaskId,
         id: performanceGoals.id,
         title: performanceGoals.title,
         description: performanceGoals.description,
@@ -693,6 +727,9 @@ export class GoalsService {
         weight: performanceGoals.weight,
         status: performanceGoals.status,
         isArchived: performanceGoals.isArchived,
+        sharedTaskId: performanceGoals.sharedTaskId,
+        objectiveId: performanceGoals.objectiveId,
+        employeeGroupId: performanceGoals.employeeGroupId,
         avatarUrl: users.avatar,
         employee: sql<string>`CONCAT(${employeeUser.firstName}, ' ', ${employeeUser.lastName})`,
         employeeId: employees.id,
@@ -731,6 +768,12 @@ export class GoalsService {
       throw new NotFoundException('Goal not found');
     }
 
+    // A team task has one thread, whichever copy someone posted on.
+    const members = await this.sharedMembers(goal.sharedTaskId, companyId);
+    const threadIds = members.length
+      ? members.map((member) => member.goalId)
+      : [id];
+
     const [updates, comments, attachments] = await Promise.all([
       this.db
         .select({
@@ -757,7 +800,7 @@ export class GoalsService {
         })
         .from(goalComments)
         .innerJoin(users, eq(users.id, goalComments.authorId))
-        .where(eq(goalComments.goalId, id)),
+        .where(inArray(goalComments.goalId, threadIds)),
 
       this.db
         .select({
@@ -771,17 +814,71 @@ export class GoalsService {
         })
         .from(goalAttachments)
         .innerJoin(users, eq(users.id, goalAttachments.uploadedById))
-        .where(eq(goalAttachments.goalId, id)),
+        .where(inArray(goalAttachments.goalId, threadIds)),
     ]);
 
     return {
       ...goal,
+      team: await this.teamOf(goal.sharedTaskId, goal.employeeGroupId, members),
       updates,
       comments:
         viewer && !this.canSeePrivateComments(viewer)
           ? comments.filter((c) => !c.isPrivate || c.createdBy === viewer.id)
           : comments,
       attachments,
+    };
+  }
+
+  /** Everyone's copy of a team task. Empty for an ordinary task. */
+  private sharedMembers(sharedTaskId: string | null, companyId: string) {
+    if (!sharedTaskId) return Promise.resolve([]);
+    return this.db
+      .select({
+        goalId: performanceGoals.id,
+        employeeId: employees.id,
+        firstName: employees.firstName,
+        lastName: employees.lastName,
+        avatarUrl: users.avatar,
+        jobRole: jobRoles.title,
+      })
+      .from(performanceGoals)
+      .innerJoin(employees, eq(employees.id, performanceGoals.employeeId))
+      .leftJoin(users, eq(users.id, employees.userId))
+      .leftJoin(jobRoles, eq(jobRoles.id, employees.jobRoleId))
+      .where(
+        and(
+          eq(performanceGoals.sharedTaskId, sharedTaskId),
+          eq(performanceGoals.companyId, companyId),
+          eq(performanceGoals.isArchived, false),
+        ),
+      )
+      .execute();
+  }
+
+  private async teamOf(
+    sharedTaskId: string | null,
+    groupId: string | null,
+    members: Awaited<ReturnType<GoalsService['sharedMembers']>>,
+  ) {
+    if (!sharedTaskId) return null;
+    const [group] = groupId
+      ? await this.db
+          .select({ name: groups.name })
+          .from(groups)
+          .where(eq(groups.id, groupId))
+          .limit(1)
+          .execute()
+      : [];
+    return {
+      sharedTaskId,
+      name: group?.name ?? null,
+      members: members.map((member) => ({
+        employeeId: member.employeeId,
+        goalId: member.goalId,
+        name: `${member.firstName} ${member.lastName}`.trim(),
+        avatarUrl: member.avatarUrl ?? null,
+        jobRole: member.jobRole ?? null,
+      })),
     };
   }
 
@@ -905,6 +1002,11 @@ export class GoalsService {
       );
     }
     delete changes.groupId; // not a column; group tasks are set on create
+    delete changes.sharing;
+    await this.assertObjective(
+      changes.objectiveId as string | undefined,
+      user.companyId,
+    );
 
     // "assignedBy" stays the person who assigned it.
     const patch: any = {
@@ -927,6 +1029,35 @@ export class GoalsService {
         ),
       )
       .returning();
+
+    // A team task is one task: what it is and when it's due change for everyone.
+    if (existing.sharedTaskId) {
+      const shared = Object.fromEntries(
+        [
+          'title',
+          'description',
+          'startDate',
+          'dueDate',
+          'status',
+          'weight',
+          'isRecurring',
+          'objectiveId',
+          'updatedAt',
+        ]
+          .filter((key) => patch[key] !== undefined)
+          .map((key) => [key, patch[key]]),
+      );
+      await this.db
+        .update(performanceGoals)
+        .set(shared)
+        .where(
+          and(
+            eq(performanceGoals.sharedTaskId, existing.sharedTaskId),
+            eq(performanceGoals.companyId, user.companyId),
+            eq(performanceGoals.isArchived, false),
+          ),
+        );
+    }
 
     await this.auditService.logAction({
       action: 'update',
@@ -966,6 +1097,7 @@ export class GoalsService {
         title: performanceGoals.title,
         isArchived: performanceGoals.isArchived,
         companyId: performanceGoals.companyId,
+        sharedTaskId: performanceGoals.sharedTaskId,
       })
       .from(performanceGoals)
       .where(
@@ -992,7 +1124,14 @@ export class GoalsService {
         assignedBy: user.id,
         status: 'archived',
       })
-      .where(eq(performanceGoals.id, id))
+      .where(
+        existing.sharedTaskId
+          ? and(
+              eq(performanceGoals.sharedTaskId, existing.sharedTaskId),
+              eq(performanceGoals.companyId, user.companyId),
+            )
+          : eq(performanceGoals.id, id),
+      )
       .execute();
 
     await this.auditService.logAction({
@@ -1014,6 +1153,7 @@ export class GoalsService {
         parentGoalId: performanceGoals.parentGoalId,
         employeeId: performanceGoals.employeeId,
         status: performanceGoals.status,
+        sharedTaskId: performanceGoals.sharedTaskId,
       })
       .from(performanceGoals)
       .where(
@@ -1058,6 +1198,9 @@ export class GoalsService {
           or(
             eq(performanceGoals.id, groupId), // parent
             eq(performanceGoals.parentGoalId, groupId), // subgoals
+            goal.sharedTaskId
+              ? eq(performanceGoals.sharedTaskId, goal.sharedTaskId) // the team
+              : undefined,
           ),
         ),
       );

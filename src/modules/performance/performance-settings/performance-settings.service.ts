@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
+import { readTeamWeight } from '../assessments/task-grading';
 
 @Injectable()
 export class PerformanceSettingsService {
@@ -49,6 +50,8 @@ export class PerformanceSettingsService {
       'performance.default_manager_assignment',
       'performance.allow_manager_override',
       'performance.auto_finalize_deadline_days',
+      'performance.team_result_weight',
+      'performance.manager_digest',
     ];
 
     const rows = await this.companySettingsService.fetchSettings(
@@ -70,6 +73,8 @@ export class PerformanceSettingsService {
     };
 
     return {
+      teamResultWeight: readTeamWeight(rows['performance.team_result_weight']),
+      managerDigest: Boolean(rows['performance.manager_digest']),
       autoCreateCycles: Boolean(rows['performance.auto_create_cycles']),
       reviewFrequency: rows['performance.review_frequency'] ?? 'annual',
       enableSelfReview: Boolean(rows['performance.enable_self_review']),

@@ -1,45 +1,47 @@
 import {
+  Body,
   Controller,
   Get,
-  Post,
-  Body,
-  Patch,
   Param,
-  Delete,
+  ParseUUIDPipe,
+  Patch,
+  Query,
+  SetMetadata,
+  UseGuards,
 } from '@nestjs/common';
+
+import { BaseController } from 'src/common/interceptor/base.controller';
+import type { User } from 'src/common/types/user.type';
+import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
+import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
+
 import { CalibrationService } from './calibration.service';
-import { CreateCalibrationDto } from './dto/create-calibration.dto';
-import { UpdateCalibrationDto } from './dto/update-calibration.dto';
+import { CalibrateDto } from './dto/calibrate.dto';
+
+// Any login: the service allows HR and managers of managers.
+const ANYONE = ['employees.read_self'];
 
 @Controller('calibration')
-export class CalibrationController {
-  constructor(private readonly calibrationService: CalibrationService) {}
-
-  @Post()
-  create(@Body() createCalibrationDto: CreateCalibrationDto) {
-    return this.calibrationService.create(createCalibrationDto);
+export class CalibrationController extends BaseController {
+  constructor(private readonly calibration: CalibrationService) {
+    super();
   }
 
   @Get()
-  findAll() {
-    return this.calibrationService.findAll();
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ANYONE)
+  overview(@CurrentUser() user: User, @Query('cycleId') cycleId?: string) {
+    return this.calibration.overview(user, cycleId);
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.calibrationService.findOne(+id);
-  }
-
-  @Patch(':id')
-  update(
-    @Param('id') id: string,
-    @Body() updateCalibrationDto: UpdateCalibrationDto,
+  @Patch(':assessmentId')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ANYONE)
+  adjust(
+    @CurrentUser() user: User,
+    @Param('assessmentId', ParseUUIDPipe) assessmentId: string,
+    @Body() dto: CalibrateDto,
   ) {
-    return this.calibrationService.update(+id, updateCalibrationDto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.calibrationService.remove(+id);
+    return this.calibration.adjust(user, assessmentId, dto.score, dto.reason);
   }
 }

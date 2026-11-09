@@ -228,7 +228,6 @@ export class GoalActivityService {
         and(
           eq(goalComments.id, commentId),
           eq(goalComments.authorId, userId), // Ensure the user is the author
-          eq(goalComments.isPrivate, false), // Ensure the comment is not private
         ),
       );
 
@@ -266,7 +265,6 @@ export class GoalActivityService {
         and(
           eq(goalComments.id, commentId),
           eq(goalComments.authorId, userId), // Ensure the user is the author
-          eq(goalComments.isPrivate, false), // Ensure the comment is not private
         ),
       );
 

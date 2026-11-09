@@ -124,7 +124,7 @@ export class AuthService {
       backendTokens: {
         accessToken,
         refreshToken,
-        expiresIn: Date.now() + 1000 * 60 * 10,
+        expiresIn: this.accessTokenLifetime(),
       },
       permissions, // <-- includes plan.* and trial.* tags
       checklist: checklistStatus,
@@ -344,6 +344,11 @@ export class AuthService {
     return await this.completeLogin(user, ip);
   }
 
+  /** Seconds an access token lasts, which is what every client expects. */
+  private accessTokenLifetime() {
+    return Number(this.configService.get('JWT_EXPIRATION'));
+  }
+
   async refreshToken(user: JwtType) {
     const payload = {
       email: user.email,
@@ -356,7 +361,7 @@ export class AuthService {
 
     return {
       accessToken,
-      expiresIn: Date.now() + 1000 * 60 * 10, //
+      expiresIn: this.accessTokenLifetime(),
     };
   }
 
@@ -373,7 +378,7 @@ export class AuthService {
     return {
       accessToken,
       refreshToken, // ✅ this is the new one NextAuth will store
-      expiresIn: Date.now() + 1000 * 60 * 10,
+      expiresIn: this.accessTokenLifetime(),
     };
   }
 

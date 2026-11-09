@@ -9,7 +9,7 @@ import {
 export class CreateConclusionDto {
   @IsOptional()
   @IsString()
-  @MaxLength(2000)
+  @MaxLength(20000)
   summary?: string;
 
   @IsOptional()

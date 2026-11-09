@@ -65,8 +65,16 @@ export class AssessmentsController extends BaseController {
 
   // Get full assessment with related data (self, manager, peer)
   @Get(':id')
-  getById(@Param('id') id: string) {
-    return this.assessmentsService.getAssessmentById(id);
+  async getById(@Param('id') id: string, @CurrentUser() user: User) {
+    const assessment = await this.assessmentsService.getAssessmentById(id);
+    return {
+      ...assessment,
+      // Tells each viewer what they can do; the assessment itself is cached.
+      viewer: {
+        isReviewer: assessment.reviewerId === user.id,
+        isHr: ['hr_manager', 'admin', 'super_admin'].includes(user.role),
+      },
+    };
   }
 
   // Get assessments where user is the reviewee

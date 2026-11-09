@@ -608,7 +608,18 @@ export class GoalsService {
     return enrichedGoals;
   }
 
-  async findOne(id: string, companyId: string) {
+  /** Private comments are for managers and whoever wrote them. */
+  private canSeePrivateComments(viewer: { role: string }) {
+    return ['manager', 'hr_manager', 'admin', 'super_admin'].includes(
+      viewer.role,
+    );
+  }
+
+  async findOne(
+    id: string,
+    companyId: string,
+    viewer?: { id: string; role: string },
+  ) {
     const managerEmployee = alias(employees, 'manager_employee');
     const managerUser = alias(users, 'manager_user');
     const employeeUser = alias(users, 'employee_user');
@@ -682,6 +693,7 @@ export class GoalsService {
         .select({
           id: goalComments.id,
           comment: goalComments.comment,
+          isPrivate: goalComments.isPrivate,
           createdAt: goalComments.createdAt,
           createdBy: goalComments.authorId,
           createdByName: sql<string>`CONCAT(${users.firstName}, ' ', ${users.lastName})`,
@@ -708,7 +720,10 @@ export class GoalsService {
     return {
       ...goal,
       updates,
-      comments,
+      comments:
+        viewer && !this.canSeePrivateComments(viewer)
+          ? comments.filter((c) => !c.isPrivate || c.createdBy === viewer.id)
+          : comments,
       attachments,
     };
   }

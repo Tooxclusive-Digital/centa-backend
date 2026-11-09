@@ -62,7 +62,7 @@ export class GoalsController extends BaseController {
   @Get(':id')
   @SetMetadata('permissions', ['performance.goals.read'])
   findOne(@Param('id') id: string, @CurrentUser() user: User) {
-    return this.goalsService.findOne(id, user.companyId);
+    return this.goalsService.findOne(id, user.companyId, user);
   }
 
   @Get('status-counts')

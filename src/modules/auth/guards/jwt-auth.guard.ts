@@ -48,9 +48,11 @@ export class JwtAuthGuard implements CanActivate {
       );
 
       if (!hasPermission) {
-        this.handleUnauthorized(
+        // 403, not 401: a new token wouldn't help, so clients mustn't refresh.
+        this.reject(
           request,
           `You don't have permission to perform this action.`,
+          403,
         );
       }
     }
@@ -59,6 +61,14 @@ export class JwtAuthGuard implements CanActivate {
   }
 
   private handleUnauthorized(request: AuthenticatedRequest, error: any): void {
+    this.reject(request, error, 401);
+  }
+
+  private reject(
+    request: AuthenticatedRequest,
+    error: any,
+    statusCode: 401 | 403,
+  ): void {
     const errorResponse: CustomHttpExceptionResponse = {
       status: 'error',
       error: { message: error },
@@ -66,7 +76,7 @@ export class JwtAuthGuard implements CanActivate {
 
     const errorLog = this.logError(errorResponse, request);
     this.writeErrorLogToFile(errorLog);
-    throw new HttpException(errorResponse, 401);
+    throw new HttpException(errorResponse, statusCode);
   }
 
   private logError(

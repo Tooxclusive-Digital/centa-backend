@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -86,18 +87,33 @@ export class AssessmentResponsesService {
     );
   }
 
+  private assertCanAnswer(
+    assessment: { reviewerId: string | null; status: string | null },
+    user: User,
+  ) {
+    if (assessment.reviewerId !== user.id) {
+      throw new ForbiddenException('Not authorized to edit this assessment');
+    }
+    if (assessment.status === 'submitted') {
+      throw new BadRequestException('Assessment is already finalized');
+    }
+  }
+
   async saveResponse(assessmentId: string, dto: SaveResponseDto, user: User) {
     // Validate assessment + question membership
     const [meta] = await this.db
       .select({
         templateId: performanceAssessments.templateId,
         companyId: performanceAssessments.companyId,
+        reviewerId: performanceAssessments.reviewerId,
+        status: performanceAssessments.status,
       })
       .from(performanceAssessments)
       .where(eq(performanceAssessments.id, assessmentId))
       .limit(1);
 
     if (!meta) throw new NotFoundException('Assessment not found');
+    this.assertCanAnswer(meta, user);
 
     const [belongs] = await this.db
       .select({ questionId: performanceTemplateQuestions.questionId })
@@ -161,12 +177,15 @@ export class AssessmentResponsesService {
       .select({
         templateId: performanceAssessments.templateId,
         companyId: performanceAssessments.companyId,
+        reviewerId: performanceAssessments.reviewerId,
+        status: performanceAssessments.status,
       })
       .from(performanceAssessments)
       .where(eq(performanceAssessments.id, assessmentId))
       .limit(1);
 
     if (!meta) throw new NotFoundException('Assessment not found');
+    this.assertCanAnswer(meta, user);
 
     const ids = dto.responses.map((r) => r.questionId);
     if (ids.length === 0) {

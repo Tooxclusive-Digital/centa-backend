@@ -1,11 +1,46 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
+import { and, desc, eq, isNotNull } from 'drizzle-orm';
+import { DRIZZLE } from 'src/drizzle/drizzle.module';
+import type { db } from 'src/drizzle/types/drizzle';
+import { companyLocations } from 'src/drizzle/schema';
 
 @Injectable()
 export class AttendanceSettingsService {
   constructor(
+    @Inject(DRIZZLE) private readonly db: db,
     private readonly companySettingsService: CompanySettingsService,
   ) {}
+
+  /**
+   * The company's timezone: its primary location's, else any location's that
+   * has one, else the server default. Invalid values fall through too.
+   */
+  async getCompanyTimeZone(companyId: string): Promise<string> {
+    const [location] = await this.db
+      .select({ timeZone: companyLocations.timeZone })
+      .from(companyLocations)
+      .where(
+        and(
+          eq(companyLocations.companyId, companyId),
+          isNotNull(companyLocations.timeZone),
+        ),
+      )
+      .orderBy(desc(companyLocations.isPrimary))
+      .limit(1)
+      .execute();
+
+    const timeZone = location?.timeZone;
+    if (timeZone) {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone });
+        return timeZone;
+      } catch {
+        // not a real timezone name; use the default below
+      }
+    }
+    return process.env.DEFAULT_TZ || 'Africa/Lagos';
+  }
 
   private tags(companyId: string) {
     return [

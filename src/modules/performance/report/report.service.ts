@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq, and, sql, isNotNull, gte, inArray, desc } from 'drizzle-orm';
+import { eq, and, sql, isNotNull, gte, lte, inArray, desc } from 'drizzle-orm';
 
 import {
   departments,
@@ -132,7 +132,11 @@ export class ReportService {
   /**
    * Feedback report (Peer / Manager / Self)
    */
-  async getFeedbackReport(user: User, filters: GetFeedbackReportDto) {
+  async getFeedbackReport(
+    user: User,
+    filters: GetFeedbackReportDto,
+    period?: { from: Date; to: Date },
+  ) {
     const { type, employeeId } = filters;
 
     // Step 1: Fetch feedback entries
@@ -154,6 +158,8 @@ export class ReportService {
           eq(performanceFeedback.companyId, user.companyId),
           eq(performanceFeedback.type, type),
           eq(performanceFeedback.isArchived, false),
+          period ? gte(performanceFeedback.createdAt, period.from) : undefined,
+          period ? lte(performanceFeedback.createdAt, period.to) : undefined,
           employeeId
             ? eq(performanceFeedback.recipientId, employeeId)
             : isNotNull(performanceFeedback.recipientId),
@@ -356,7 +362,7 @@ export class ReportService {
    * - goalPerformance
    * - feedbackActivity
    * - assessmentActivity
-   * - topEmployees (top performer)
+   * - topEmployees (top five, highest score first)
    */
   async getPerformanceOverview(user: User) {
     // 1) Active performance cycle
@@ -404,12 +410,35 @@ export class ReportService {
     }
 
     // 2) Pull data in parallel
-    const [goals, peerFeedback, mgrFeedback, selfFeedback, topEmployees] =
+    const cyclePeriod = {
+      from: new Date(performanceCycle.startDate),
+      to: new Date(
+        `${String(performanceCycle.endDate).slice(0, 10)}T23:59:59.999Z`,
+      ),
+    };
+
+    const [
+      goals,
+      peerFeedback,
+      downwardFeedback,
+      upwardFeedback,
+      selfFeedback,
+      topEmployees,
+    ] =
       await Promise.all([
         this.getGoalReport(user, { cycleId: performanceCycle.id }),
-        this.getFeedbackReport(user, { type: 'peer' }),
-        this.getFeedbackReport(user, { type: 'manager' }),
-        this.getFeedbackReport(user, { type: 'employee' }),
+        this.getFeedbackReport(user, { type: 'peer' }, cyclePeriod),
+        this.getFeedbackReport(
+          user,
+          { type: 'manager_to_employee' },
+          cyclePeriod,
+        ),
+        this.getFeedbackReport(
+          user,
+          { type: 'employee_to_manager' },
+          cyclePeriod,
+        ),
+        this.getFeedbackReport(user, { type: 'self' }, cyclePeriod),
         this.getTopEmployees(user, {
           cycleType: 'performance',
         }),
@@ -422,7 +451,8 @@ export class ReportService {
       (g) => new Date(g.dueDate) < new Date() && g.status !== 'completed',
     ).length;
 
-    // 4) Feedback KPIs
+    // 4) Feedback KPIs ("manager" covers both directions)
+    const mgrFeedback = [...downwardFeedback, ...upwardFeedback];
     const peerCount = peerFeedback.length;
     const managerCount = mgrFeedback.length;
     const selfCount = selfFeedback.length;
@@ -492,8 +522,15 @@ export class ReportService {
       {} as Record<string, number>,
     );
 
-    // 6) Top performer (take #1 from list)
-    const [topEmployee] = topEmployees;
+    // 6) Top performers: each person once, at their best score
+    const seen = new Set<string>();
+    const rankedEmployees = topEmployees
+      .filter((employee) => {
+        if (seen.has(employee.employeeId)) return false;
+        seen.add(employee.employeeId);
+        return true;
+      })
+      .slice(0, 5);
 
     return {
       performanceCycle,
@@ -517,7 +554,7 @@ export class ReportService {
         avgScore,
         recommendationCounts,
       },
-      topEmployees: topEmployee ? [topEmployee] : [],
+      topEmployees: rankedEmployees,
     };
   }
 }

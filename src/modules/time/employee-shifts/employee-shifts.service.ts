@@ -179,10 +179,36 @@ export class EmployeeShiftsService {
       );
     }
 
-    // 2) Update assignment
+    // 2) Validate the shift and the day
+    const [shift] = await this.db
+      .select({ id: shifts.id })
+      .from(shifts)
+      .where(
+        and(eq(shifts.id, dto.shiftId), eq(shifts.companyId, user.companyId)),
+      )
+      .execute();
+
+    if (!shift) {
+      throw new BadRequestException(`Shift ${dto.shiftId} not found.`);
+    }
+
+    if (
+      dto.shiftDate &&
+      dto.shiftDate !== employeeShift.shiftDate &&
+      employeeShift.employeeId
+    ) {
+      await this.assertNoOverlap(
+        user.companyId,
+        employeeShift.employeeId,
+        dto.shiftDate,
+      );
+    }
+
+    // 3) Update assignment
     const [updatedRec] = await this.db
       .update(employeeShifts)
       .set({
+        shiftId: dto.shiftId,
         shiftDate: dto.shiftDate,
       })
       .where(
@@ -194,7 +220,7 @@ export class EmployeeShiftsService {
       .returning()
       .execute();
 
-    // 3) Audit
+    // 4) Audit
     await this.auditService.logAction({
       action: 'update',
       entity: 'employee shift',

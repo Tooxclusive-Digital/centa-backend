@@ -19,6 +19,20 @@ import { LeaveRequestService } from 'src/modules/leave/request/leave-request.ser
 import { DepartmentService } from 'src/modules/core/department/department.service';
 import { companyLocations, employees } from 'src/drizzle/schema';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
+import {
+  dayKeysBetween,
+  isWeekendKey,
+  workingDayKeys,
+  zonedTimeOn,
+} from '../lib/attendance-days';
+
+type DailyStatus =
+  | 'absent'
+  | 'present'
+  | 'late'
+  | 'weekend'
+  | 'holiday'
+  | 'on_leave';
 
 @Injectable()
 export class ReportService {
@@ -31,9 +45,76 @@ export class ReportService {
     private readonly departmentsService: DepartmentService,
   ) {}
 
+  private companyTz(companyId: string) {
+    return this.attendanceSettingsService.getCompanyTimeZone(companyId);
+  }
+
+  /** The company's own holidays and public ones, as yyyy-MM-dd keys. */
+  async loadHolidayKeys(
+    companyId: string,
+    fromKey: string,
+    toKey: string,
+  ) {
+    const rows = await this.db
+      .select({ date: holidays.date })
+      .from(holidays)
+      .where(
+        and(
+          or(eq(holidays.companyId, companyId), isNull(holidays.companyId)),
+          gte(holidays.date, fromKey),
+          lte(holidays.date, toKey),
+        ),
+      )
+      .execute();
+    return new Set(rows.map((h) => String(h.date).slice(0, 10)));
+  }
+
+  /** employeeId -> days on approved leave. */
+  async loadApprovedLeaveDays(companyId: string) {
+    const requests = await this.leaveRequestService.findAll(companyId);
+    const days = new Map<string, Set<string>>();
+
+    for (const request of requests) {
+      if (String(request.status).toLowerCase() !== 'approved') continue;
+      const keys = dayKeysBetween(
+        String(request.startDate).slice(0, 10),
+        String(request.endDate).slice(0, 10),
+      );
+      const employeeDays = days.get(request.employeeId) ?? new Set<string>();
+      keys.forEach((key) => employeeDays.add(key));
+      days.set(request.employeeId, employeeDays);
+    }
+    return days;
+  }
+
+  /** When someone counts as late on a day: their shift if they have one. */
+  private async lateBoundaryFor(
+    employeeId: string,
+    companyId: string,
+    dayKey: string,
+    tz: string,
+    settings: Record<string, any>,
+  ) {
+    let startTime: string = settings['default_start_time'] ?? '09:00';
+    let tolerance = Number(settings['late_tolerance_minutes'] ?? 10);
+
+    if (settings['use_shifts'] ?? false) {
+      const shift = await this.employeeShiftsService.getActiveShiftForEmployee(
+        employeeId,
+        companyId,
+        dayKey,
+      );
+      if (shift) {
+        startTime = shift.startTime;
+        tolerance = shift.lateToleranceMinutes ?? tolerance;
+      }
+    }
+
+    return zonedTimeOn(dayKey, startTime, tz).getTime() + tolerance * 60000;
+  }
+
   async getDailyAttendanceSummary(companyId: string) {
-    // ✅ Use company timezone (preferably from company settings)
-    const tz = 'Africa/Lagos';
+    const tz = await this.companyTz(companyId);
 
     // ---- day keys in company TZ ----
     const todayKey = formatInTimeZone(new Date(), tz, 'yyyy-MM-dd');
@@ -50,157 +131,86 @@ export class ReportService {
     const yesterdayStartUtc = fromZonedTime(`${yesterdayKey}T00:00:00.000`, tz);
     const yesterdayEndUtc = fromZonedTime(`${yesterdayKey}T23:59:59.999`, tz);
 
-    // ---- settings (tolerance + defaults) ----
     const s =
       await this.attendanceSettingsService.getAllAttendanceSettings(companyId);
+    const workingDaysPerWeek = Number(s['default_working_days'] ?? 5);
 
-    const defaultStart = s['default_start_time'] ?? '09:00';
-    const lateToleranceMins = Number(s['late_tolerance_minutes'] ?? 10);
-
-    const workStartUtcToday = fromZonedTime(
-      `${todayKey}T${defaultStart}:00`,
-      tz,
-    );
-    const lateBoundaryUtcToday = new Date(
-      workStartUtcToday.getTime() + lateToleranceMins * 60000,
-    );
-
-    const workStartUtcYesterday = fromZonedTime(
-      `${yesterdayKey}T${defaultStart}:00`,
-      tz,
-    );
-    const lateBoundaryUtcYesterday = new Date(
-      workStartUtcYesterday.getTime() + lateToleranceMins * 60000,
-    );
-
-    // 1) Load employees & departments
     const employees = await this.employeesService.findAllEmployees(companyId);
     const allEmployees = employees.filter(
       (emp: any) => emp.employmentStatus === 'active',
     );
 
-    const allDepartments = await this.departmentsService.findAll(companyId);
+    const [todayRecs, yesterdayRecs, summaryList, yesterdayList] =
+      await Promise.all([
+        this.db
+          .select()
+          .from(attendanceRecords)
+          .where(
+            and(
+              eq(attendanceRecords.companyId, companyId),
+              gte(attendanceRecords.clockIn, todayStartUtc),
+              lte(attendanceRecords.clockIn, todayEndUtc),
+            ),
+          )
+          .execute(),
+        this.db
+          .select()
+          .from(attendanceRecords)
+          .where(
+            and(
+              eq(attendanceRecords.companyId, companyId),
+              gte(attendanceRecords.clockIn, yesterdayStartUtc),
+              lte(attendanceRecords.clockIn, yesterdayEndUtc),
+            ),
+          )
+          .execute(),
+        // Today and past days share one set of status rules.
+        this.getDailySummaryList(companyId, todayKey),
+        this.getDailySummaryList(companyId, yesterdayKey),
+      ]);
 
-    // 2) Load today & yesterday attendance records (correct windows)
-    const [todayRecs, yesterdayRecs] = await Promise.all([
-      this.db
-        .select()
-        .from(attendanceRecords)
-        .where(
-          and(
-            eq(attendanceRecords.companyId, companyId),
-            gte(attendanceRecords.clockIn, todayStartUtc),
-            lte(attendanceRecords.clockIn, todayEndUtc),
-          ),
-        )
-        .execute(),
-
-      this.db
-        .select()
-        .from(attendanceRecords)
-        .where(
-          and(
-            eq(attendanceRecords.companyId, companyId),
-            gte(attendanceRecords.clockIn, yesterdayStartUtc),
-            lte(attendanceRecords.clockIn, yesterdayEndUtc),
-          ),
-        )
-        .execute(),
-    ]);
-
-    // Build per-employee summary from TODAY records
-    const summaryList = allEmployees.map((emp: any) => {
-      const rec = todayRecs.find((r: any) => r.employeeId === emp.id);
-      const dept = allDepartments.find((d: any) => d.id === emp.departmentId);
-
-      const ci = rec?.clockIn ? new Date(rec.clockIn) : null; // UTC instant
-      const co = rec?.clockOut ? new Date(rec.clockOut) : null;
-
-      const isLate = ci ? ci.getTime() > lateBoundaryUtcToday.getTime() : false;
-
-      let status: 'absent' | 'present' | 'late' = 'absent';
-      if (ci) status = isLate ? 'late' : 'present';
-
-      let totalWorkedMinutes: number | null = null;
-      if (ci && co) {
-        totalWorkedMinutes = Math.floor((co.getTime() - ci.getTime()) / 60000);
-      }
-
-      return {
-        employeeId: emp.id,
-        employeeNumber: emp.employeeNumber,
-        name: `${emp.firstName} ${emp.lastName}`,
-        department: dept?.name ?? 'Unknown',
-
-        // keep ISO (recommended; UI can format to Lagos)
-        checkInTime: ci ? formatInTimeZone(ci, tz, 'HH:mm:ss') : null,
-        checkOutTime: co ? formatInTimeZone(co, tz, 'HH:mm:ss') : null,
-
-        status,
-        totalWorkedMinutes,
-      };
-    });
-
-    const presentCount = summaryList.filter(
-      (e: any) => e.status === 'present',
-    ).length;
-    const lateCount = summaryList.filter(
-      (e: any) => e.status === 'late',
-    ).length;
-    const absentCount = summaryList.filter(
-      (e: any) => e.status === 'absent',
-    ).length;
+    const countOf = (status: string) =>
+      summaryList.filter((e) => e.status === status).length;
+    const presentCount = countOf('present');
+    const lateCount = countOf('late');
+    const absentCount = countOf('absent');
+    const expectedToday = presentCount + lateCount + absentCount;
 
     const attendanceRate =
-      allEmployees.length > 0
-        ? (((presentCount + lateCount) / allEmployees.length) * 100).toFixed(
-            2,
-          ) + '%'
+      expectedToday > 0
+        ? (((presentCount + lateCount) / expectedToday) * 100).toFixed(2) + '%'
         : '0%';
 
-    // average check-in time today (as UTC instant)
-    const checkInMillisToday = summaryList
-      .filter((e: any) => e.status !== 'absent' && e.checkInTime)
-      .map((e: any) => new Date(e.checkInTime).getTime());
+    const averageClockIn = (records: { clockIn: Date | null }[]) => {
+      const times = records.flatMap((r) =>
+        r.clockIn ? [new Date(r.clockIn).getTime()] : [],
+      );
+      return times.length
+        ? new Date(times.reduce((a, b) => a + b, 0) / times.length)
+        : null;
+    };
 
-    const averageCheckInTime = checkInMillisToday.length
-      ? new Date(
-          checkInMillisToday.reduce((a: number, b: number) => a + b, 0) /
-            checkInMillisToday.length,
-        )
-      : null;
+    const averageCheckInTime = averageClockIn(todayRecs);
+    const averageCheckInTimeYesterday = averageClockIn(yesterdayRecs);
 
-    // yesterday metrics
     const yesterdayPresent = yesterdayRecs.length;
-    const yesterdayLate = yesterdayRecs.filter((r: any) => {
-      const ci = r.clockIn ? new Date(r.clockIn) : null;
-      return ci ? ci.getTime() > lateBoundaryUtcYesterday.getTime() : false;
-    }).length;
+    const yesterdayLate = yesterdayList.filter(
+      (e) => e.status === 'late',
+    ).length;
 
+    // Null means there was nothing to compare with, which is not "no change".
     const attendanceChangePercent =
       yesterdayPresent > 0
         ? Math.round(
             ((presentCount + lateCount - yesterdayPresent) / yesterdayPresent) *
               100,
           )
-        : 0;
+        : null;
 
     const lateChangePercent =
       yesterdayLate > 0
         ? Math.round(((lateCount - yesterdayLate) / yesterdayLate) * 100)
-        : 0;
-
-    // average check-in time yesterday
-    const checkInMillisYesterday = yesterdayRecs
-      .map((r: any) => (r.clockIn ? new Date(r.clockIn).getTime() : null))
-      .filter((t: any): t is number => typeof t === 'number');
-
-    const averageCheckInTimeYesterday = checkInMillisYesterday.length
-      ? new Date(
-          checkInMillisYesterday.reduce((a: number, b: number) => a + b, 0) /
-            checkInMillisYesterday.length,
-        )
-      : null;
+        : null;
 
     // ------- DASHBOARD METRICS BELOW (timezone-correct windows) -------
 
@@ -273,18 +283,30 @@ export class ReportService {
       )
       .execute();
 
-    // number of days elapsed in WTD including today
-    const wtdDayCount = Math.max(
-      1,
-      Math.round((todayEndUtc.getTime() - wtdStartUtc.getTime()) / 86400000) +
-        1,
+    const thirtyDaysAgoKey = formatInTimeZone(
+      subDays(new Date(), 29),
+      tz,
+      'yyyy-MM-dd',
     );
+    const workingDayOptions = {
+      holidays: await this.loadHolidayKeys(
+        companyId,
+        thirtyDaysAgoKey,
+        todayKey,
+      ),
+      workingDaysPerWeek,
+    };
+
+    const wtdKeys = new Set(
+      workingDayKeys(mondayKey, todayKey, workingDayOptions),
+    );
+    const wtdAttended = wtdRecs.filter((r) =>
+      wtdKeys.has(formatInTimeZone(new Date(r.clockIn), tz, 'yyyy-MM-dd')),
+    ).length;
+    const wtdExpected = allEmployees.length * wtdKeys.size;
 
     const wtdAttendanceRate =
-      (
-        (wtdRecs.length / (Math.max(allEmployees.length, 1) * wtdDayCount)) *
-        100
-      ).toFixed(2) + '%';
+      (wtdExpected ? (wtdAttended / wtdExpected) * 100 : 0).toFixed(2) + '%';
 
     // Month-to-date overtime (clockIn window from month start to today end)
     const monthStartKey = formatInTimeZone(new Date(), tz, 'yyyy-MM-01');
@@ -335,6 +357,7 @@ export class ReportService {
     // Department attendance rate (today)
     const deptMap: Record<string, { pres: number; tot: number }> = {};
     summaryList.forEach((e: any) => {
+      if (!['present', 'late', 'absent'].includes(e.status)) return;
       deptMap[e.department] ??= { pres: 0, tot: 0 };
       if (e.status !== 'absent') deptMap[e.department].pres++;
       deptMap[e.department].tot++;
@@ -345,19 +368,17 @@ export class ReportService {
       rate: ((data.pres / Math.max(data.tot, 1)) * 100).toFixed(2) + '%',
     }));
 
-    // Rolling 30-day absenteeism (based on clockIn presence)
-    const thirtyDaysAgoKey = formatInTimeZone(
-      subDays(new Date(), 29),
-      tz,
-      'yyyy-MM-dd',
-    );
+    // Rolling 30-day absenteeism: expected working days, less approved leave
     const thirtyDaysAgoUtc = fromZonedTime(
       `${thirtyDaysAgoKey}T00:00:00.000`,
       tz,
     );
 
     const recs30 = await this.db
-      .select({ id: attendanceRecords.id })
+      .select({
+        employeeId: attendanceRecords.employeeId,
+        clockIn: attendanceRecords.clockIn,
+      })
       .from(attendanceRecords)
       .where(
         and(
@@ -368,12 +389,37 @@ export class ReportService {
       )
       .execute();
 
-    const totalPossibleAttendance = allEmployees.length * 30;
-    const absences = totalPossibleAttendance - recs30.length;
+    const expectedDays30 = workingDayKeys(
+      thirtyDaysAgoKey,
+      todayKey,
+      workingDayOptions,
+    );
+    const expectedSet30 = new Set(expectedDays30);
+    const leaveDays = await this.loadApprovedLeaveDays(companyId);
 
+    let expectedAttendance30 = 0;
+    for (const emp of allEmployees) {
+      const onLeave = leaveDays.get(emp.id);
+      expectedAttendance30 += expectedDays30.filter(
+        (key) => !onLeave?.has(key),
+      ).length;
+    }
+
+    const activeIds = new Set(allEmployees.map((emp: any) => emp.id));
+    const attended30 = new Set(
+      recs30.flatMap((r) => {
+        const key = formatInTimeZone(new Date(r.clockIn), tz, 'yyyy-MM-dd');
+        return activeIds.has(r.employeeId) &&
+          expectedSet30.has(key) &&
+          !leaveDays.get(r.employeeId)?.has(key)
+          ? [`${r.employeeId}|${key}`]
+          : [];
+      }),
+    );
+
+    const absences = Math.max(expectedAttendance30 - attended30.size, 0);
     const rolling30DayAbsenteeismRate =
-      ((absences / Math.max(totalPossibleAttendance, 1)) * 100).toFixed(2) +
-      '%';
+      ((absences / Math.max(expectedAttendance30, 1)) * 100).toFixed(2) + '%';
 
     return {
       details: {
@@ -406,7 +452,7 @@ export class ReportService {
   }
 
   async getDailySummaryList(companyId: string, date: string) {
-    const tz = 'Africa/Lagos';
+    const tz = await this.companyTz(companyId);
 
     const dayKey = date.includes('T')
       ? formatInTimeZone(new Date(date), tz, 'yyyy-MM-dd')
@@ -415,71 +461,75 @@ export class ReportService {
     const startOfDayUtc = fromZonedTime(`${dayKey}T00:00:00.000`, tz);
     const endOfDayUtc = fromZonedTime(`${dayKey}T23:59:59.999`, tz);
 
-    const workStartUtc = fromZonedTime(`${dayKey}T09:00:00.000`, tz);
-
-    // ✅ tolerance
     const s =
       await this.attendanceSettingsService.getAllAttendanceSettings(companyId);
-    const lateToleranceMins = Number(s['late_tolerance_minutes'] ?? 10);
-    const lateBoundaryUtc = new Date(
-      workStartUtc.getTime() + lateToleranceMins * 60000,
+    const isWeekend = isWeekendKey(
+      dayKey,
+      Number(s['default_working_days'] ?? 5),
     );
 
-    // ✅ weekend logic (Sat/Sun)
-    const dayOfWeek = new Date(dayKey).getDay(); // 0 Sun, 6 Sat
-    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+    const [employees, departments, attendance, holidayKeys, leaveDays] =
+      await Promise.all([
+        this.employeesService.findAllEmployees(companyId),
+        this.departmentsService.findAll(companyId),
+        this.db
+          .select()
+          .from(attendanceRecords)
+          .where(
+            and(
+              eq(attendanceRecords.companyId, companyId),
+              gte(attendanceRecords.clockIn, startOfDayUtc),
+              lte(attendanceRecords.clockIn, endOfDayUtc),
+            ),
+          )
+          .execute(),
+        this.loadHolidayKeys(companyId, dayKey, dayKey),
+        this.loadApprovedLeaveDays(companyId),
+      ]);
 
-    const employees = await this.employeesService.findAllEmployees(companyId);
     const allEmployees = employees.filter(
       (emp) => emp.employmentStatus === 'active',
     );
 
-    const departments = await this.departmentsService.findAll(companyId);
+    return Promise.all(
+      allEmployees.map(async (emp) => {
+        const rec = attendance.find((r) => r.employeeId === emp.id);
+        const dept = departments.find((d) => d.id === emp.departmentId);
 
-    const attendance = await this.db
-      .select()
-      .from(attendanceRecords)
-      .where(
-        and(
-          eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, startOfDayUtc),
-          lte(attendanceRecords.clockIn, endOfDayUtc),
-        ),
-      )
-      .execute();
+        const ci = rec?.clockIn ? new Date(rec.clockIn) : null;
+        const co = rec?.clockOut ? new Date(rec.clockOut) : null;
 
-    const summaryList = allEmployees.map((emp) => {
-      const rec = attendance.find((r) => r.employeeId === emp.id);
-      const dept = departments.find((d) => d.id === emp.departmentId);
+        let status: DailyStatus = 'absent';
+        if (ci) {
+          const boundary = await this.lateBoundaryFor(
+            emp.id,
+            companyId,
+            dayKey,
+            tz,
+            s,
+          );
+          status = ci.getTime() > boundary ? 'late' : 'present';
+        } else if (isWeekend) {
+          status = 'weekend';
+        } else if (holidayKeys.has(dayKey)) {
+          status = 'holiday';
+        } else if (leaveDays.get(emp.id)?.has(dayKey)) {
+          status = 'on_leave';
+        }
 
-      const ci = rec?.clockIn ? new Date(rec.clockIn) : null;
-      const co = rec?.clockOut ? new Date(rec.clockOut) : null;
-
-      const isLate = ci ? ci.getTime() > lateBoundaryUtc.getTime() : false;
-
-      let status: 'absent' | 'present' | 'late' | 'weekend' = 'absent';
-
-      if (isWeekend && !ci) status = 'weekend';
-      else if (ci) status = isLate ? 'late' : 'present';
-
-      let totalWorkedMinutes: number | null = null;
-      if (ci && co) {
-        totalWorkedMinutes = Math.floor((co.getTime() - ci.getTime()) / 60000);
-      }
-
-      return {
-        employeeId: emp.id,
-        employeeNumber: emp.employeeNumber,
-        name: `${emp.firstName} ${emp.lastName}`,
-        department: dept?.name ?? 'Unknown',
-        checkInTime: ci ? formatInTimeZone(ci, tz, 'HH:mm:ss') : null,
-        checkOutTime: co ? formatInTimeZone(co, tz, 'HH:mm:ss') : null,
-        status,
-        totalWorkedMinutes,
-      };
-    });
-
-    return summaryList;
+        return {
+          employeeId: emp.id,
+          employeeNumber: emp.employeeNumber,
+          name: `${emp.firstName} ${emp.lastName}`,
+          department: dept?.name ?? 'Unknown',
+          checkInTime: ci ? formatInTimeZone(ci, tz, 'HH:mm:ss') : null,
+          checkOutTime: co ? formatInTimeZone(co, tz, 'HH:mm:ss') : null,
+          status,
+          totalWorkedMinutes:
+            ci && co ? Math.floor((co.getTime() - ci.getTime()) / 60000) : null,
+        };
+      }),
+    );
   }
 
   /**
@@ -490,14 +540,14 @@ export class ReportService {
     companyId: string,
     yearMonth: string, // "YYYY-MM"
   ) {
-    // 1) Parse the start/end of the month
+    // 1) The month in the company's timezone, stopping at today
+    const tz = await this.companyTz(companyId);
     const [year, month] = yearMonth.split('-').map(Number);
-    const start = new Date(year, month - 1, 1);
-    const end = new Date(year, month - 1, new Date(year, month, 0).getDate());
-    const startOfMonthDay = new Date(start);
-    startOfMonthDay.setHours(0, 0, 0, 0);
-    const endOfMonthDay = new Date(end);
-    endOfMonthDay.setHours(23, 59, 59, 999);
+    const firstKey = `${yearMonth}-01`;
+    const lastKey = `${yearMonth}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
+    const todayKey = formatInTimeZone(new Date(), tz, 'yyyy-MM-dd');
+    const startOfMonthDay = fromZonedTime(`${firstKey}T00:00:00.000`, tz);
+    const endOfMonthDay = fromZonedTime(`${lastKey}T23:59:59.999`, tz);
 
     // 2) Load all attendance settings in one go
     const s =
@@ -509,29 +559,11 @@ export class ReportService {
     const allowOvertime = Boolean(s['allow_overtime']);
     const overtimeRate = Number(s['overtime_rate'] ?? 1.0);
 
-    // 3) Load public holidays for this year
-    const allHolidays = await this.db
-      .select()
-      .from(holidays)
-      .where(eq(holidays.year, String(year)))
-      .execute();
-    const holidaySet = new Set(allHolidays.map((h) => h.date));
+    // 3) This company's holidays and public ones
+    const holidaySet = await this.loadHolidayKeys(companyId, firstKey, lastKey);
 
-    // 4) Load approved leave requests for company
-    const leaves = await this.leaveRequestService.findAll(companyId);
-
-    const leaveMap = new Map<string, Set<string>>();
-    for (const lr of leaves) {
-      const from = new Date(lr.startDate);
-      const to = new Date(lr.endDate);
-      for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
-        const key = format(d, 'yyyy-MM-dd');
-        if (!leaveMap.has(lr.employeeId)) {
-          leaveMap.set(lr.employeeId, new Set());
-        }
-        leaveMap.get(lr.employeeId)!.add(key);
-      }
-    }
+    // 4) Approved leave only
+    const leaveMap = await this.loadApprovedLeaveDays(companyId);
 
     // 5) Load attendance by clockIn timestamp instead of a date column
     const recs = await this.db
@@ -553,7 +585,7 @@ export class ReportService {
     >();
 
     for (const rec of recs) {
-      const dayKey = format(rec.clockIn, 'yyyy-MM-dd'); // use format() consistently
+      const dayKey = formatInTimeZone(rec.clockIn, tz, 'yyyy-MM-dd');
       if (!attendanceMap.has(rec.employeeId)) {
         attendanceMap.set(rec.employeeId, new Map());
       }
@@ -563,12 +595,14 @@ export class ReportService {
     // 6) Load all employees
     const emps = await this.employeesService.findAllEmployees(companyId);
 
-    // 7) Build list of all working dates in month
-    const allDates = eachDayOfInterval({ start, end }).map((d) =>
-      format(d, 'yyyy-MM-dd'),
+    // 7) Every date so far: days still to come can't be absences
+    const allDates = dayKeysBetween(
+      firstKey,
+      lastKey < todayKey ? lastKey : todayKey,
     );
 
     const results: {
+      employeeUuid: string;
       employeeId: string;
       name: string;
       present: number;
@@ -588,12 +622,7 @@ export class ReportService {
       let penalties = 0;
 
       for (const dateKey of allDates) {
-        // skip weekends if defaultWorkingDays < 7
-        if (defaultWorkingDays < 7) {
-          const dayName = format(parseISO(dateKey), 'EEE');
-          const weekendDays = ['Sat', 'Sun'];
-          if (weekendDays.includes(dayName)) continue;
-        }
+        if (isWeekendKey(dateKey, defaultWorkingDays)) continue;
 
         // public holiday?
         if (holidaySet.has(dateKey)) {
@@ -634,7 +663,7 @@ export class ReportService {
           }
         }
 
-        const shiftStart = parseISO(`${dateKey}T${startTime}:00`);
+        const shiftStart = zonedTimeOn(dateKey, startTime, tz);
         const checkIn = new Date(rec.clockIn);
         const diffMins = (checkIn.getTime() - shiftStart.getTime()) / 60000;
 
@@ -649,6 +678,7 @@ export class ReportService {
       }
 
       results.push({
+        employeeUuid: emp.id,
         employeeId: emp.employeeNumber,
         name: `${emp.firstName} ${emp.lastName}`,
         present,
@@ -673,6 +703,7 @@ export class ReportService {
    * meant tens of thousands of round trips per dashboard load.
    */
   async getLast6MonthsAttendanceSummary(companyId: string) {
+    const tz = await this.companyTz(companyId);
     const now = new Date();
     const rangeStart = startOfMonth(
       new Date(now.getFullYear(), now.getMonth() - 5, 1),
@@ -764,6 +795,7 @@ export class ReportService {
     // employeeId -> set of days on approved leave
     const leaveMap = new Map<string, Set<string>>();
     for (const lr of leaves) {
+      if (String(lr.status).toLowerCase() !== 'approved') continue;
       const from = new Date(lr.startDate);
       const to = new Date(lr.endDate);
       for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
@@ -813,7 +845,7 @@ export class ReportService {
       const startTime = override?.startTime ?? defaultStartTimeStr;
       const tolerance = override?.lateToleranceMinutes ?? lateToleranceMins;
 
-      const shiftStart = parseISO(`${dayKey}T${startTime}:00`);
+      const shiftStart = zonedTimeOn(dayKey, startTime, tz);
       const diffMins =
         (new Date(row.firstClockIn).getTime() - shiftStart.getTime()) / 60000;
 
@@ -984,54 +1016,81 @@ export class ReportService {
   //Departmental Attendance Report
 
   async getDepartmentAttendanceSummary(companyId: string, yearMonth: string) {
+    const tz = await this.companyTz(companyId);
     const [year, month] = yearMonth.split('-').map(Number);
-    const start = new Date(year, month - 1, 1);
-    const end = new Date(year, month, 0);
-    const daysInMonth = end.getDate();
+    const firstKey = `${yearMonth}-01`;
+    const lastKey = `${yearMonth}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
+    const todayKey = formatInTimeZone(new Date(), tz, 'yyyy-MM-dd');
 
-    const employees = await this.employeesService.findAllEmployees(companyId);
-    const departments = await this.departmentsService.findAll(companyId);
+    const s =
+      await this.attendanceSettingsService.getAllAttendanceSettings(companyId);
 
-    const recs = await this.db
-      .select()
-      .from(attendanceRecords)
-      .where(
-        and(
-          eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, start),
-          lte(attendanceRecords.clockIn, end),
-        ),
-      )
-      .execute();
+    const [employees, departments, holidayKeys, leaveDays, recs] =
+      await Promise.all([
+        this.employeesService.findAllEmployees(companyId),
+        this.departmentsService.findAll(companyId),
+        this.loadHolidayKeys(companyId, firstKey, lastKey),
+        this.loadApprovedLeaveDays(companyId),
+        this.db
+          .select({
+            employeeId: attendanceRecords.employeeId,
+            clockIn: attendanceRecords.clockIn,
+          })
+          .from(attendanceRecords)
+          .where(
+            and(
+              eq(attendanceRecords.companyId, companyId),
+              gte(
+                attendanceRecords.clockIn,
+                fromZonedTime(`${firstKey}T00:00:00.000`, tz),
+              ),
+              lte(
+                attendanceRecords.clockIn,
+                fromZonedTime(`${lastKey}T23:59:59.999`, tz),
+              ),
+            ),
+          )
+          .execute(),
+      ]);
 
-    // Step 1: Group attendance records by employee, normalize per-day
-    const recordsByEmployee: Record<string, Set<string>> = {};
+    // Working days so far; days still to come can't be absences.
+    const expectedDays = workingDayKeys(
+      firstKey,
+      lastKey < todayKey ? lastKey : todayKey,
+      {
+        holidays: holidayKeys,
+        workingDaysPerWeek: Number(s['default_working_days'] ?? 5),
+      },
+    );
 
+    const attendedByEmployee = new Map<string, Set<string>>();
     for (const rec of recs) {
-      const dateStr = new Date(rec.clockIn).toDateString(); // e.g., "Mon May 01 2025"
-      if (!recordsByEmployee[rec.employeeId]) {
-        recordsByEmployee[rec.employeeId] = new Set();
-      }
-      recordsByEmployee[rec.employeeId].add(dateStr);
+      const key = formatInTimeZone(new Date(rec.clockIn), tz, 'yyyy-MM-dd');
+      const days = attendedByEmployee.get(rec.employeeId) ?? new Set<string>();
+      days.add(key);
+      attendedByEmployee.set(rec.employeeId, days);
     }
 
-    // Step 2: Calculate attendance summary by department
     const departmentMap: Record<
       string,
       { present: number; absent: number; total: number }
     > = {};
 
     for (const emp of employees) {
+      if (emp.employmentStatus !== 'active') continue;
+
       const deptName =
         departments.find((d) => d.id === emp.departmentId)?.name ?? 'Unknown';
       departmentMap[deptName] ??= { present: 0, absent: 0, total: 0 };
 
-      const presentDays = recordsByEmployee[emp.id]?.size || 0;
-      const absentDays = daysInMonth - presentDays;
+      const attended = attendedByEmployee.get(emp.id);
+      const onLeave = leaveDays.get(emp.id);
+      const expected = expectedDays.filter((key) => !onLeave?.has(key));
+      const present = expected.filter((key) => attended?.has(key)).length;
 
-      departmentMap[deptName].present += presentDays;
-      departmentMap[deptName].absent += absentDays;
-      departmentMap[deptName].total += daysInMonth;
+      departmentMap[deptName].present += present;
+      departmentMap[deptName].absent += expected.length - present;
+      departmentMap[deptName].total += expected.length;
     }
 
     return departmentMap;
@@ -1196,7 +1255,7 @@ export class ReportService {
     yearMonth: string,
     filters?: { locationId?: string; departmentId?: string },
   ) {
-    const tz = 'Africa/Lagos';
+    const tz = await this.companyTz(companyId);
     const from = `${yearMonth}-01`;
     const to = new Date(
       new Date(from).getFullYear(),

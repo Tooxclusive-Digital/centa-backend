@@ -247,7 +247,8 @@ export class GenerateReportsService {
       present: stats.present,
       absent: stats.absent,
       total: stats.total,
-      attendanceRate: ((stats.present / stats.total) * 100).toFixed(2) + '%',
+      attendanceRate:
+        (stats.total ? (stats.present / stats.total) * 100 : 0).toFixed(2) + '%',
     }));
 
     const filename = `department_attendance_${companyId}_${yearMonth}`;
@@ -259,7 +260,7 @@ export class GenerateReportsService {
         { field: 'department', title: 'Department' },
         { field: 'present', title: 'Present' },
         { field: 'absent', title: 'Absent' },
-        { field: 'total', title: 'Total Employees' },
+        { field: 'total', title: 'Expected Days' },
         { field: 'attendanceRate', title: 'Attendance Rate (%)' },
       ],
       filename,

@@ -19,8 +19,15 @@ import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import { AdjustAttendanceDto } from './dto/adjust-attendance.dto';
 import { CacheService } from 'src/common/cache/cache.service';
 import { employeeAllowedLocations } from 'src/modules/core/company/schema/employee-allowed-locations.schema';
+import { zonedTimeOn } from '../lib/attendance-days';
 
-type DayStatus = 'absent' | 'present' | 'late' | 'weekend';
+type DayStatus =
+  | 'absent'
+  | 'present'
+  | 'late'
+  | 'weekend'
+  | 'holiday'
+  | 'on_leave';
 
 @Injectable()
 export class ClockInOutService {
@@ -193,7 +200,12 @@ export class ClockInOutService {
   /** ---------- clock in/out ---------- */
   async clockIn(user: User, dto: CreateClockInOutDto) {
     const employee = await this.employeesService.findOneByUserId(user.id);
-    const tz = this.pickTz(dto.tz ?? 'Africa/Lagos');
+    const tz = this.pickTz(
+      dto.tz ??
+        (await this.attendanceSettingsService.getCompanyTimeZone(
+          user.companyId,
+        )),
+    );
     const now = new Date(); // UTC
     const { localDate, startOfDayUtc, endOfDayUtc } = this.getTodayWindow(tz);
 
@@ -282,7 +294,12 @@ export class ClockInOutService {
 
   async clockOut(user: User, latitude: string, longitude: string, tz?: string) {
     const employee = await this.employeesService.findOneByUserId(user.id);
-    const zone = this.pickTz(tz ?? 'Africa/Lagos');
+    const zone = this.pickTz(
+      tz ??
+        (await this.attendanceSettingsService.getCompanyTimeZone(
+          user.companyId,
+        )),
+    );
     const { localDate, startOfDayUtc, endOfDayUtc } = this.getTodayWindow(zone);
     const now = new Date();
 
@@ -386,7 +403,9 @@ export class ClockInOutService {
     companyId: string,
     tz?: string,
   ) {
-    const zone = this.pickTz(tz ?? 'Africa/Lagos');
+    const zone = this.pickTz(
+      tz ?? (await this.attendanceSettingsService.getCompanyTimeZone(companyId)),
+    );
     const todayLocal = formatInTimeZone(new Date(), zone, 'yyyy-MM-dd');
     const startOfDayUtc = fromZonedTime(`${todayLocal}T00:00:00.000`, zone);
     const endOfDayUtc = fromZonedTime(`${todayLocal}T23:59:59.999`, zone);
@@ -569,8 +588,10 @@ export class ClockInOutService {
           }
         }
 
-        const shiftStart = parseISO(`${target}T${startTimeStr}:00`);
-        const shiftEnd = parseISO(`${target}T${endTimeStr}:00`);
+        const tz =
+          await this.attendanceSettingsService.getCompanyTimeZone(companyId);
+        const shiftStart = zonedTimeOn(target, startTimeStr, tz);
+        const shiftEnd = zonedTimeOn(target, endTimeStr, tz);
         const checkIn = new Date(rec.clockIn);
         const checkOut = rec.clockOut ? new Date(rec.clockOut) : null;
 
@@ -607,7 +628,7 @@ export class ClockInOutService {
       status: DayStatus;
     }>;
   }> {
-    const tz = 'Africa/Lagos';
+    const tz = await this.attendanceSettingsService.getCompanyTimeZone(companyId);
 
     return this.cache.getOrSetVersioned(
       companyId,
@@ -657,6 +678,12 @@ export class ClockInOutService {
         const useShifts = s['use_shifts'] ?? false;
         const defaultStart = s['default_start_time'] ?? '09:00';
         const defaultTol = Number(s['late_tolerance_minutes'] ?? 10);
+
+        const [holidayKeys, leaveDays] = await Promise.all([
+          this.reportService.loadHolidayKeys(companyId, firstDay, lastDay),
+          this.reportService.loadApprovedLeaveDays(companyId),
+        ]);
+        const onLeave = leaveDays.get(employeeId);
 
         const out: {
           date: string;
@@ -723,7 +750,11 @@ export class ClockInOutService {
               date: dateKey,
               checkInTime: null,
               checkOutTime: null,
-              status: 'absent',
+              status: holidayKeys.has(dateKey)
+                ? 'holiday'
+                : onLeave?.has(dateKey)
+                  ? 'on_leave'
+                  : 'absent',
             });
             continue;
           }

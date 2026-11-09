@@ -7,7 +7,7 @@ import {
 import { Inject } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { and, eq, inArray, sql, desc } from 'drizzle-orm';
+import { and, eq, gte, inArray, lte, sql, desc } from 'drizzle-orm';
 import { CreateAssessmentDto } from './dto/create-assessment.dto';
 import { performanceAssessments } from './schema/performance-assessments.schema';
 import { SubmitAssessmentDto } from './dto/submit-assessment.dto';
@@ -36,6 +36,7 @@ import { feedbackResponses } from '../feedback/schema/performance-feedback-respo
 import { assessmentConclusions } from './schema/performance-assessment-conclusions.schema';
 import { CacheService } from 'src/common/cache/cache.service';
 import { assessmentSelfSummaries } from './schema/performance-assessment-self-summaries.schema';
+import { alias } from 'drizzle-orm/pg-core';
 
 type AssessmentCounts = {
   all: number;
@@ -497,6 +498,8 @@ export class AssessmentsService {
       meta.companyId,
       ['assessments', 'one', assessmentId],
       async () => {
+        const revieweeUser = alias(users, 'reviewee_user');
+
         const [assessment] = await this.db
           .select({
             id: performanceAssessments.id,
@@ -505,11 +508,13 @@ export class AssessmentsService {
             createdAt: performanceAssessments.createdAt,
             submittedAt: performanceAssessments.submittedAt,
             cycleId: performanceAssessments.cycleId,
+            cycleName: performanceCycles.name,
             dueDate: performanceCycles.endDate,
             templateId: performanceAssessments.templateId,
             companyId: performanceAssessments.companyId,
             revieweeId: performanceAssessments.revieweeId,
             revieweeName: sql<string>`concat(${employees.firstName}, ' ', ${employees.lastName})`,
+            revieweeAvatar: revieweeUser.avatar,
             departmentName: departments.name,
             reviewerId: performanceAssessments.reviewerId,
             reviewerName: sql<string>`concat(${users.firstName}, ' ', ${users.lastName})`,
@@ -524,6 +529,7 @@ export class AssessmentsService {
             eq(employees.id, performanceAssessments.revieweeId),
           )
           .leftJoin(users, eq(users.id, performanceAssessments.reviewerId))
+          .leftJoin(revieweeUser, eq(revieweeUser.id, employees.userId))
           .leftJoin(departments, eq(departments.id, employees.departmentId))
           .where(eq(performanceAssessments.id, assessmentId));
 
@@ -710,7 +716,17 @@ export class AssessmentsService {
               departmentId: departments.id,
             })
             .from(performanceFeedback)
-            .where(eq(performanceFeedback.recipientId, assessment.revieweeId))
+            .where(
+              and(
+                eq(performanceFeedback.recipientId, assessment.revieweeId),
+                eq(performanceFeedback.isArchived, false),
+                gte(performanceFeedback.createdAt, new Date(cycle.startDate)),
+                lte(
+                  performanceFeedback.createdAt,
+                  new Date(`${String(cycle.endDate).slice(0, 10)}T23:59:59.999Z`),
+                ),
+              ),
+            )
             .leftJoin(
               employees,
               eq(employees.id, performanceFeedback.recipientId),

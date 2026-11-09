@@ -188,6 +188,12 @@ export class AssessmentConclusionsService {
       .where(eq(assessmentConclusions.assessmentId, assessmentId))
       .returning();
 
+    // Reopen the review so the reviewer can actually make those changes.
+    await this.db
+      .update(performanceAssessments)
+      .set({ status: 'in_progress', submittedAt: null })
+      .where(eq(performanceAssessments.id, assessmentId));
+
     await this.invalidate(assessment.companyId);
     return updated;
   }

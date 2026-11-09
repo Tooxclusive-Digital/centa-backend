@@ -10,7 +10,7 @@ import {
   employees,
   jobRoles,
 } from '../schema';
-import { eq, and, or, gte, lte, sql, desc, isNull } from 'drizzle-orm';
+import { eq, and, or, gte, lte, sql, asc, desc, isNull } from 'drizzle-orm';
 import { CacheService } from 'src/common/cache/cache.service';
 import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays.service';
 import { holidays } from 'src/modules/leave/schema/holidays.schema';
@@ -456,11 +456,11 @@ export class CompanyService {
               and(
                 eq(leaveRequests.employeeId, employeeId),
                 eq(leaveRequests.status, 'approved'),
-                lte(leaveRequests.startDate, today.toISOString()),
                 gte(leaveRequests.endDate, today.toISOString()),
+                lte(leaveRequests.startDate, endDate.toISOString()),
               ),
             )
-            .orderBy(desc(leaveRequests.startDate))
+            .orderBy(asc(leaveRequests.startDate))
             .execute(),
 
           this.db
@@ -478,6 +478,7 @@ export class CompanyService {
             )
             .where(eq(announcements.companyId, companyId))
             .orderBy(desc(announcements.createdAt))
+            .limit(10)
             .execute(),
 
           this.leaveBalanceService.findByEmployeeId(employeeId),
@@ -489,9 +490,13 @@ export class CompanyService {
               checklistId: employeeChecklistStatus.checklistId,
               title: onboardingTemplateChecklists.title,
               dueDaysAfterStart: onboardingTemplateChecklists.dueDaysAfterStart,
-              startDate: employeeChecklistStatus.completedAt,
+              startDate: employees.employmentStartDate,
             })
             .from(employeeChecklistStatus)
+            .innerJoin(
+              employees,
+              eq(employees.id, employeeChecklistStatus.employeeId),
+            )
             .innerJoin(
               onboardingTemplateChecklists,
               eq(

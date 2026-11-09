@@ -355,11 +355,14 @@ export class AssessmentsService {
     if (!row) throw new NotFoundException('Assessment not found');
     if (row.reviewerId === user.id) return;
 
-    await this.scope.assertCanSee(user, 'performance', row.revieweeId);
+    // The person reviewed waits until it's finished, whatever their role.
     const me = await this.scope.employeeIdOf(user);
     if (me === row.revieweeId && row.status !== 'submitted') {
       throw new ForbiddenException('This review isn’t finished yet.');
     }
+    // Custom HR roles hold this without being one of the built-in HR roles.
+    if (user.permissions?.includes('performance.reviews.manage_all')) return;
+    await this.scope.assertCanSee(user, 'performance', row.revieweeId);
   }
 
   /** The reviewer starts it, or HR does so on their behalf. Only the reviewer answers. */

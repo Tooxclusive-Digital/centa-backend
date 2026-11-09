@@ -2,7 +2,14 @@ import { Injectable, Inject } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { employees, departments, jobRoles, users } from 'src/drizzle/schema';
+import {
+  companyLocations,
+  employees,
+  departments,
+  jobRoles,
+  users,
+} from 'src/drizzle/schema';
+import { CacheService } from 'src/common/cache/cache.service';
 import { OrgChartNodeDto } from './dto/org-chart-node.dto';
 
 type RowNode = {
@@ -19,7 +26,47 @@ type RowNode = {
 
 @Injectable()
 export class OrgChartService {
-  constructor(@Inject(DRIZZLE) private readonly db: db) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly cache: CacheService,
+  ) {}
+
+  /**
+   * Everyone active in the company, flat, in one query. The client builds the
+   * tree, so the chart needs one request however deep the company goes.
+   */
+  async getPeople(companyId: string) {
+    return this.cache.getOrSetVersioned(
+      companyId,
+      ['org-chart', 'people'],
+      async () =>
+        this.db
+          .select({
+            id: employees.id,
+            managerId: employees.managerId,
+            firstName: employees.firstName,
+            lastName: employees.lastName,
+            email: employees.email,
+            title: jobRoles.title,
+            departmentId: departments.id,
+            departmentName: departments.name,
+            locationName: companyLocations.name,
+            avatar: users.avatar,
+            isDepartmentHead: sql<boolean>`coalesce(${departments.headId} = ${employees.id}, false)`,
+          })
+          .from(employees)
+          .leftJoin(users, eq(employees.userId, users.id))
+          .leftJoin(jobRoles, eq(employees.jobRoleId, jobRoles.id))
+          .leftJoin(departments, eq(employees.departmentId, departments.id))
+          .leftJoin(
+            companyLocations,
+            eq(employees.locationId, companyLocations.id),
+          )
+          .where(this.activeEmployeeWhere(companyId))
+          .orderBy(employees.firstName, employees.lastName)
+          .execute(),
+    );
+  }
 
   private activeEmployeeWhere(companyId: string) {
     return and(

@@ -272,8 +272,9 @@ export class EmployeesController extends BaseController {
   updateManagerId(
     @Param('id') id: string,
     @Body('managerId') managerId: string,
+    @CurrentUser() user: User,
   ) {
-    return this.employeesService.assignManager(id, managerId);
+    return this.employeesService.assignManager(id, managerId, user.companyId);
   }
 
   @Patch('remove-manager/:id')

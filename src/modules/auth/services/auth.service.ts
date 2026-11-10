@@ -119,8 +119,17 @@ export class AuthService {
 
     const permissions = Array.from(new Set([...permissionKeys, ...tags]));
 
+    // The session's employee ID. Admins' login IDs were being used in its place.
+    const [ownEmployee] = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.userId, user.id))
+      .limit(1)
+      .execute();
+    const employeeId = ownEmployee?.id ?? null;
+
     const baseResponse = {
-      user: updatedUser,
+      user: { ...updatedUser, employeeId },
       backendTokens: {
         accessToken,
         refreshToken,
@@ -164,7 +173,7 @@ export class AuthService {
 
       return {
         ...baseResponse,
-        user: profile,
+        user: { ...profile, employeeId: profile.id },
       };
     }
 
@@ -197,7 +206,7 @@ export class AuthService {
 
       return {
         ...baseResponse,
-        user: profile,
+        user: { ...profile, employeeId: profile.id },
       };
     }
 

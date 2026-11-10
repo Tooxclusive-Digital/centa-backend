@@ -63,6 +63,25 @@ export class GoalRolloverCronService {
 
         if (!goals.length) continue;
 
+        // This runs nightly, so skip anything already in the new cycle,
+        // archived copies included. Without this every run added them again.
+        const alreadyThere = await this.db
+          .select({
+            employeeId: performanceGoals.employeeId,
+            employeeGroupId: performanceGoals.employeeGroupId,
+            title: performanceGoals.title,
+          })
+          .from(performanceGoals)
+          .where(
+            and(
+              eq(performanceGoals.companyId, company.id),
+              eq(performanceGoals.cycleId, lastCycle.id),
+            ),
+          );
+        const keyOf = (goal: { [key: string]: any }) =>
+          `${goal.employeeId}|${goal.employeeGroupId}|${goal.title}`;
+        const copied = new Set(alreadyThere.map(keyOf));
+
         /**
          * ---------------------------------------------------
          * CLONE INTO NEW CYCLE
@@ -76,7 +95,10 @@ export class GoalRolloverCronService {
           return id;
         };
 
+        let created = 0;
         for (const goal of goals) {
+          if (copied.has(keyOf(goal))) continue;
+          copied.add(keyOf(goal));
           try {
             await this.db.insert(performanceGoals).values({
               title: goal.title,
@@ -96,6 +118,7 @@ export class GoalRolloverCronService {
               isRecurring: true,
               assignedAt: new Date(),
             });
+            created++;
           } catch (e) {
             this.logger.error(
               `Failed to rollover goal ${goal.id} for ${company.name}`,
@@ -105,7 +128,7 @@ export class GoalRolloverCronService {
         }
 
         this.logger.log(
-          `Rolled ${goals.length} goals → ${lastCycle.name} (${company.name})`,
+          `Rolled ${created} goals → ${lastCycle.name} (${company.name})`,
         );
       } catch (e: any) {
         this.logger.error(

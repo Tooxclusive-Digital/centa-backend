@@ -38,6 +38,7 @@ import { CacheService } from 'src/common/cache/cache.service';
 import { assessmentSelfSummaries } from './schema/performance-assessment-self-summaries.schema';
 import { alias } from 'drizzle-orm/pg-core';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { anyOf } from 'src/common/sql-any-of';
 
 type AssessmentCounts = {
   all: number;
@@ -862,7 +863,7 @@ export class AssessmentsService {
             })
             .from(performanceGoalUpdates)
             .where(
-              inArray(
+              anyOf(
                 performanceGoalUpdates.goalId,
                 goals.map((g) => g.id),
               ),

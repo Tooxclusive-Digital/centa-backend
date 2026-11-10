@@ -32,6 +32,7 @@ import { GoalNotificationService } from 'src/modules/notification/services/goal-
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
 import { performanceObjectives } from '../objectives/schema/performance-objectives.schema';
+import { anyOf } from 'src/common/sql-any-of';
 
 @Injectable()
 export class GoalsService {
@@ -580,7 +581,7 @@ export class GoalsService {
       })
       .from(performanceGoalUpdates)
       .where(
-        inArray(
+        anyOf(
           performanceGoalUpdates.goalId,
           goals.map((g) => g.id),
         ),
@@ -675,7 +676,7 @@ export class GoalsService {
       })
       .from(performanceGoalUpdates)
       .where(
-        inArray(
+        anyOf(
           performanceGoalUpdates.goalId,
           goals.map((g) => g.id),
         ),

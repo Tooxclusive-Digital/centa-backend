@@ -22,6 +22,7 @@ import type {
 } from './dto/objectives.dto';
 import { rollupObjectives } from './objective-rollup';
 import { performanceObjectives } from './schema/performance-objectives.schema';
+import { anyOf } from 'src/common/sql-any-of';
 
 @Injectable()
 export class ObjectivesService {
@@ -133,7 +134,7 @@ export class ObjectivesService {
         })
         .from(performanceGoalUpdates)
         .where(
-          inArray(
+          anyOf(
             performanceGoalUpdates.goalId,
             goals.map((goal) => goal.id),
           ),

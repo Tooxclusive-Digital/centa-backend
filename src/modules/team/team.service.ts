@@ -26,6 +26,7 @@ import { ProbationService } from 'src/modules/probation/probation.service';
 import { CalibrationService } from 'src/modules/performance/calibration/calibration.service';
 
 import { TeamTasksService, type ManagerTask } from './team-tasks.service';
+import { anyOf } from 'src/common/sql-any-of';
 
 /** How far ahead the calendar and "coming up" look. */
 const LOOK_AHEAD_DAYS = 30;
@@ -349,7 +350,7 @@ export class TeamService {
         })
         .from(performanceGoalUpdates)
         .where(
-          inArray(
+          anyOf(
             performanceGoalUpdates.goalId,
             goals.map((goal) => goal.id),
           ),

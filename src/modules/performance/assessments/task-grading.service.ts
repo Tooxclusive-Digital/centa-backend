@@ -23,6 +23,7 @@ import {
   performanceTaskRatings,
 } from './schema/performance-task-ratings.schema';
 import { readTeamWeight, suggestedScore, taskScore } from './task-grading';
+import { anyOf } from 'src/common/sql-any-of';
 
 type Assessment = {
   id: string;
@@ -124,7 +125,7 @@ export class TaskGradingService {
           progress: performanceGoalUpdates.progress,
         })
         .from(performanceGoalUpdates)
-        .where(inArray(performanceGoalUpdates.goalId, goalIds))
+        .where(anyOf(performanceGoalUpdates.goalId, goalIds))
         .orderBy(
           performanceGoalUpdates.goalId,
           desc(performanceGoalUpdates.createdAt),

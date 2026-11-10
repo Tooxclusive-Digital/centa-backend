@@ -18,14 +18,19 @@ database or Redis that isn't on this machine**, and they never read `.env`.
 # 1. A throwaway database (any local Postgres works)
 createdb hr_test
 
-# 2. Create the tables
-DATABASE_URL=postgres://localhost:5432/hr_test npx drizzle-kit push --force
+export TEST_DATABASE_URL=postgres://localhost:5432/hr_test
+export TEST_REDIS_HOST=127.0.0.1 TEST_REDIS_PORT=6379
+
+# 2. Create the tables (add `-- --reset` to wipe and rebuild)
+npm run test:integration:db
 
 # 3. Run
-TEST_DATABASE_URL=postgres://localhost:5432/hr_test \
-TEST_REDIS_HOST=127.0.0.1 TEST_REDIS_PORT=6379 \
 npm run test:integration
 ```
+
+Step 2 builds the schema from the `*.schema.ts` files and stops on any error.
+Don't use `drizzle-kit push` for this: it stops at the first error, still
+exits 0, and leaves most indexes out.
 
 Email, Pusher and push notifications are replaced with stand-ins; sent emails
 are kept in memory so a test can read the link out of one (`h.emailsTo`).

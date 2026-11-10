@@ -78,10 +78,10 @@ jobs:
 
       # The real app against the throwaway database: sign-up, sign-in, the
       # portal home, importing employees, and inviting people.
+      # Builds every table from the schema files and fails on any error.
+      # (`drizzle-kit push` stops at the first error and still exits 0.)
       - name: Create the test database
-        run: npx drizzle-kit push --force
-        env:
-          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npm run test:integration:db
 
       - name: Integration tests
         run: npm run test:integration

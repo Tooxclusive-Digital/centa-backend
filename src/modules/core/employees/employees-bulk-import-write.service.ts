@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import * as jwt from 'jsonwebtoken';
 import { plainToInstance } from 'class-transformer';
 import { validate, ValidationError } from 'class-validator';
@@ -216,6 +216,45 @@ export class EmployeesBulkImportWriteService {
           )
           .execute(),
       ]);
+
+    // Emails are unique across companies; one in use elsewhere failed the
+    // whole import with a database error.
+    const [usersElsewhere, employeesElsewhere] = await Promise.all([
+      this.db
+        .select({ email: users.email })
+        .from(users)
+        .where(
+          and(ne(users.companyId, companyId), inArray(users.email, emails)),
+        )
+        .execute(),
+      this.db
+        .select({ email: employees.email })
+        .from(employees)
+        .where(
+          and(
+            ne(employees.companyId, companyId),
+            inArray(employees.email, emails),
+          ),
+        )
+        .execute(),
+    ]);
+    const takenElsewhere = new Set(
+      [...usersElsewhere, ...employeesElsewhere].map((r) =>
+        r.email.toLowerCase(),
+      ),
+    );
+    if (takenElsewhere.size) {
+      const taken = rows
+        .map((r, idx) => ({
+          email: this.asString(r['Email'])?.toLowerCase(),
+          row: idx + 1,
+        }))
+        .filter((r) => r.email && takenElsewhere.has(r.email))
+        .map((r) => `${r.email} (row ${r.row})`);
+      throw new BadRequestException(
+        `These emails already belong to another account: ${taken.join(', ')}. Use a different email for each.`,
+      );
+    }
 
     console.log('[bulkCreate] existing records found', {
       existingUsers: existingUsers.length,

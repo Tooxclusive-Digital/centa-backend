@@ -1,4 +1,10 @@
-import { IsString, IsNotEmpty, IsEmail, IsUUID } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  IsEmail,
+  IsUUID,
+  IsOptional,
+} from 'class-validator';
 
 export class InviteUserDto {
   @IsEmail()
@@ -9,7 +15,12 @@ export class InviteUserDto {
   @IsNotEmpty()
   name: string;
 
+  /** The role, by ID or by name (`hr_manager`). One of the two is needed. */
+  @IsOptional()
   @IsUUID()
-  @IsNotEmpty()
-  companyRoleId: string;
+  companyRoleId?: string;
+
+  @IsOptional()
+  @IsString()
+  role?: string;
 }

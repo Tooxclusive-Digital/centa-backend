@@ -24,6 +24,8 @@ import { ApprovalRoutingModule } from 'src/common/approvals/approval-routing.mod
     ApprovalRoutingModule,
     ConfigModule.forRoot({
       isGlobal: true,
+      // Tests set every value themselves; never pick up a real .env.
+      ignoreEnvFile: process.env.NODE_ENV === 'test',
       validationSchema: Joi.object({
         JWT_EXPIRATION: Joi.string().required(),
         JWT_REFRESH_EXPIRATION: Joi.string().required(),

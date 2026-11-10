@@ -4,13 +4,14 @@ import type { db } from 'src/drizzle/types/drizzle';
 import { companyRoles, PasswordResetToken, users } from '../schema';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { Inject } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
 // import { PasswordResetEmailService } from 'src/notification/services/password-reset.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { PasswordResetEmailService } from 'src/modules/notification/services/password-reset.service';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { decodeInviteToken } from './invite-token';
 
 @Injectable()
 export class PasswordResetService {
@@ -166,20 +167,32 @@ export class PasswordResetService {
     };
   }
 
+  /** Sets an invitee's first password. Works once, for an unverified invitee. */
   async invitationPasswordReset(token: string, password: string) {
-    const decoded = await this.jwtService.verify(token);
-    const { email } = decoded;
+    const { email, company_id } = decodeInviteToken(this.jwtService, token);
 
-    if (!email) {
-      throw new BadRequestException('User does not exist.');
+    const [user] = await this.db
+      .select({ id: users.id, isVerified: users.isVerified })
+      .from(users)
+      .where(and(eq(users.email, email), eq(users.companyId, company_id)))
+      .limit(1)
+      .execute();
+    if (!user) {
+      throw new BadRequestException('Invalid or expired invitation.');
+    }
+    if (user.isVerified) {
+      throw new BadRequestException(
+        'This account already has a password. Sign in, or reset it from the login page.',
+      );
     }
 
     await this.db
       .update(users)
       .set({
         password: await bcrypt.hash(password, 10),
+        isVerified: true,
       })
-      .where(eq(users.email, email))
+      .where(eq(users.id, user.id))
       .execute();
 
     return {

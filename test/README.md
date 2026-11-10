@@ -44,4 +44,6 @@ const res = await h.api('GET', '/api/employees/employee-active', { token });
 Each test registers its own company, so tests don't share data and the
 database never needs resetting.
 
-Unit tests live beside the code as `*.spec.ts` and run with `npm test`.
+Unit tests live beside the code as `*.spec.ts` and run with `npm test`. They
+never read `.env` either (`test/unit-env.ts`), so a test that needs a setting
+must set it itself.

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { UpdateCompanyDto } from './dto/update-company.dto';
 import { AuditService } from 'src/modules/audit/audit.service';
 import type { db } from 'src/drizzle/types/drizzle';
@@ -398,12 +398,14 @@ export class CompanyService {
 
   async getEmployeeSummary(employeeId: string) {
     // fetch companyId for versioned caching
-    const [{ companyId }] = await this.db
+    const [found] = await this.db
       .select({ companyId: employees.companyId })
       .from(employees)
       .where(eq(employees.id, employeeId))
       .limit(1)
       .execute();
+    if (!found) throw new NotFoundException('Employee not found');
+    const { companyId } = found;
 
     return this.cache.getOrSetVersioned(
       companyId,

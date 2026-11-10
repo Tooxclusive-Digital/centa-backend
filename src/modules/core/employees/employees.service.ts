@@ -739,18 +739,21 @@ export class EmployeesService {
             };
           }
         } else {
-          const superAdminUserId = await this.findSuperAdminUser(
+          const superAdminUserId = await this.standInManagerUserId(
             result[0].companyId,
+            result[0].userId,
           );
-          const [superAdmin] = await this.db
-            .select({
-              id: users.id,
-              name: sql<string>`concat(${employees.firstName}, ' ', ${employees.lastName})`,
-              email: users.email,
-            })
-            .from(users)
-            .where(eq(users.id, superAdminUserId))
-            .execute();
+          const [superAdmin] = superAdminUserId
+            ? await this.db
+                .select({
+                  id: users.id,
+                  name: sql<string>`concat(${users.firstName}, ' ', ${users.lastName})`,
+                  email: users.email,
+                })
+                .from(users)
+                .where(eq(users.id, superAdminUserId))
+                .execute()
+            : [];
 
           if (superAdmin) {
             employeeManager = {
@@ -939,6 +942,7 @@ export class EmployeesService {
       async () => {
         const [employee] = await this.db
           .select({
+            userId: this.table.userId,
             id: this.table.id,
             firstName: this.table.firstName,
             lastName: this.table.lastName,
@@ -1017,18 +1021,23 @@ export class EmployeesService {
             };
           }
         } else {
-          const superAdminUserId = await this.findSuperAdminUser(companyId);
-          const [superAdmin] = await this.db
-            .select({
-              id: users.id,
-              firstName: users.firstName,
-              lastName: users.lastName,
-              email: users.email,
-              avatarUrl: users.avatar,
-            })
-            .from(users)
-            .where(eq(users.id, superAdminUserId))
-            .execute();
+          const superAdminUserId = await this.standInManagerUserId(
+            companyId,
+            employee.userId,
+          );
+          const [superAdmin] = superAdminUserId
+            ? await this.db
+                .select({
+                  id: users.id,
+                  firstName: users.firstName,
+                  lastName: users.lastName,
+                  email: users.email,
+                  avatarUrl: users.avatar,
+                })
+                .from(users)
+                .where(eq(users.id, superAdminUserId))
+                .execute()
+            : [];
 
           if (superAdmin) {
             employeeManager = {
@@ -1147,29 +1156,47 @@ export class EmployeesService {
     );
   }
 
+  /**
+   * The most senior login: the super admin, else an admin, else an HR
+   * manager. A company registered by its HR manager has no super admin.
+   */
   async findSuperAdminUser(companyId: string): Promise<string> {
     return this.cacheService.getOrSetVersioned(
       companyId,
-      ['superAdminUserId'],
+      ['superAdminUserId', 'v2'],
       async () => {
-        const [ceo] = await this.db
-          .select({ id: users.id })
+        const order = ['super_admin', 'admin', 'hr_manager'];
+        const rows = await this.db
+          .select({ id: users.id, role: companyRoles.name })
           .from(users)
           .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
           .where(
             and(
               eq(users.companyId, companyId),
-              eq(companyRoles.name, 'super_admin'),
+              inArray(companyRoles.name, order),
             ),
           )
+          .orderBy(users.createdAt)
           .execute();
 
-        if (!ceo) {
+        const top = order
+          .map((role) => rows.find((row) => row.role === role))
+          .find(Boolean);
+        if (!top) {
           throw new NotFoundException('CEO user not found.');
         }
-        return ceo.id;
+        return top.id;
       },
     );
+  }
+
+  /** Who to show as someone's manager when they have none; never themselves. */
+  private async standInManagerUserId(
+    companyId: string,
+    ownUserId: string | null,
+  ): Promise<string | null> {
+    const top = await this.findSuperAdminUser(companyId).catch(() => null);
+    return top && top !== ownUserId ? top : null;
   }
 
   async update(

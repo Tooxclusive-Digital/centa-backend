@@ -143,11 +143,12 @@ export class UserService {
     user: { id: string; email: string },
     dto: RegisterDto,
   ) {
-    // Only create employee profile for roles that are actual staff
+    // Only create employee profile for roles that are actual staff. Login
+    // needs this record for every role except admin and super admin.
     const staffRoles = new Set([
       'super_admin',
-      'director',
-      'hrmanager',
+      'admin',
+      'hr_manager',
       'manager',
     ]);
     if (!staffRoles.has(dto.role)) return;

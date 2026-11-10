@@ -12,6 +12,7 @@ import {
   SetMetadata,
   Patch,
   Ip,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   UserService,
@@ -33,6 +34,7 @@ import { CurrentUser } from './decorator/current-user.decorator';
 import type { User } from 'src/common/types/user.type';
 import { ResponseInterceptor } from 'src/common/interceptor/error-interceptor';
 import { InviteUserDto } from './dto/invite-user.dto';
+import { InvitePasswordDto } from './dto/invite-password.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { AuditInterceptor } from 'src/modules/audit/audit.interceptor';
 import { Audit } from 'src/modules/audit/audit.decorator';
@@ -65,10 +67,10 @@ export class AuthController {
   @UseInterceptors(ResponseInterceptor)
   @Post('invite')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin'])
+  @SetMetadata('permissions', ['roles.manage'])
   @Audit({ action: 'New User Invite', entity: 'User' })
   async Invite(@Body() dto: InviteUserDto, @CurrentUser() user: User) {
-    return this.user.inviteUser(dto, user.companyId);
+    return this.user.inviteUser(dto, user);
   }
 
   @HttpCode(HttpStatus.CREATED)
@@ -81,10 +83,15 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(ResponseInterceptor)
   @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['roles.manage'])
   @Audit({ action: 'Updated User Role', entity: 'User' })
   @Patch('edit-user-role/:id')
-  async EditUserRole(@Body() dto: InviteUserDto, @Param('id') id: string) {
-    return this.user.editUserRole(id, dto);
+  async EditUserRole(
+    @Body() dto: InviteUserDto,
+    @Param('id') id: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.user.editUserRole(id, dto, user);
   }
 
   @Post('login')
@@ -211,8 +218,12 @@ export class AuthController {
   @UseInterceptors(ResponseInterceptor)
   async resetInvitationPassword(
     @Param('token') token: string,
-    @Body() dto: PasswordResetDto,
+    @Body() dto: InvitePasswordDto,
   ) {
+    const confirmation = dto.passwordConfirmation ?? dto.password_confirmation;
+    if (confirmation !== undefined && confirmation !== dto.password) {
+      throw new BadRequestException('Passwords do not match');
+    }
     return this.password.invitationPasswordReset(token, dto.password);
   }
 

@@ -21,6 +21,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
+    # Throwaway database and cache for the integration tests. They exist only
+    # for this run; nothing here can reach a real environment.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: hr_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d hr_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    env:
+      TEST_DATABASE_URL: postgres://test:test@localhost:5432/hr_test
+      TEST_REDIS_HOST: localhost
+      TEST_REDIS_PORT: '6379'
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -43,7 +74,17 @@ jobs:
         run: npx tsc --noEmit -p tsconfig.json
 
       - name: Unit tests
-        run: npm test -- --passWithNoTests
+        run: npm test
+
+      # The real app against the throwaway database: sign-up, sign-in, the
+      # portal home, importing employees, and inviting people.
+      - name: Create the test database
+        run: npx drizzle-kit push --force
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+
+      - name: Integration tests
+        run: npm run test:integration
 
       - name: Build
         run: npm run build

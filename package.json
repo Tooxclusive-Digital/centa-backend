@@ -19,6 +19,7 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
+    "test:integration": "jest --config ./test/jest-integration.json --runInBand --forceExit",
     "seed:platform-admin": "ts-node -r tsconfig-paths/register src/modules/platform-admin/seed-platform-admin.ts",
     "seed:demo-companies": "ts-node --transpile-only -r tsconfig-paths/register src/modules/platform-admin/seed-demo-companies.ts",
     "teardown:demo-companies": "ts-node -r tsconfig-paths/register src/modules/platform-admin/teardown-demo-companies.ts",
@@ -146,7 +147,15 @@
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
+      "^.+\\.(t|j)s$": [
+        "ts-jest",
+        {
+          "tsconfig": "<rootDir>/../test/tsconfig.json"
+        }
+      ]
+    },
+    "moduleNameMapper": {
+      "^src/(.*)$": "<rootDir>/$1"
     },
     "collectCoverageFrom": [
       "**/*.(t|j)s"

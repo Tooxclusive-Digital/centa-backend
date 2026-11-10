@@ -1,0 +1,17 @@
+Employee Number,First Name,Last Name,Email,Department,Job Role,Location,Pay Group,Employment Status,Effective Date,Gross Salary,Confirmed,Role,Manager Email,Is Head of Department
+DEMO-001,Yemi,Afolabi,yemi.afolabi@example.com,Executive,Managing Director,Ikeja Office,Monthly Staff,active,2021-02-01,2500000,Yes,Managing Director,,Yes
+DEMO-002,Ngozi,Eze,ngozi.eze@example.com,Operations,Operations Manager,Ikeja Office,Monthly Staff,active,2022-06-06,1200000,Yes,Manager,yemi.afolabi@example.com,Yes
+DEMO-003,Zainab,Bello,zainab.bello@example.com,Finance,Finance Manager,Ikeja Office,Monthly Staff,active,2022-01-10,1100000,Yes,Manager,yemi.afolabi@example.com,Yes
+DEMO-004,Ifeoma,Nnaji,ifeoma.nnaji@example.com,People,HR Manager,Ikeja Office,Monthly Staff,active,2022-03-14,950000,Yes,HR Manager,yemi.afolabi@example.com,Yes
+DEMO-005,Ada,Obi,ada.obi@example.com,Sales,Sales Supervisor,Ikeja Office,Monthly Staff,active,2023-04-03,600000,Yes,Manager,yemi.afolabi@example.com,Yes
+DEMO-006,Amara,Okafor,amara.okafor@example.com,Operations,Operations Analyst,Ikeja Office,Monthly Staff,active,2023-09-04,450000,Yes,Employee,ngozi.eze@example.com,No
+DEMO-007,Tunde,Bakare,tunde.bakare@example.com,Operations,Operations Analyst,Ikeja Office,Monthly Staff,active,2024-01-15,420000,Yes,Employee,ngozi.eze@example.com,No
+DEMO-008,Ibrahim,Musa,ibrahim.musa@example.com,Operations,Operations Analyst,Ikeja Office,Monthly Staff,probation,2026-08-17,380000,No,Employee,ngozi.eze@example.com,No
+DEMO-009,Chidi,Nwosu,chidi.nwosu@example.com,Operations,Operations Supervisor,Apapa Warehouse,Monthly Staff,active,2023-02-06,520000,Yes,Manager,ngozi.eze@example.com,No
+DEMO-010,Sani,Yusuf,sani.yusuf@example.com,Logistics,Driver,Apapa Warehouse,Monthly Staff,active,2024-05-20,180000,Yes,Employee,chidi.nwosu@example.com,No
+DEMO-011,Musa,Danjuma,musa.danjuma@example.com,Logistics,Warehouse Assistant,Apapa Warehouse,Monthly Staff,active,2025-03-03,200000,Yes,Employee,chidi.nwosu@example.com,No
+DEMO-012,Kemi,Adeyemi,kemi.adeyemi@example.com,Finance,Finance Associate,Ikeja Office,Monthly Staff,active,2024-07-01,400000,Yes,Employee,zainab.bello@example.com,No
+DEMO-013,Bola,Ade,bola.ade@example.com,Finance,Payroll Specialist,Ikeja Office,Monthly Staff,active,2023-11-06,550000,Yes,Payroll Specialist,zainab.bello@example.com,No
+DEMO-014,Funke,Ibe,funke.ibe@example.com,People,Recruiter,Ikeja Office,Monthly Staff,active,2024-10-07,480000,Yes,Recruiter,ifeoma.nnaji@example.com,No
+DEMO-015,Emeka,Udo,emeka.udo@example.com,Sales,Sales Executive,Ikeja Office,Monthly Staff,active,2025-01-13,350000,Yes,Employee,ada.obi@example.com,No
+DEMO-016,Halima,Sule,halima.sule@example.com,Sales,Sales Executive,Ikeja Office,Monthly Staff,active,2025-06-02,350000,Yes,Employee,ada.obi@example.com,No

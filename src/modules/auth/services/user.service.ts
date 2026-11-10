@@ -1,5 +1,11 @@
 // user.service.ts
-import { Injectable, Inject, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  Inject,
+  BadRequestException,
+  ForbiddenException,
+} from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { eq, not, and } from 'drizzle-orm';
 import { VerificationService } from './verification.service';
@@ -28,6 +34,7 @@ import { PerformanceTemplatesService } from 'src/modules/performance/templates/t
 import { FeedbackQuestionService } from 'src/modules/performance/feedback/feedback-questions/feedback-question.service';
 import { FeedbackSettingsService } from 'src/modules/performance/feedback/feedback-settings/feedback-settings.service';
 import { CacheService } from 'src/common/cache/cache.service';
+import { decodeInviteToken } from './invite-token';
 
 @Injectable()
 export class UserService {
@@ -113,7 +120,12 @@ export class UserService {
       throw new BadRequestException('User creation failed.');
     }
 
-    await this.ensureEmployeeForUser(trx, company.id, user, dto);
+    await this.ensureEmployeeRecord(trx, company.id, {
+      id: user.id,
+      email: user.email,
+      firstName: dto.firstName,
+      lastName: dto.lastName,
+    });
 
     await Promise.all([
       trx.insert(companyFileFolders).values({
@@ -135,46 +147,6 @@ export class UserService {
     ]);
 
     return user;
-  }
-
-  private async ensureEmployeeForUser(
-    trx: any,
-    companyId: string,
-    user: { id: string; email: string },
-    dto: RegisterDto,
-  ) {
-    // Only create employee profile for roles that are actual staff. Login
-    // needs this record for every role except admin and super admin.
-    const staffRoles = new Set([
-      'super_admin',
-      'admin',
-      'hr_manager',
-      'manager',
-    ]);
-    if (!staffRoles.has(dto.role)) return;
-
-    // If employee already exists for this user, skip
-    const existing = await trx
-      .select({ id: employees.id })
-      .from(employees)
-      .where(eq(employees.userId, user.id))
-      .limit(1)
-      .execute()
-      .then((r) => r[0]);
-
-    if (existing) return;
-
-    await trx.insert(employees).values({
-      companyId,
-      userId: user.id,
-      employeeNumber: `EMP-TEMP`, // simple unique emp number
-      email: user.email.toLowerCase(), // recommended column
-      firstName: dto.firstName,
-      lastName: dto.lastName,
-      managerId: null,
-      confirmed: true,
-      employmentStartDate: new Date().toISOString().split('T')[0],
-    });
   }
 
   private async postRegistration(
@@ -214,7 +186,174 @@ export class UserService {
     return { user, company: { id: company.id, domain: dto.domain } };
   }
 
-  async inviteUser(dto: InviteUserDto, company_id: string) {
+  /** The role must be one of this company's, and only a super admin grants super admin. */
+  private async assertAssignableRole(
+    companyId: string,
+    wanted: { companyRoleId?: string; role?: string },
+    actor: { role: string },
+  ) {
+    if (!wanted.companyRoleId && !wanted.role) {
+      throw new BadRequestException('Choose a role.');
+    }
+    const [role] = await this.db
+      .select({ id: companyRoles.id, name: companyRoles.name })
+      .from(companyRoles)
+      .where(
+        and(
+          wanted.companyRoleId
+            ? eq(companyRoles.id, wanted.companyRoleId)
+            : eq(companyRoles.name, wanted.role as string),
+          eq(companyRoles.companyId, companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!role) throw new BadRequestException('Role not found.');
+    if (role.name === 'super_admin' && actor.role !== 'super_admin') {
+      throw new ForbiddenException(
+        'Only a super admin can make a super admin.',
+      );
+    }
+    return role;
+  }
+
+  /** One of this company's logins, with their role name. */
+  private async companyUser(
+    companyId: string,
+    by: { id: string } | { email: string },
+  ) {
+    const [found] = await this.db
+      .select({
+        id: users.id,
+        email: users.email,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        isVerified: users.isVerified,
+        role: companyRoles.name,
+      })
+      .from(users)
+      .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
+      .where(
+        and(
+          eq(users.companyId, companyId),
+          'id' in by ? eq(users.id, by.id) : eq(users.email, by.email),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return found;
+  }
+
+  /** Nobody changes their own role, and only a super admin changes a super admin. */
+  private assertCanChangeRoleOf(
+    actor: { id: string; role: string },
+    target: { id: string; role: string },
+  ) {
+    if (target.id === actor.id) {
+      throw new ForbiddenException('You can’t change your own role.');
+    }
+    if (target.role === 'super_admin' && actor.role !== 'super_admin') {
+      throw new ForbiddenException(
+        'Only a super admin can change a super admin.',
+      );
+    }
+  }
+
+  /**
+   * Every login has an employee record: sign-in needs one for most roles,
+   * and the portal uses it for everyone. `tx` is the database or a transaction.
+   */
+  private async ensureEmployeeRecord(
+    tx: Pick<db, 'select' | 'insert'>,
+    companyId: string,
+    user: {
+      id: string;
+      email: string;
+      firstName?: string | null;
+      lastName?: string | null;
+    },
+  ) {
+    const [own] = await tx
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.userId, user.id))
+      .limit(1)
+      .execute();
+    if (own) return;
+
+    const email = user.email.toLowerCase();
+    await this.assertEmailFreeForEmployee(tx, email, user.id);
+
+    await tx
+      .insert(employees)
+      .values({
+        companyId,
+        userId: user.id,
+        employeeNumber: 'EMP-TEMP',
+        email,
+        firstName: user.firstName?.trim() || email.split('@')[0],
+        lastName: user.lastName?.trim() || '',
+        managerId: null,
+        confirmed: true,
+        employmentStartDate: new Date().toISOString().split('T')[0],
+      })
+      .execute();
+  }
+
+  /** Employee emails are unique; one held by someone else can't be reused. */
+  private async assertEmailFreeForEmployee(
+    tx: Pick<db, 'select'>,
+    email: string,
+    userId: string | undefined,
+  ) {
+    const [taken] = await tx
+      .select({ userId: employees.userId })
+      .from(employees)
+      .where(eq(employees.email, email))
+      .limit(1)
+      .execute();
+    if (taken && taken.userId !== userId) {
+      throw new BadRequestException(
+        'That email is already used by another employee record.',
+      );
+    }
+  }
+
+  /**
+   * Invites someone to a role. A new person gets a link to set up their
+   * account. Someone who already has a login here gets the role straight
+   * away, so an old link can never change a role later.
+   */
+  async inviteUser(
+    dto: InviteUserDto,
+    actor: { id: string; companyId: string; role: string },
+  ) {
+    const company_id = actor.companyId;
+    const email = dto.email.toLowerCase();
+    const role = await this.assertAssignableRole(company_id, dto, actor);
+
+    const anywhere = await this.findUserByEmail(email);
+    if (anywhere && anywhere.companyId !== company_id) {
+      throw new BadRequestException('That email belongs to another company.');
+    }
+    const existing = anywhere
+      ? await this.companyUser(company_id, { id: anywhere.id })
+      : undefined;
+    await this.assertEmailFreeForEmployee(this.db, email, existing?.id);
+
+    if (existing) {
+      this.assertCanChangeRoleOf(actor, existing);
+      await this.db.transaction(async (trx) => {
+        await trx
+          .update(users)
+          .set({ companyRoleId: role.id })
+          .where(eq(users.id, existing.id))
+          .execute();
+        await this.ensureEmployeeRecord(trx, company_id, existing);
+      });
+      await this.cacheService.bumpCompanyVersion(company_id);
+    }
+
     const company = await this.db
       .select({
         name: companies.name,
@@ -223,67 +362,96 @@ export class UserService {
       .where(eq(companies.id, company_id))
       .execute();
 
-    const token = this.jwtService.sign({
-      email: dto.email,
-      companyRoleId: dto.companyRoleId,
-      company_id,
-    });
-
-    const inviteLink = `${this.configService.get(
-      'CLIENT_URL',
-    )}/invite/${token}`;
+    // Someone who has already set a password just signs in.
+    const signInOnly = !!existing?.isVerified;
+    const clientUrl = this.configService.get('CLIENT_URL');
+    const link = signInOnly
+      ? `${clientUrl}/login`
+      : `${clientUrl}/invite/${this.jwtService.sign(
+          {
+            purpose: 'invite',
+            email,
+            name: dto.name,
+            companyRoleId: role.id,
+            company_id,
+          },
+          { expiresIn: '7d' },
+        )}`;
 
     await this.invitation.sendInvitationEmail(
       dto.email,
       dto.name,
       company[0].name,
-      dto.companyRoleId,
-      inviteLink,
+      role.name.replace(/_/g, ' '),
+      link,
+      signInOnly,
     );
 
+    // The link goes only to the invitee's inbox: whoever holds it sets the password.
     return {
-      token,
+      email,
       company_name: company[0].name,
+      existingAccount: !!existing,
     };
   }
 
+  /**
+   * Opens an invite link: creates the login and its employee record together.
+   * It never changes the role of an account that already exists.
+   */
   async verifyInvite(token: string) {
-    const decoded = await this.jwtService.verify(token);
-    const { email, company_id, companyRoleId } = decoded;
+    const { email, company_id, companyRoleId, name } = decodeInviteToken(
+      this.jwtService,
+      token,
+    );
 
-    // Check if the user already exists
-    let user = await this.findUserByEmail(email);
+    const existing = await this.findUserByEmail(email);
+    if (existing && existing.companyId !== company_id) {
+      throw new BadRequestException('Invalid or expired invitation.');
+    }
 
-    const userData: any = {
-      email: email,
-      password: await bcrypt.hash('defaultPassword123', 10),
-      companyRoleId: companyRoleId,
-      companyId: company_id,
-    };
-
-    if (!user) {
-      // Create a new user if not exists
-      const [newUser] = await this.db
-        .insert(users)
-        .values(userData)
-        .returning()
-        .execute();
-
-      user = newUser; // Assign newly created user
+    if (existing) {
+      await this.ensureEmployeeRecord(this.db, company_id, existing);
     } else {
-      // Update the role of the existing user
-      await this.db
-        .update(users)
-        .set({ companyRoleId })
-        .where(eq(users.email, email))
+      const [role] = await this.db
+        .select({ id: companyRoles.id })
+        .from(companyRoles)
+        .where(
+          and(
+            eq(companyRoles.id, companyRoleId),
+            eq(companyRoles.companyId, company_id),
+          ),
+        )
+        .limit(1)
         .execute();
+      if (!role) {
+        throw new BadRequestException('Invalid or expired invitation.');
+      }
+
+      const [first, ...rest] = (name ?? '').trim().split(/\s+/);
+      // Unusable until the invitee sets their own on the next screen.
+      const password = await bcrypt.hash(randomBytes(32).toString('hex'), 10);
+      await this.db.transaction(async (trx) => {
+        const [created] = await trx
+          .insert(users)
+          .values({
+            email,
+            password,
+            companyRoleId: role.id,
+            companyId: company_id,
+            firstName: first || null,
+            lastName: rest.join(' ') || null,
+            isVerified: false,
+          })
+          .returning()
+          .execute();
+        await this.ensureEmployeeRecord(trx, company_id, created);
+      });
     }
 
-    if (!user) {
-      throw new Error('User creation or retrieval failed.');
-    }
+    await this.cacheService.bumpCompanyVersion(company_id);
 
-    return { message: 'Invitation accepted', email }; //
+    return { message: 'Invitation accepted', email };
   }
 
   /**
@@ -332,15 +500,32 @@ export class UserService {
   }
 
   // edit user role by super admin
-  async editUserRole(user_id: string, dto: InviteUserDto) {
-    await this.db
-      .update(users)
-      .set({
-        companyRoleId: dto.companyRoleId,
-        firstName: dto.name,
-      })
-      .where(eq(users.id, user_id))
-      .execute();
+  async editUserRole(
+    user_id: string,
+    dto: InviteUserDto,
+    actor: { id: string; companyId: string; role: string },
+  ) {
+    const target = await this.companyUser(actor.companyId, { id: user_id });
+    if (!target) throw new BadRequestException('User not found.');
+    this.assertCanChangeRoleOf(actor, target);
+    const role = await this.assertAssignableRole(actor.companyId, dto, actor);
+
+    // The form has one name box; the whole name used to land in firstName.
+    const [firstName, ...rest] = dto.name.trim().split(/\s+/);
+    await this.db.transaction(async (trx) => {
+      await trx
+        .update(users)
+        .set({
+          companyRoleId: role.id,
+          firstName,
+          lastName: rest.join(' ') || null,
+        })
+        .where(eq(users.id, user_id))
+        .execute();
+      // Older logins may have no employee record yet.
+      await this.ensureEmployeeRecord(trx, actor.companyId, target);
+    });
+    await this.cacheService.bumpCompanyVersion(actor.companyId);
   }
 
   async getUserProfile(user_id: string) {

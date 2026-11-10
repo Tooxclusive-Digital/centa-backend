@@ -11,7 +11,7 @@ import { CacheVersionCronService } from './cache-version-cron.service';
 @Global()
 @Module({
   imports: [
-    ConfigModule.forRoot(),
+    ConfigModule.forRoot({ ignoreEnvFile: process.env.NODE_ENV === 'test' }),
     NestCacheModule.registerAsync({
       isGlobal: true,
       imports: [ConfigModule],

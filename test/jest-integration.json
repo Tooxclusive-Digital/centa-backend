@@ -1,0 +1,27 @@
+{
+  "rootDir": "..",
+  "moduleFileExtensions": [
+    "js",
+    "json",
+    "ts"
+  ],
+  "testRegex": "test/integration/.*\\.int-spec\\.ts$",
+  "transform": {
+    "^.+\\.(t|j)s$": [
+      "ts-jest",
+      {
+        "tsconfig": "<rootDir>/test/tsconfig.json"
+      }
+    ]
+  },
+  "moduleNameMapper": {
+    "^src/(.*)$": "<rootDir>/src/$1",
+    "^string-strip-html$": "<rootDir>/test/integration/shims/string-strip-html.ts",
+    "^p-map$": "<rootDir>/test/integration/shims/p-map.ts"
+  },
+  "setupFiles": [
+    "<rootDir>/test/integration/setup-env.ts"
+  ],
+  "testEnvironment": "node",
+  "testTimeout": 120000
+}

@@ -15,17 +15,29 @@ export class InvitationService {
     companyName: string,
     role: string,
     url: string,
+    /** They already have an account: tell them the role, link to sign in. */
+    signInOnly = false,
   ) {
     try {
       const { error } = await this.resend.client.emails.send({
         to: email,
         // was noreply@centa.africa — consolidated onto the verified domain
         from: fromHeader(
-          `Invitation to Join as ${role}`,
+          signInOnly
+            ? `Your role is now ${role}`
+            : `Invitation to Join as ${role}`,
           'noreply@centahr.com',
         ),
-        subject: `Invitation to Join ${companyName} as ${role}`,
-        html: invitationHtml({ name, companyName, role, verifyLink: url }),
+        subject: signInOnly
+          ? `Your role at ${companyName} is now ${role}`
+          : `Invitation to Join ${companyName} as ${role}`,
+        html: invitationHtml({
+          name,
+          companyName,
+          role,
+          verifyLink: url,
+          signInOnly,
+        }),
       });
 
       if (error) throw error;

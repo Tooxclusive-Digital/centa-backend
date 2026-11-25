@@ -66,5 +66,6 @@ export const payrollYtd = pgTable(
     index('idx_employee_id_ytd_payroll').on(table.employeeId),
     index('idx_payroll_month_ytd_payroll').on(table.payrollMonth),
     index('idx_year_ytd_payroll').on(table.year),
+    index('idx_company_id_ytd_payroll').on(table.companyId),
   ],
 );

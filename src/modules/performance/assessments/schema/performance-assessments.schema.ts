@@ -57,5 +57,7 @@ export const performanceAssessments = pgTable(
       t.sourceAppraisalId,
     ),
     index('performance_assessments_cycle_id_idx').on(t.cycleId),
+    index('performance_assessments_reviewee_idx').on(t.revieweeId),
+    index('performance_assessments_reviewer_idx').on(t.reviewerId),
   ],
 );

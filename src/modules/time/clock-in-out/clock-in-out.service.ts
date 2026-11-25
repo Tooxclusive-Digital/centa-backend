@@ -11,7 +11,10 @@ import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { EmployeesService } from 'src/modules/core/employees/employees.service';
 import { AttendanceSettingsService } from '../settings/attendance-settings.service';
-import { EmployeeShiftsService } from '../employee-shifts/employee-shifts.service';
+import {
+  EmployeeShiftsService,
+  shiftKey,
+} from '../employee-shifts/employee-shifts.service';
 import type { User } from 'src/common/types/user.type';
 import { ReportService } from '../report/report.service';
 import { eachDayOfInterval, format } from 'date-fns';
@@ -712,6 +715,17 @@ export class ClockInOutService {
         ]);
         const onLeave = leaveDays.get(employeeId);
 
+        // The month's shifts in one query, not one per rostered day.
+        const shiftsByDay =
+          useShifts && days.length
+            ? await this.employeeShiftsService.getActiveShiftsForRange(
+                companyId,
+                [employeeId],
+                days[0],
+                days[days.length - 1],
+              )
+            : new Map();
+
         const out: {
           date: string;
           checkInTime: string | null;
@@ -752,11 +766,7 @@ export class ClockInOutService {
 
           if (useShifts && isRostered) {
             const shift =
-              await this.employeeShiftsService.getActiveShiftForEmployee(
-                employeeId,
-                companyId,
-                dateKey,
-              );
+              shiftsByDay.get(shiftKey(employeeId, dateKey)) ?? null;
             if (shift) {
               startStr = shift.startTime;
               tol = shift.lateToleranceMinutes ?? tol;

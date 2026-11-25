@@ -22,6 +22,13 @@ import { toCamelCase } from 'src/utils/toCamelCase';
 import { UpdateEmployeeShiftDto } from './dto/update-employee-shift.dto';
 import { CacheService } from 'src/common/cache/cache.service';
 import { eachDayOfInterval, format } from 'date-fns';
+import { anyOf } from 'src/common/sql-any-of';
+
+type ShiftRow = typeof shifts.$inferSelect;
+
+/** Key for the map getActiveShiftsForRange returns. */
+export const shiftKey = (employeeId: string, date: string) =>
+  `${employeeId}|${date}`;
 
 type CalendarEvent = {
   date: string;
@@ -604,6 +611,55 @@ export class EmployeeShiftsService {
         return shiftRec || null;
       },
     );
+  }
+
+  /**
+   * Each person's shift on each day between two dates (YYYY-MM-DD,
+   * inclusive), in one query. Gives the same answer per person and day as
+   * getActiveShiftForEmployee, which pages used to call for every person
+   * and day in turn. Days with no shift are absent from the map.
+   */
+  async getActiveShiftsForRange(
+    companyId: string,
+    employeeIds: string[],
+    from: string,
+    to: string,
+  ): Promise<Map<string, ShiftRow | null>> {
+    const byKey = new Map<string, ShiftRow | null>();
+    if (!employeeIds.length || from > to) return byKey;
+
+    const rows = await this.db
+      .select({
+        employeeId: employeeShifts.employeeId,
+        date: employeeShifts.shiftDate,
+        shift: shifts,
+      })
+      .from(employeeShifts)
+      .leftJoin(
+        shifts,
+        and(
+          eq(shifts.id, employeeShifts.shiftId),
+          eq(shifts.companyId, companyId),
+          eq(shifts.isDeleted, false),
+        ),
+      )
+      .where(
+        and(
+          eq(employeeShifts.companyId, companyId),
+          anyOf(employeeShifts.employeeId, employeeIds),
+          eq(employeeShifts.isDeleted, false),
+          gte(employeeShifts.shiftDate, from),
+          lte(employeeShifts.shiftDate, to),
+        ),
+      )
+      .execute();
+
+    // Like the single lookup, the first assignment of a day decides it.
+    for (const row of rows) {
+      const key = shiftKey(row.employeeId, String(row.date));
+      if (!byKey.has(key)) byKey.set(key, row.shift ?? null);
+    }
+    return byKey;
   }
 
   async getEmployeeShiftsForRange(

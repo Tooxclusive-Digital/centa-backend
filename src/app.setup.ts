@@ -44,6 +44,9 @@ export async function configureApp(app: NestFastifyApplication) {
     ].filter((url): url is string => typeof url === 'string'),
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
+    // Lets browsers reuse a preflight check for 2 hours (Chrome's maximum).
+    // Without it they forgot after 5 seconds and re-checked almost every call.
+    maxAge: 7200,
   });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
 }

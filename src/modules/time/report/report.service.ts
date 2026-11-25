@@ -10,7 +10,10 @@ import {
   endOfMonth,
 } from 'date-fns';
 import { eq, gte, lte, and, or, sql, isNull } from 'drizzle-orm';
-import { EmployeeShiftsService } from '../employee-shifts/employee-shifts.service';
+import {
+  EmployeeShiftsService,
+  shiftKey,
+} from '../employee-shifts/employee-shifts.service';
 import { AttendanceSettingsService } from '../settings/attendance-settings.service';
 import { holidays } from 'src/modules/leave/schema/holidays.schema';
 import { attendanceRecords, employeeShifts, shifts } from '../schema';
@@ -122,16 +125,23 @@ export class ReportService {
     dayKey: string,
     tz: string,
     settings: Record<string, any>,
+    /** Shifts already loaded for this day (getActiveShiftsForRange). */
+    shiftsByDay?: Map<
+      string,
+      { startTime: string; lateToleranceMinutes: number | null } | null
+    >,
   ) {
     let startTime: string = settings['default_start_time'] ?? '09:00';
     let tolerance = Number(settings['late_tolerance_minutes'] ?? 10);
 
     if (settings['use_shifts'] ?? false) {
-      const shift = await this.employeeShiftsService.getActiveShiftForEmployee(
-        employeeId,
-        companyId,
-        dayKey,
-      );
+      const shift = shiftsByDay
+        ? (shiftsByDay.get(shiftKey(employeeId, dayKey)) ?? null)
+        : await this.employeeShiftsService.getActiveShiftForEmployee(
+            employeeId,
+            companyId,
+            dayKey,
+          );
       if (shift) {
         startTime = shift.startTime;
         tolerance = shift.lateToleranceMinutes ?? tolerance;
@@ -529,6 +539,17 @@ export class ReportService {
         (!rostered || rostered.has(emp.id) || clockedIn.has(emp.id)),
     );
 
+    // Everyone's shift for the day in one query, not one per person.
+    const shiftsByDay =
+      (s['use_shifts'] ?? false)
+        ? await this.employeeShiftsService.getActiveShiftsForRange(
+            companyId,
+            allEmployees.map((emp) => emp.id),
+            dayKey,
+            dayKey,
+          )
+        : undefined;
+
     return Promise.all(
       allEmployees.map(async (emp) => {
         const rec = attendance.find((r) => r.employeeId === emp.id);
@@ -545,6 +566,7 @@ export class ReportService {
             dayKey,
             tzByEmployee.get(emp.id) ?? tz,
             s,
+            shiftsByDay,
           );
           status = ci.getTime() > boundary ? 'late' : 'present';
         } else if (rostered?.has(emp.id)) {
@@ -656,6 +678,17 @@ export class ReportService {
       lastKey < todayKey ? lastKey : todayKey,
     );
 
+    // Everyone's shifts for the month in one query. This used to be one
+    // lookup per person per day worked, one after another.
+    const shiftsByDay = useShifts
+      ? await this.employeeShiftsService.getActiveShiftsForRange(
+          companyId,
+          emps.map((emp) => emp.id),
+          allDates[0] ?? firstKey,
+          allDates[allDates.length - 1] ?? firstKey,
+        )
+      : new Map();
+
     const results: {
       employeeUuid: string;
       employeeId: string;
@@ -716,12 +749,7 @@ export class ReportService {
         };
 
         if (useShifts) {
-          const shift =
-            await this.employeeShiftsService.getActiveShiftForEmployee(
-              emp.id,
-              companyId,
-              dateKey,
-            );
+          const shift = shiftsByDay.get(shiftKey(emp.id, dateKey)) ?? null;
           if (shift) {
             startTime = shift.startTime;
             tolerance = shift.lateToleranceMinutes ?? lateToleranceMins;

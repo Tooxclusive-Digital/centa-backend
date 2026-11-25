@@ -73,8 +73,12 @@ export class PrimaryGuard implements CanActivate {
       return new UnauthorizedException('Invalid token or user does not exist');
     }
 
+    // The role is the user's own, so its company is theirs.
     const permissionKeys =
-      await this.permissionsService.getPermissionKeysForUser(user.roleId);
+      await this.permissionsService.getPermissionKeysForUser(
+        user.roleId,
+        user.companyId,
+      );
 
     return {
       ...user,

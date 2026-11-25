@@ -410,16 +410,26 @@ export class PermissionsService implements OnApplicationBootstrap {
     });
   }
 
-  async getPermissionKeysForUser(roleId: string): Promise<string[]> {
-    // find the role to get companyId (needed to version the cache)
-    const role = await this.db.query.companyRoles.findFirst({
-      where: eq(companyRoles.id, roleId),
-      columns: { id: true, companyId: true },
-    });
-    if (!role) return [];
+  /**
+   * A role's permission keys. Pass the company when you have it: every
+   * signed-in request calls this, and looking the company up costs a query.
+   */
+  async getPermissionKeysForUser(
+    roleId: string,
+    knownCompanyId?: string,
+  ): Promise<string[]> {
+    let companyId = knownCompanyId;
+    if (!companyId) {
+      const role = await this.db.query.companyRoles.findFirst({
+        where: eq(companyRoles.id, roleId),
+        columns: { id: true, companyId: true },
+      });
+      if (!role) return [];
+      companyId = role.companyId;
+    }
 
     return this.cache.getOrSetVersioned(
-      role.companyId,
+      companyId,
       // v2: ignore lists cached before the permission rollout grants.
       ['role', roleId, 'permission-keys-v2'],
       async () => {

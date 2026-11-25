@@ -204,5 +204,9 @@ export async function startApp() {
     await db.end();
   }
 
-  return { api, sql, registerCompany, signIn, emailsTo, unique, stop };
+  /** One of the running app's services, to check its results directly. */
+  const get = <T>(token: new (...args: never[]) => T): T =>
+    app.get(token, { strict: false });
+
+  return { api, sql, registerCompany, signIn, emailsTo, unique, get, stop };
 }

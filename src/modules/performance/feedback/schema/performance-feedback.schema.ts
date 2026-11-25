@@ -37,5 +37,6 @@ export const performanceFeedback = pgTable(
   (t) => [
     index('idx_feedback_recipient_id').on(t.recipientId),
     index('idx_feedback_sender_id').on(t.senderId),
+    index('idx_feedback_company_id').on(t.companyId),
   ],
 );

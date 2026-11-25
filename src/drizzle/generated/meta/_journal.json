@@ -218,6 +218,13 @@
       "when": 1794252696334,
       "tag": "0030_manager_lifecycle_and_extras",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795633559861,
+      "tag": "0031_performance_indexes",
+      "breakpoints": true
     }
   ]
 }

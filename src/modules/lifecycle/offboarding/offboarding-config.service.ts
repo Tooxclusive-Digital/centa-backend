@@ -1,17 +1,34 @@
-import { Injectable, Inject, BadRequestException } from '@nestjs/common';
-import { asc, eq, or, desc } from 'drizzle-orm';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, asc, desc, eq, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import {
   termination_checklist_items,
   termination_reasons,
+  termination_sessions,
   termination_types,
-} from '../schema';
+} from 'src/drizzle/schema';
 import { AuditService } from 'src/modules/audit/audit.service';
 import type { User } from 'src/common/types/user.type';
 import { OffboardingChecklistItemDto } from './dto/offboarding-checklist.dto';
 import { CreateOffboardingConfigDto } from './dto/create-offboarding-config.dto';
 import { UpdateOffboardingConfigDto } from './dto/update-offboarding-config.dto';
+
+/*
+ * Each company sees the shared defaults (isGlobal) plus its own types,
+ * reasons and checklist items. It can change and delete only its own: the
+ * defaults belong to every company.
+ */
+
+type ConfigTable =
+  | typeof termination_types
+  | typeof termination_reasons
+  | typeof termination_checklist_items;
 
 @Injectable()
 export class OffboardingConfigService {
@@ -62,45 +79,111 @@ export class OffboardingConfigService {
     };
   }
 
+  /** Fails unless the row is this company's own. */
+  private async assertOwn(
+    table: ConfigTable,
+    id: string,
+    companyId: string,
+    label: string,
+  ) {
+    const [row] = await this.db
+      .select({ companyId: table.companyId, isGlobal: table.isGlobal })
+      .from(table)
+      .where(eq(table.id, id));
+    if (row?.isGlobal) {
+      throw new BadRequestException(
+        `That ${label} is a default shared by every company, so it can't be changed. Add your own instead.`,
+      );
+    }
+    if (!row || row.companyId !== companyId) {
+      throw new NotFoundException(`That ${label} doesn't exist.`);
+    }
+  }
+
+  /** Names are unique among the company's own items and the defaults. */
+  private async assertNameFree(
+    table: ConfigTable,
+    name: string,
+    companyId: string,
+    label: string,
+    exceptId?: string,
+  ) {
+    const [clash] = await this.db
+      .select({ id: table.id })
+      .from(table)
+      .where(
+        and(
+          sql`lower(${table.name}) = lower(${name.trim()})`,
+          or(eq(table.companyId, companyId), eq(table.isGlobal, true)),
+          exceptId ? sql`${table.id} <> ${exceptId}` : undefined,
+        ),
+      )
+      .limit(1);
+    if (clash) {
+      throw new BadRequestException(`${label} "${name}" already exists.`);
+    }
+  }
+
+  /** Offboardings that use a type or reason; deleting it would orphan them. */
+  private async assertUnused(
+    column:
+      | typeof termination_sessions.terminationType
+      | typeof termination_sessions.terminationReason,
+    id: string,
+    label: string,
+  ) {
+    const [used] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(termination_sessions)
+      .where(eq(column, id));
+    if (used.n > 0) {
+      throw new BadRequestException(
+        `That ${label} is used by ${used.n} offboarding${used.n === 1 ? '' : 's'}, so it can't be deleted.`,
+      );
+    }
+  }
+
   // ---------------- TYPES --------------------
   async createType(user: User, dto: CreateOffboardingConfigDto) {
     const { companyId, id: userId } = user;
-    const exists = await this.db.query.termination_types.findFirst({
-      where: (t, { eq }) => eq(t.name, dto.name),
-    });
-
-    if (exists) {
-      throw new BadRequestException(
-        `Termination type "${dto.name}" already exists.`,
-      );
-    }
+    await this.assertNameFree(
+      termination_types,
+      dto.name,
+      companyId,
+      'Termination type',
+    );
 
     const type = await this.db
       .insert(termination_types)
       .values({ ...dto, companyId })
       .returning();
 
-    // Log the creation in the audit service
     await this.auditService.logAction({
       action: 'create',
       entity: 'termination_type',
       entityId: type[0].id,
       userId,
-      details: 'Created termination type: ' + name,
-      changes: { name, companyId },
+      details: 'Created termination type: ' + dto.name,
+      changes: { name: dto.name, companyId },
     });
 
     return type;
   }
 
   async updateType(id: string, dto: UpdateOffboardingConfigDto, user: User) {
-    const exists = await this.db.query.termination_types.findFirst({
-      where: (t, { eq }) => eq(t.id, id),
-    });
-
-    if (!exists) {
-      throw new BadRequestException(
-        `Termination type with ID ${id} does not exist.`,
+    await this.assertOwn(
+      termination_types,
+      id,
+      user.companyId,
+      'termination type',
+    );
+    if (dto.name) {
+      await this.assertNameFree(
+        termination_types,
+        dto.name,
+        user.companyId,
+        'Termination type',
+        id,
       );
     }
 
@@ -110,33 +193,33 @@ export class OffboardingConfigService {
       .where(eq(termination_types.id, id))
       .returning();
 
-    // Log the update in the audit service
     await this.auditService.logAction({
       action: 'update',
       entity: 'termination_type',
       entityId: id,
       userId: user.id,
-      details: 'Updated termination type: ' + name,
-      changes: { name },
+      details: 'Updated termination type: ' + dto.name,
+      changes: { name: dto.name },
     });
 
     return updated;
   }
 
   async deleteType(id: string, user: User) {
-    const exists = await this.db.query.termination_types.findFirst({
-      where: (t, { eq }) => eq(t.id, id),
-    });
-
-    if (!exists) {
-      throw new BadRequestException(
-        `Termination type with ID ${id} does not exist.`,
-      );
-    }
+    await this.assertOwn(
+      termination_types,
+      id,
+      user.companyId,
+      'termination type',
+    );
+    await this.assertUnused(
+      termination_sessions.terminationType,
+      id,
+      'termination type',
+    );
 
     await this.db.delete(termination_types).where(eq(termination_types.id, id));
 
-    // Log the deletion in the audit service
     await this.auditService.logAction({
       action: 'delete',
       entity: 'termination_type',
@@ -150,22 +233,18 @@ export class OffboardingConfigService {
   // --------------- REASONS -------------------
   async createReason(user: User, dto: CreateOffboardingConfigDto) {
     const { companyId, id: userId } = user;
-    const exists = await this.db.query.termination_reasons.findFirst({
-      where: (r, { eq }) => eq(r.name, dto.name),
-    });
-
-    if (exists) {
-      throw new BadRequestException(
-        `Termination reason "${dto.name}" already exists.`,
-      );
-    }
+    await this.assertNameFree(
+      termination_reasons,
+      dto.name,
+      companyId,
+      'Termination reason',
+    );
 
     const reason = await this.db
       .insert(termination_reasons)
       .values({ ...dto, companyId })
       .returning();
 
-    // Log the creation in the audit service
     await this.auditService.logAction({
       action: 'create',
       entity: 'termination_reason',
@@ -179,13 +258,19 @@ export class OffboardingConfigService {
   }
 
   async updateReason(id: string, dto: UpdateOffboardingConfigDto, user: User) {
-    const exists = await this.db.query.termination_reasons.findFirst({
-      where: (r, { eq }) => eq(r.id, id),
-    });
-
-    if (!exists) {
-      throw new BadRequestException(
-        `Termination reason with ID ${id} does not exist.`,
+    await this.assertOwn(
+      termination_reasons,
+      id,
+      user.companyId,
+      'termination reason',
+    );
+    if (dto.name) {
+      await this.assertNameFree(
+        termination_reasons,
+        dto.name,
+        user.companyId,
+        'Termination reason',
+        id,
       );
     }
 
@@ -195,35 +280,35 @@ export class OffboardingConfigService {
       .where(eq(termination_reasons.id, id))
       .returning();
 
-    // Log the update in the audit service
     await this.auditService.logAction({
       action: 'update',
       entity: 'termination_reason',
       entityId: id,
       userId: user.id,
-      details: 'Updated termination reason: ' + name,
-      changes: { name },
+      details: 'Updated termination reason: ' + dto.name,
+      changes: { name: dto.name },
     });
 
     return updated;
   }
 
   async deleteReason(id: string, user: User) {
-    const exists = await this.db.query.termination_reasons.findFirst({
-      where: (r, { eq }) => eq(r.id, id),
-    });
-
-    if (!exists) {
-      throw new BadRequestException(
-        `Termination reason with ID ${id} does not exist.`,
-      );
-    }
+    await this.assertOwn(
+      termination_reasons,
+      id,
+      user.companyId,
+      'termination reason',
+    );
+    await this.assertUnused(
+      termination_sessions.terminationReason,
+      id,
+      'termination reason',
+    );
 
     await this.db
       .delete(termination_reasons)
       .where(eq(termination_reasons.id, id));
 
-    // Log the deletion in the audit service
     await this.auditService.logAction({
       action: 'delete',
       entity: 'termination_reason',
@@ -237,35 +322,37 @@ export class OffboardingConfigService {
   // ----------- CHECKLIST ITEMS ---------------
   async createChecklistItem(user: User, dto: OffboardingChecklistItemDto) {
     const { companyId, id: userId } = user;
+    await this.assertNameFree(
+      termination_checklist_items,
+      dto.name,
+      companyId,
+      'Checklist item',
+    );
 
-    const exists = await this.db.query.termination_checklist_items.findFirst({
-      where: (i, { eq }) => eq(i.name, dto.name),
-    });
-
-    if (exists) {
-      throw new BadRequestException(
-        `Checklist item "${dto.name}" already exists.`,
-      );
-    }
-
-    // Get the current highest order for this company
+    // Company items go after the defaults and its own earlier ones.
     const [last] = await this.db
       .select({ order: termination_checklist_items.order })
       .from(termination_checklist_items)
-      .where(eq(termination_checklist_items.companyId, companyId))
+      .where(
+        or(
+          eq(termination_checklist_items.companyId, companyId),
+          eq(termination_checklist_items.isGlobal, true),
+        ),
+      )
       .orderBy(desc(termination_checklist_items.order))
       .limit(1);
-
-    const nextOrder = (last?.order ?? 0) + 1;
 
     const [item] = await this.db
       .insert(termination_checklist_items)
       .values({
-        ...dto,
+        name: dto.name.trim(),
+        description: dto.description ?? null,
+        assignee: dto.assignee ?? 'hr',
+        dueOffsetDays: dto.dueOffsetDays ?? null,
         companyId,
         isGlobal: false,
         isAssetReturnStep: dto.isAssetReturnStep ?? false,
-        order: nextOrder,
+        order: (last?.order ?? 0) + 1,
         createdAt: new Date(),
       })
       .returning();
@@ -287,21 +374,26 @@ export class OffboardingConfigService {
     data: OffboardingChecklistItemDto,
     user: User,
   ) {
-    const exists = await this.db.query.termination_checklist_items.findFirst({
-      where: (i, { eq }) => eq(i.id, id),
-    });
-
-    if (!exists) {
-      throw new BadRequestException(
-        `Checklist item with ID ${id} does not exist.`,
-      );
-    }
+    await this.assertOwn(
+      termination_checklist_items,
+      id,
+      user.companyId,
+      'checklist item',
+    );
+    await this.assertNameFree(
+      termination_checklist_items,
+      data.name,
+      user.companyId,
+      'Checklist item',
+      id,
+    );
 
     const updateData = {
-      name: data.name,
+      name: data.name.trim(),
       description: data.description ?? null,
       isAssetReturnStep: data.isAssetReturnStep ?? false,
       assignee: data.assignee ?? 'hr',
+      dueOffsetDays: data.dueOffsetDays ?? null,
     };
 
     const [updated] = await this.db
@@ -323,21 +415,18 @@ export class OffboardingConfigService {
   }
 
   async deleteChecklistItem(id: string, user: User) {
-    const exists = await this.db.query.termination_checklist_items.findFirst({
-      where: (i, { eq }) => eq(i.id, id),
-    });
+    await this.assertOwn(
+      termination_checklist_items,
+      id,
+      user.companyId,
+      'checklist item',
+    );
 
-    if (!exists) {
-      throw new BadRequestException(
-        `Checklist item with ID ${id} does not exist.`,
-      );
-    }
-
+    // Offboardings keep their own copies, so this doesn't touch them.
     await this.db
       .delete(termination_checklist_items)
       .where(eq(termination_checklist_items.id, id));
 
-    // Log the deletion in the audit service
     await this.auditService.logAction({
       action: 'delete',
       entity: 'termination_checklist_item',

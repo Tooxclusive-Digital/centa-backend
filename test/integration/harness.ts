@@ -100,13 +100,20 @@ export async function startApp() {
       token,
       body,
       form,
-    }: { token?: string; body?: unknown; form?: FormData } = {},
+      headers,
+    }: {
+      token?: string;
+      body?: unknown;
+      form?: FormData;
+      headers?: Record<string, string>;
+    } = {},
   ) {
     const res = await fetch(`${base}${path}`, {
       method,
       headers: {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...headers,
       },
       body: form ?? (body !== undefined ? JSON.stringify(body) : undefined),
     });

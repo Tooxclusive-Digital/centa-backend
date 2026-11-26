@@ -4,6 +4,7 @@ import {
   Inject,
   BadRequestException,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { UserService } from './user.service';
 import * as bcrypt from 'bcryptjs';
@@ -12,7 +13,8 @@ import { LoginDto } from '../dto';
 import type { db } from 'src/drizzle/types/drizzle';
 import { companyRoles, users } from '../schema';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+import { isLeaver } from 'src/modules/core/employees/employment-status';
 import { Response } from 'express';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { JwtType } from '../types/user.type';
@@ -359,7 +361,26 @@ export class AuthService {
     return Number(this.configService.get('JWT_EXPIRATION'));
   }
 
+  /** A leaver's refresh token stops working along with their access. */
+  private async assertStillEmployed(email: string) {
+    const [row] = await this.db
+      .select({ status: employees.employmentStatus })
+      .from(users)
+      .innerJoin(
+        employees,
+        and(
+          eq(employees.userId, users.id),
+          eq(employees.companyId, users.companyId),
+        ),
+      )
+      .where(eq(users.email, email));
+    if (row && isLeaver(row.status)) {
+      throw new UnauthorizedException('Your access ended when you left.');
+    }
+  }
+
   async refreshToken(user: JwtType) {
+    await this.assertStillEmployed(user.email);
     const payload = {
       email: user.email,
       sub: user.sub,
@@ -376,6 +397,7 @@ export class AuthService {
   }
 
   async rotateRefreshToken(user: JwtType) {
+    await this.assertStillEmployed(user.email);
     const payload = {
       email: user.email,
       sub: user.sub,

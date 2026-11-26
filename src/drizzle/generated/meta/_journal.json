@@ -225,6 +225,13 @@
       "when": 1795633559861,
       "tag": "0031_performance_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795695612476,
+      "tag": "0032_offboarding_lifecycle",
+      "breakpoints": true
     }
   ]
 }

@@ -21,6 +21,9 @@ export const termination_checklist_items = pgTable(
     isGlobal: boolean('is_global').default(false),
     // hr | manager
     assignee: varchar('assignee', { length: 20 }).notNull().default('hr'),
+    // When it's due, in days from the leaver's last day: -3 is three days
+    // before, 1 the day after. Empty means on the last day.
+    dueOffsetDays: integer('due_offset_days'),
     companyId: uuid('company_id').references(() => companies.id, {
       onDelete: 'cascade',
     }),

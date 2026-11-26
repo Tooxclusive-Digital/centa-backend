@@ -8,9 +8,11 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { companyRoles, users } from '../schema';
+import { employees } from 'src/drizzle/schema';
+import { isLeaver } from 'src/modules/core/employees/employment-status';
 import { PermissionsService } from '../permissions/permissions.service';
 
 @Injectable()
@@ -62,15 +64,29 @@ export class PrimaryGuard implements CanActivate {
         lastName: users.lastName,
         companyId: users.companyId,
         roleId: companyRoles.id,
+        employmentStatus: employees.employmentStatus,
       })
       .from(users)
       .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
+      .leftJoin(
+        employees,
+        and(
+          eq(employees.userId, users.id),
+          eq(employees.companyId, users.companyId),
+        ),
+      )
       .where(eq(users.email, payload.email)); // Filtering by email as provided in payload
 
-    const user = usersArray[0];
+    const found = usersArray[0];
 
-    if (!user) {
-      return new UnauthorizedException('Invalid token or user does not exist');
+    // Thrown, not returned: a returned error counted as a signed-in user.
+    if (!found) {
+      throw new UnauthorizedException('Invalid token or user does not exist');
+    }
+    // Leavers lose access the day after their last day, even mid-session.
+    const { employmentStatus, ...user } = found;
+    if (isLeaver(employmentStatus)) {
+      throw new UnauthorizedException('Your access ended when you left.');
     }
 
     // The role is the user's own, so its company is theirs.

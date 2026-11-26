@@ -11,6 +11,7 @@ import {
   Res,
   UseGuards,
   SetMetadata,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import { OffboardingService } from './offboarding.service';
@@ -21,6 +22,10 @@ import type { User } from 'src/common/types/user.type';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { CreateOffboardingBeginDto } from './dto/create-offboarding.dto';
 import { AddOffboardingDetailsDto } from './dto/add-offboarding-details.dto';
+import {
+  AddOffboardingTaskDto,
+  SetOffboardingTaskDto,
+} from './dto/offboarding-checklist.dto';
 import {
   OffboardingExportService,
   RECORD_SECTIONS,
@@ -90,7 +95,7 @@ export class OffboardingController extends BaseController {
 
   @Post(':sessionId/details')
   addDetails(
-    @Param('sessionId') sessionId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
     @Body() dto: AddOffboardingDetailsDto,
     @CurrentUser() user: User,
   ) {
@@ -98,14 +103,29 @@ export class OffboardingController extends BaseController {
   }
 
   @Post(':sessionId/cancel')
-  cancel(@Param('sessionId') sessionId: string, @CurrentUser() user: User) {
+  cancel(
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+    @CurrentUser() user: User,
+  ) {
     return this.offboardingService.cancel(sessionId, user);
+  }
+
+  /** The person's open offboarding, or null: their profile links to it. */
+  @Get('employee/:employeeId/current')
+  findOpenForEmployee(
+    @CurrentUser() user: User,
+    @Param('employeeId', ParseUUIDPipe) employeeId: string,
+  ) {
+    return this.offboardingService.findOpenForEmployee(
+      employeeId,
+      user.companyId,
+    );
   }
 
   @Get('employee/:employeeId')
   findByEmployeeId(
     @CurrentUser() user: User,
-    @Param('employeeId') employeeId: string,
+    @Param('employeeId', ParseUUIDPipe) employeeId: string,
   ) {
     return this.offboardingService.findByEmployeeId(employeeId, user.companyId);
   }
@@ -116,29 +136,57 @@ export class OffboardingController extends BaseController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string, @CurrentUser() user: User) {
+  findOne(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
     return this.offboardingService.findOne(id, user.companyId);
-  }
-
-  @Patch(':id')
-  update(
-    @Param('id') id: string,
-    @Body() updateOffboardingDto: UpdateOffboardingDto,
-    @CurrentUser() user: User,
-  ) {
-    return this.offboardingService.update(id, updateOffboardingDto, user);
   }
 
   @Patch('update-checklist')
   updateChecklist(
-    @Body('checklistItemId') checklistItemId: string,
+    @Body('checklistItemId', ParseUUIDPipe) checklistItemId: string,
     @CurrentUser() user: User,
   ) {
     return this.offboardingService.updateChecklist(checklistItemId, user);
   }
 
+  /** Ticks or unticks one task. */
+  @Patch('checklist/:itemId')
+  setTask(
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body() dto: SetOffboardingTaskDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.offboardingService.setTask(itemId, dto.completed, user);
+  }
+
+  @Post(':id/checklist')
+  addTask(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AddOffboardingTaskDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.offboardingService.addTask(id, dto, user);
+  }
+
+  @Delete(':id/checklist/:itemId')
+  removeTask(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.offboardingService.removeTask(id, itemId, user);
+  }
+
+  @Patch(':id')
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateOffboardingDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.offboardingService.update(id, dto, user);
+  }
+
   @Delete(':id')
-  remove(@Param('id') id: string, @CurrentUser() user: User) {
+  remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
     return this.offboardingService.remove(id, user);
   }
 }

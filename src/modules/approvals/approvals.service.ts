@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, gte, isNull, lte, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNull, lte, or, inArray } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import { CacheService } from 'src/common/cache/cache.service';
@@ -37,6 +37,7 @@ import {
   PendingApprovalsService,
   type PendingApproval,
 } from './pending-approvals.service';
+import { AT_WORK_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -328,7 +329,7 @@ export class ApprovalsService {
         and(
           eq(employees.id, dto.delegateEmployeeId),
           eq(employees.companyId, user.companyId),
-          eq(employees.employmentStatus, 'active'),
+          inArray(employees.employmentStatus, [...AT_WORK_EMPLOYMENT_STATUSES]),
         ),
       )
       .limit(1)

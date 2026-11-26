@@ -12,6 +12,7 @@ import {
   max,
   min,
   asc,
+  inArray,
 } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
@@ -26,6 +27,7 @@ import {
   salaryAdvance,
 } from '../salary-advance/schema/salary-advance.schema';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
+import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 @Injectable()
 export class ReportService {
@@ -447,7 +449,7 @@ export class ReportService {
       .where(
         and(
           eq(employees.companyId, companyId),
-          eq(employees.employmentStatus, 'active'),
+          inArray(employees.employmentStatus, [...CURRENT_EMPLOYMENT_STATUSES]),
         ),
       )
       .execute();
@@ -465,7 +467,7 @@ export class ReportService {
       .where(
         and(
           eq(employees.companyId, companyId),
-          eq(employees.employmentStatus, 'active'),
+          inArray(employees.employmentStatus, [...CURRENT_EMPLOYMENT_STATUSES]),
         ),
       )
       .execute();

@@ -23,6 +23,7 @@ import { UpdateEmployeeShiftDto } from './dto/update-employee-shift.dto';
 import { CacheService } from 'src/common/cache/cache.service';
 import { eachDayOfInterval, format } from 'date-fns';
 import { anyOf } from 'src/common/sql-any-of';
+import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 type ShiftRow = typeof shifts.$inferSelect;
 
@@ -768,7 +769,9 @@ export class EmployeeShiftsService {
           .where(
             and(
               eq(employees.companyId, companyId),
-              eq(employees.employmentStatus, 'active'),
+              inArray(employees.employmentStatus, [
+                ...CURRENT_EMPLOYMENT_STATUSES,
+              ]),
             ),
           )
           .execute();

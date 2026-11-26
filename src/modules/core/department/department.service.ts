@@ -19,6 +19,7 @@ import { validate } from 'class-validator';
 import { CacheService } from 'src/common/cache/cache.service';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
 import { costCenters, departments, employees, users } from 'src/drizzle/schema';
+import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 type DeptWithRelations = {
   id: string;
@@ -227,7 +228,9 @@ export class DepartmentService extends BaseCrudService<
                 employees.departmentId,
                 allDepartments.map((d) => d.id),
               ),
-              eq(employees.employmentStatus, 'active'), // ✅ only active employees
+              inArray(employees.employmentStatus, [
+                ...CURRENT_EMPLOYMENT_STATUSES,
+              ]),
             ),
           )
           .execute();

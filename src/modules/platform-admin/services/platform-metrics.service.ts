@@ -318,7 +318,7 @@ export class PlatformMetricsService {
           null::int                                as age_days
         from companies c
         join employees e
-          on e.company_id = c.id and e.employment_status = 'active'
+          on e.company_id = c.id and e.employment_status in ('active', 'probation', 'on_leave')
         where not exists (
           select 1 from payroll p
           where p.company_id = c.id and p.payroll_month = (select m from prev_month)

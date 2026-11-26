@@ -39,6 +39,7 @@ import { expenses } from 'src/modules/expenses/schema/expense.schema';
 import { PayrollApprovalEmailService } from 'src/modules/notification/services/payroll-approval.service';
 import { ConfigService } from '@nestjs/config';
 import { HotQueries } from 'src/drizzle/hot-queries';
+import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 // ===== Constants =====
 const D_ZERO = new Decimal(0);
@@ -648,13 +649,16 @@ export class RunService {
       .where(and(...baseConditions))
       .execute();
 
-    const employeesList = allEmployees.filter(
-      (e) => e.employmentStatus === 'active',
+    // Everyone still employed is paid, including people on probation or leave.
+    const employeesList = allEmployees.filter((e) =>
+      (CURRENT_EMPLOYMENT_STATUSES as readonly string[]).includes(
+        e.employmentStatus,
+      ),
     );
 
     if (employeesList.length === 0) {
       throw new BadRequestException(
-        `No active employees found for company ${companyId}${groupId ? ` in group ${groupId}` : ''}`,
+        `No current employees found for company ${companyId}${groupId ? ` in group ${groupId}` : ''}`,
       );
     }
 

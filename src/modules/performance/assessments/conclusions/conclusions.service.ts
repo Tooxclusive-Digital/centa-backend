@@ -12,10 +12,19 @@ import { CreateConclusionDto } from './dto/create-conclusion.dto';
 import { UpdateConclusionDto } from './dto/update-conclusion.dto';
 import { assessmentConclusions } from '../schema/performance-assessment-conclusions.schema';
 import { performanceAssessments } from '../schema/performance-assessments.schema';
-import { companyRoles, users } from 'src/drizzle/schema';
+import {
+  companyRoles,
+  employees,
+  performanceReviewTemplates,
+  users,
+} from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
 import type { User } from 'src/common/types/user.type';
 import { TaskGradingService } from '../task-grading.service';
+import {
+  requiredQuestionsMessage,
+  unansweredRequiredQuestions,
+} from '../required-questions';
 
 // `approved` now means completed. `pending_hr` and `needs_changes` only exist on
 // reviews from before the HR step was dropped; they can still be completed.
@@ -150,6 +159,15 @@ export class AssessmentConclusionsService {
       );
     }
 
+    const missing = await unansweredRequiredQuestions(
+      this.db,
+      assessmentId,
+      assessment.templateId,
+    );
+    if (missing.length) {
+      throw new BadRequestException(requiredQuestionsMessage(missing));
+    }
+
     // The ratings can have moved since the draft, so check against them now.
     const suggested = await this.grading.suggestedFor(
       assessmentId,
@@ -191,6 +209,78 @@ export class AssessmentConclusionsService {
   }
 
   /**
+   * The employee and the reviewer each sign the final report, when its
+   * template has Require Signature on. Signing waits until the review is
+   * complete, and each person signs once.
+   */
+  async sign(assessmentId: string, user: User) {
+    const assessment = await this.getAssessmentOrThrow(
+      assessmentId,
+      user.companyId,
+    );
+    const conclusion = await this.getConclusionOrThrow(assessmentId);
+    if (!(await this.requiresSignature(assessment.templateId))) {
+      throw new BadRequestException('This review doesn’t need signing.');
+    }
+    if (conclusion.reviewStatus !== 'approved') {
+      throw new BadRequestException(
+        'You can sign once the review is complete.',
+      );
+    }
+
+    const [me] = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.userId, user.id),
+          eq(employees.companyId, user.companyId),
+        ),
+      )
+      .limit(1);
+    const isReviewer = assessment.reviewerId === user.id;
+    const isEmployee = Boolean(me && me.id === assessment.revieweeId);
+    if (!isReviewer && !isEmployee) {
+      throw new ForbiddenException(
+        'Only the employee and their reviewer sign this review.',
+      );
+    }
+
+    const now = new Date();
+    const changes: Record<string, unknown> = {};
+    if (isEmployee && !conclusion.employeeSignedAt) {
+      changes.employeeSignedAt = now;
+      changes.employeeSignedBy = user.id;
+    }
+    if (isReviewer && !conclusion.reviewerSignedAt) {
+      changes.reviewerSignedAt = now;
+      changes.reviewerSignedBy = user.id;
+    }
+    if (!Object.keys(changes).length) {
+      throw new BadRequestException('You’ve already signed this review.');
+    }
+
+    const [signed] = await this.db
+      .update(assessmentConclusions)
+      .set({ ...changes, updatedAt: now } as any)
+      .where(eq(assessmentConclusions.assessmentId, assessmentId))
+      .returning();
+
+    await this.invalidate(assessment.companyId);
+    return { ...signed, requireSignature: true };
+  }
+
+  private async requiresSignature(templateId: string | null | undefined) {
+    if (!templateId) return false;
+    const [template] = await this.db
+      .select({ requireSignature: performanceReviewTemplates.requireSignature })
+      .from(performanceReviewTemplates)
+      .where(eq(performanceReviewTemplates.id, templateId))
+      .limit(1);
+    return Boolean(template?.requireSignature);
+  }
+
+  /**
    * The reviewer can write until the review is complete. HR can only finish
    * reviews that were left waiting for them under the old HR step.
    */
@@ -229,7 +319,11 @@ export class AssessmentConclusionsService {
           .limit(1);
 
         if (!conclusion) throw new NotFoundException('Conclusion not found');
-        return conclusion;
+        // Tells the report whether it needs signing.
+        return {
+          ...conclusion,
+          requireSignature: await this.requiresSignature(assessment.templateId),
+        };
       },
     );
   }

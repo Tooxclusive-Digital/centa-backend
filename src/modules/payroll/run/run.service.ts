@@ -13,7 +13,7 @@ import {
   employees,
   users,
 } from 'src/drizzle/schema';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { DRIZZLE, HOT_QUERIES } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
@@ -34,35 +34,18 @@ import { countWorkingDays } from 'src/utils/workingDays.utils';
 import { SalaryAdvanceService } from '../salary-advance/salary-advance.service';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
 import Decimal from 'decimal.js';
+import { annualPaye } from './paye';
 import { salaryAdvance } from '../salary-advance/schema/salary-advance.schema';
 import { expenses } from 'src/modules/expenses/schema/expense.schema';
 import { PayrollApprovalEmailService } from 'src/modules/notification/services/payroll-approval.service';
 import { ConfigService } from '@nestjs/config';
 import { HotQueries } from 'src/drizzle/hot-queries';
-import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
+import {
+  CURRENT_EMPLOYMENT_STATUSES,
+  LEAVER_EMPLOYMENT_STATUSES,
+} from 'src/modules/core/employees/employment-status';
 
 // ===== Constants =====
-const D_ZERO = new Decimal(0);
-const D_RENT_RELIEF = new Decimal(200_000);
-
-const D_RATE_000 = new Decimal(0);
-const D_RATE_015 = new Decimal(0.15);
-const D_RATE_018 = new Decimal(0.18);
-const D_RATE_021 = new Decimal(0.21);
-const D_RATE_023 = new Decimal(0.23);
-const D_RATE_025 = new Decimal(0.25);
-
-// New PAYE brackets (cumulative limits)
-const BRACKETS = [
-  { limit: new Decimal(800_000), rate: D_RATE_000 },
-  { limit: new Decimal(2_200_000), rate: D_RATE_015 },
-  { limit: new Decimal(9_000_000), rate: D_RATE_018 },
-  { limit: new Decimal(13_000_000), rate: D_RATE_021 },
-  { limit: new Decimal(25_000_000), rate: D_RATE_023 },
-  { limit: new Decimal(50_000_000), rate: D_RATE_025 },
-  { limit: new Decimal(Infinity), rate: D_RATE_025 },
-] as const;
-
 const D_HUNDRED = new Decimal(100);
 
 const toDec = (v: Decimal.Value): Decimal =>
@@ -94,44 +77,20 @@ export class RunService {
     private readonly configService: ConfigService,
   ) {}
 
-  // ===== Updated calculator =====
+  /** A year's PAYE under the Nigeria Tax Act 2025; see ./paye.ts. */
   private calculatePAYE(
     annualSalary: Decimal.Value,
     pensionDeduction: Decimal.Value,
     nhfDeduction: Decimal.Value,
+    annualRent: Decimal.Value | null | undefined,
   ): { paye: Decimal; taxableIncome: Decimal } {
-    const annual = new Decimal(annualSalary);
-    const pension = new Decimal(pensionDeduction).mul(12);
-    const nhf = new Decimal(nhfDeduction).mul(12);
-
-    // Gross after statutory deductions (as you already do)
-    const redefinedAnnualSalary = annual.minus(pension).minus(nhf);
-
-    // Reform: CRA expunged; rent relief only ₦200,000
-    const taxableIncome = Decimal.max(
-      redefinedAnnualSalary.minus(D_RENT_RELIEF),
-      D_ZERO,
-    );
-
-    let paye = D_ZERO;
-    let remaining = taxableIncome;
-    let previousLimit = D_ZERO;
-
-    for (let i = 0; i < BRACKETS.length && remaining.gt(D_ZERO); i++) {
-      const { limit, rate } = BRACKETS[i];
-      const span = limit.minus(previousLimit);
-      const range = remaining.lt(span) ? remaining : span;
-      if (range.lte(D_ZERO)) break;
-
-      paye = paye.plus(range.mul(rate));
-      remaining = remaining.minus(range);
-      previousLimit = limit;
-    }
-
-    return {
-      paye: paye.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
-      taxableIncome: taxableIncome.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
-    };
+    const { paye, taxableIncome } = annualPaye({
+      annualGross: annualSalary,
+      annualPension: new Decimal(pensionDeduction).mul(12),
+      annualNhf: new Decimal(nhfDeduction).mul(12),
+      annualRent,
+    });
+    return { paye, taxableIncome };
   }
 
   private percentOf(base: Decimal.Value, pct: Decimal.Value): Decimal {
@@ -413,6 +372,7 @@ export class RunService {
         annualizedGross,
         employeePensionContribution,
         nhfContribution,
+        employee.annualRent,
       );
 
       monthlyPAYE = toDec(paye)
@@ -1089,6 +1049,66 @@ export class RunService {
     };
   }
 
+  /**
+   * Emails everyone who approves at a step: each current user with the
+   * step's role. A failed email doesn't stop the others or the approval.
+   */
+  private async emailStepApprovers(
+    companyId: string,
+    runId: string,
+    role: string,
+    payrollDate: string,
+  ) {
+    const approvers = await this.db
+      .select({
+        email: users.email,
+        name: sql<string>`CONCAT(${users.firstName}, ' ', ${users.lastName})`,
+        companyName: companies.name,
+      })
+      .from(users)
+      .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
+      .innerJoin(companies, eq(users.companyId, companies.id))
+      .leftJoin(employees, eq(employees.userId, users.id))
+      .where(
+        and(
+          eq(users.companyId, companyId),
+          eq(
+            companyRoles.name,
+            role as (typeof companyRoles.$inferSelect)['name'],
+          ),
+          // People who've left don't approve.
+          or(
+            isNull(employees.id),
+            notInArray(employees.employmentStatus, [
+              ...LEAVER_EMPLOYMENT_STATUSES,
+            ]),
+          ),
+        ),
+      )
+      .execute();
+
+    const url = `${this.configService.get('CLIENT_DASHBOARD_URL')}/payroll/payroll-approval/${runId}`;
+    const parsed = new Date(payrollDate);
+    const month = Number.isNaN(parsed.getTime())
+      ? payrollDate
+      : format(parsed, 'MMMM yyyy');
+
+    for (const approver of approvers) {
+      try {
+        await this.payrollApprovalEmailService.sendApprovalEmail(
+          approver.email,
+          approver.name,
+          url,
+          month,
+          approver.companyName,
+        );
+      } catch {
+        // Logged by the email service; carry on with the rest.
+      }
+    }
+    return approvers.length;
+  }
+
   async sendForApproval(runId: string, actorId: string, remarks?: string) {
     // 1) make sure that run exists
     const existing = await this.db
@@ -1149,57 +1169,29 @@ export class RunService {
         existing[0].companyId,
       );
 
-    // 4) Determine approvers
-    let approverList: string[] = [];
-    let approverRole: string | null = null;
+    // 4) Email everyone who approves first: the first pending step's role.
+    const steps = existing[0].workflowId
+      ? await this.db
+          .select({ role: approvalSteps.role, status: approvalSteps.status })
+          .from(approvalSteps)
+          .where(eq(approvalSteps.workflowId, existing[0].workflowId))
+          .orderBy(approvalSteps.sequence)
+          .execute()
+      : [];
+    const firstRole =
+      steps.find((step) => step.status === 'pending')?.role ??
+      (payrollSettings.multi_level_approval
+        ? payrollSettings.approver_chain?.slice().reverse()[0]
+        : payrollSettings.approver);
 
-    if (payrollSettings.multi_level_approval) {
-      // Single approver mode
-      approverList = payrollSettings.approver_chain?.slice().reverse() || [];
-      approverRole = approverList[0];
-    } else {
-      // Multi-step approval
-      approverRole = payrollSettings.approver;
-    }
-
-    // 5) Fetch approvers
-    const [currentUserForApproval] = await this.db
-      .select({
-        id: users.id,
-        role: companyRoles.name,
-        email: users.email,
-        name: sql<string>`CONCAT(${users.firstName}, ' ', ${users.lastName})`,
-        companyName: companies.name,
-      })
-      .from(users)
-      .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
-      .innerJoin(companies, eq(users.companyId, companies.id))
-      .where(
-        and(
-          eq(users.companyId, existing[0].companyId),
-          eq(
-            companyRoles.name,
-            approverRole as
-              | 'super_admin'
-              | 'admin'
-              | 'hr_manager'
-              | 'hr_assistant'
-              | 'recruiter'
-              | 'payroll_specialist',
-          ),
-        ),
+    if (firstRole) {
+      await this.emailStepApprovers(
+        existing[0].companyId,
+        runId,
+        firstRole,
+        existing[0].payrollDate,
       );
-
-    const url = `${this.configService.get('CLIENT_DASHBOARD_URL')}/payroll/payroll-approval/${runId}`;
-
-    // 6) Send notifications to approvers
-    await this.payrollApprovalEmailService.sendApprovalEmail(
-      currentUserForApproval.email,
-      currentUserForApproval.name,
-      url,
-      existing[0].payrollDate,
-      currentUserForApproval.companyName,
-    );
+    }
 
     return { updatedCount: numUpdatedRows };
   }
@@ -1211,6 +1203,7 @@ export class RunService {
         workflowId: payroll.workflowId,
         approvalStatus: payroll.approvalStatus,
         approvalDate: payroll.approvalDate,
+        payrollDate: payroll.payrollDate,
       })
       .from(payroll)
       .where(eq(payroll.payrollRunId, runId))
@@ -1303,6 +1296,19 @@ export class RunService {
         user.companyId,
         result[0].payrollMonth,
       );
+    } else {
+      // Tell whoever approves next that it's their turn.
+      const next = steps.find(
+        (step) => step.id !== currentStep.id && step.status === 'pending',
+      );
+      if (next) {
+        await this.emailStepApprovers(
+          user.companyId,
+          runId,
+          next.role,
+          payrollRow.payrollDate,
+        );
+      }
     }
 
     return 'Payroll run approved successfully';

@@ -5,7 +5,8 @@ import {
   attendanceRecords,
   companyLocations,
 } from 'src/drizzle/schema';
-import { eq, and, gte, lte } from 'drizzle-orm';
+import { eq, and, gte, lte, or, isNull } from 'drizzle-orm';
+import { holidays } from 'src/modules/leave/schema/holidays.schema';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
@@ -39,7 +40,7 @@ type DayStatus =
  * Part of every cache key for results the attendance rules shape. Change it
  * when those rules change, so results cached under the old rules are ignored.
  */
-const RULES = 'rules:rota-v1';
+const RULES = 'rules:rota-v2';
 @Injectable()
 export class ClockInOutService {
   constructor(
@@ -96,6 +97,29 @@ export class ClockInOutService {
     const startOfDayUtc = fromZonedTime(`${localDate}T00:00:00.000`, tz);
     const endOfDayUtc = fromZonedTime(`${localDate}T23:59:59.999`, tz);
     return { localDate, startOfDayUtc, endOfDayUtc };
+  }
+
+  /** Settings are stored as JSON, but older rows can hold "true" or "false". */
+  private isOn(value: unknown) {
+    return value === true || value === 'true';
+  }
+
+  /** A public holiday for the company, unless it's been made a working day. */
+  private async isPublicHoliday(companyId: string, dayKey: string) {
+    const [row] = await this.db
+      .select({ id: holidays.id })
+      .from(holidays)
+      .where(
+        and(
+          or(eq(holidays.companyId, companyId), isNull(holidays.companyId)),
+          eq(holidays.date, dayKey),
+          eq(holidays.type, 'Public Holiday'),
+          eq(holidays.isWorkingDayOverride, false),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return Boolean(row);
   }
 
   /** per-request memo for settings (avoid multiple reads in same request) */
@@ -240,11 +264,19 @@ export class ClockInOutService {
     if (existing)
       throw new BadRequestException('You have already clocked in today.');
 
-    await this.checkLocation(dto.latitude, dto.longitude, employee);
-
     const settings = await this.getSettings(user.companyId);
     const useShifts = settings['use_shifts'] ?? false;
     const forceClockIn = dto.forceClockIn ?? false;
+
+    if (
+      this.isOn(settings['block_on_holiday']) &&
+      !forceClockIn &&
+      (await this.isPublicHoliday(user.companyId, localDate))
+    ) {
+      throw new BadRequestException('You cannot clock in on a public holiday.');
+    }
+
+    await this.checkLocation(dto.latitude, dto.longitude, employee);
 
     if (useShifts) {
       const shift = await this.employeeShiftsService.getActiveShiftForEmployee(
@@ -277,10 +309,8 @@ export class ClockInOutService {
       }
     } else {
       const startTime = settings['default_start_time'] ?? '09:00';
-      const earlyWindow = parseInt(
-        settings['early_clockIn_window_minutes'] ?? '15',
-        10,
-      );
+      const window = Number(settings['early_clock_in_window_minutes'] ?? 15);
+      const earlyWindow = Number.isFinite(window) ? window : 15;
       const earliest = new Date(
         fromZonedTime(`${localDate}T${startTime}:00`, tz).getTime() -
           earlyWindow * 60000,
@@ -371,8 +401,14 @@ export class ClockInOutService {
           isLateArrival = true;
         if (now.getTime() < shiftEndUtc.getTime()) isEarlyDeparture = true;
         if (now.getTime() > shiftEndUtc.getTime()) {
-          overtimeMinutes = Math.floor(
-            (now.getTime() - shiftEndUtc.getTime()) / 60000,
+          // Time after the shift only counts up to its late clock-out
+          // allowance, and not at all when late clock-out is off.
+          const allowance = shift.allowLateClockOut
+            ? Math.max(shift.lateClockOutMinutes ?? 0, 0)
+            : 0;
+          overtimeMinutes = Math.min(
+            Math.floor((now.getTime() - shiftEndUtc.getTime()) / 60000),
+            allowance,
           );
         }
       }
@@ -394,6 +430,17 @@ export class ClockInOutService {
       }
     }
 
+    // With half days allowed, leaving early after at least the half-day
+    // length counts as a half day rather than an early departure.
+    const halfDayHours = Number(s['half_day_duration'] ?? 4);
+    const isHalfDay =
+      this.isOn(s['allow_half_day']) &&
+      isEarlyDeparture &&
+      Number.isFinite(halfDayHours) &&
+      halfDayHours > 0 &&
+      workDurationMinutes >= halfDayHours * 60;
+    if (isHalfDay) isEarlyDeparture = false;
+
     await this.db
       .update(attendanceRecords)
       .set({
@@ -402,6 +449,7 @@ export class ClockInOutService {
         overtimeMinutes: overtimeMinutes ?? 0,
         isLateArrival,
         isEarlyDeparture,
+        isHalfDay,
         updatedAt: now,
       })
       .where(eq(attendanceRecords.id, attendance.id))
@@ -552,6 +600,7 @@ export class ClockInOutService {
     overtimeMinutes: number;
     isLateArrival: boolean;
     isEarlyDeparture: boolean;
+    isHalfDay: boolean;
   }> {
     const target = new Date(date).toISOString().split('T')[0];
     const startOfDay = new Date(`${target}T00:00:00.000Z`);
@@ -591,6 +640,7 @@ export class ClockInOutService {
             overtimeMinutes: 0,
             isLateArrival: false,
             isEarlyDeparture: false,
+            isHalfDay: false,
           };
         }
 
@@ -623,9 +673,11 @@ export class ClockInOutService {
 
         const diffLate = (checkIn.getTime() - shiftStart.getTime()) / 60000;
         const isLateArrival = diffLate > tolerance;
-        const isEarlyDeparture = checkOut
-          ? checkOut.getTime() < shiftEnd.getTime()
-          : false;
+        const isHalfDay = Boolean(rec.isHalfDay);
+        const isEarlyDeparture =
+          checkOut && !isHalfDay
+            ? checkOut.getTime() < shiftEnd.getTime()
+            : false;
 
         return {
           date: target,
@@ -636,6 +688,7 @@ export class ClockInOutService {
           overtimeMinutes: rec.overtimeMinutes ?? 0,
           isLateArrival,
           isEarlyDeparture,
+          isHalfDay,
         };
       },
     );

@@ -28,6 +28,9 @@ export const employeeCompensations = pgTable(
 
     applyNHf: boolean('apply_nhf').notNull().default(false),
 
+    // Rent paid in a year, in naira, for PAYE rent relief (20%, up to ₦500k).
+    annualRent: bigint('annual_rent', { mode: 'number' }).notNull().default(0),
+
     createdAt: timestamp('created_at').notNull().defaultNow(),
     updatedAt: timestamp('updated_at').notNull().defaultNow(),
   },

@@ -64,12 +64,13 @@ export class AssessmentsController extends BaseController {
       user.companyId,
       filters,
     );
-    return this.scope.filter(
+    const inLine = await this.scope.filter(
       user,
       'performance',
       rows,
       (row) => row.revieweeId,
     );
+    return this.assessmentsService.filterRestricted(user, inLine);
   }
 
   @Get('counts')
@@ -86,6 +87,7 @@ export class AssessmentsController extends BaseController {
     // The reviewer always sees it; otherwise the reviewee must be in your line.
     if (assessment.reviewerId !== user.id) {
       await this.scope.assertCanSee(user, 'performance', assessment.revieweeId);
+      await this.assessmentsService.assertRestrictedAccess(user, assessment);
     }
     return {
       ...assessment,
@@ -93,6 +95,8 @@ export class AssessmentsController extends BaseController {
       viewer: {
         isReviewer: assessment.reviewerId === user.id,
         isHr: ['hr_manager', 'admin', 'super_admin'].includes(user.role),
+        isReviewee:
+          (await this.scope.employeeIdOf(user)) === assessment.revieweeId,
       },
     };
   }
@@ -143,7 +147,10 @@ export class AssessmentsController extends BaseController {
     @CurrentUser() user: User,
   ) {
     await this.scope.assertCanSee(user, 'performance', employeeId);
-    return this.assessmentsService.getAssessmentsForEmployee(employeeId);
+    return this.assessmentsService.filterRestricted(
+      user,
+      await this.assessmentsService.getAssessmentsForEmployee(employeeId),
+    );
   }
 
   // Get assessments for manager’s direct reports in a cycle

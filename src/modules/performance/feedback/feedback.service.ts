@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -19,6 +24,13 @@ import {
 } from 'src/drizzle/schema';
 import { feedbackQuestions } from './schema/performance-feedback-questions.schema';
 import { CacheService } from 'src/common/cache/cache.service';
+import { feedbackSettings } from './schema/performance-feedback-settings.schema';
+import { feedbackRules } from './schema/performance-feedback-rules.schema';
+
+/** Roles that can send every kind of feedback, whatever the settings. */
+const FEEDBACK_ADMIN_ROLES = ['super_admin', 'admin', 'hr_manager', 'hr'];
+/** Roles that use the manager rules; everyone else uses the employee rules. */
+const FEEDBACK_MANAGER_ROLES = ['manager', 'team_lead'];
 
 @Injectable()
 export class FeedbackService {
@@ -37,8 +49,116 @@ export class FeedbackService {
     // await this.cache.invalidateTags(this.tags(companyId));
   }
 
+  /**
+   * Feedback follows the company's settings: 360 feedback must be on for the
+   * sender's group, the kind allowed, any same-office or same-department
+   * limit met, and anonymity allowed when it's asked for.
+   */
+  private async assertAllowed(dto: CreateFeedbackDto, user: User) {
+    const [recipient] = await this.db
+      .select({
+        id: employees.id,
+        userId: employees.userId,
+        locationId: employees.locationId,
+        departmentId: employees.departmentId,
+      })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, dto.recipientId),
+          eq(employees.companyId, user.companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!recipient) throw new NotFoundException('Employee not found.');
+
+    const [settings] = await this.db
+      .select()
+      .from(feedbackSettings)
+      .where(eq(feedbackSettings.companyId, user.companyId))
+      .limit(1)
+      .execute();
+    // Companies set up before feedback settings existed keep working.
+    if (!settings) return;
+
+    if (dto.isAnonymous && !settings.allowAnonymous) {
+      throw new BadRequestException(
+        'Anonymous feedback is switched off. Send it with your name instead.',
+      );
+    }
+
+    if (FEEDBACK_ADMIN_ROLES.includes(user.role)) return;
+
+    const group = FEEDBACK_MANAGER_ROLES.includes(user.role)
+      ? 'manager'
+      : 'employee';
+    const groupOn =
+      group === 'manager'
+        ? settings.enableManagerFeedback !== false
+        : settings.enableEmployeeFeedback !== false;
+    if (!groupOn) {
+      throw new ForbiddenException(
+        'Your company has switched 360° feedback off for your role.',
+      );
+    }
+    if (group === 'employee' && dto.type === 'manager_to_employee') {
+      throw new ForbiddenException(
+        'Only managers can give feedback to people they manage.',
+      );
+    }
+
+    const [rule] = await this.db
+      .select()
+      .from(feedbackRules)
+      .where(
+        and(
+          eq(feedbackRules.companyId, user.companyId),
+          eq(feedbackRules.group, group),
+          eq(feedbackRules.type, dto.type),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!rule?.enabled) {
+      throw new ForbiddenException(
+        'Your company doesn’t allow this kind of feedback.',
+      );
+    }
+
+    if (!rule.officeOnly && !rule.departmentOnly) return;
+    const [sender] = await this.db
+      .select({
+        locationId: employees.locationId,
+        departmentId: employees.departmentId,
+      })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.userId, user.id),
+          eq(employees.companyId, user.companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    // Feedback about yourself is never outside your office or department.
+    if (!sender || recipient.userId === user.id) return;
+
+    if (rule.officeOnly && sender.locationId !== recipient.locationId) {
+      throw new BadRequestException(
+        'You can only give this kind of feedback to people in your office.',
+      );
+    }
+    if (rule.departmentOnly && sender.departmentId !== recipient.departmentId) {
+      throw new BadRequestException(
+        'You can only give this kind of feedback to people in your department.',
+      );
+    }
+  }
+
   async create(dto: CreateFeedbackDto, user: User) {
     const { companyId, id: userId } = user;
+    await this.assertAllowed(dto, user);
 
     // Create feedback
     const [newFeedback] = await this.db

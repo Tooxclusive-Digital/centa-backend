@@ -343,6 +343,7 @@ export class AssessmentsService {
         reviewerId: performanceAssessments.reviewerId,
         revieweeId: performanceAssessments.revieweeId,
         status: performanceAssessments.status,
+        templateId: performanceAssessments.templateId,
       })
       .from(performanceAssessments)
       .where(
@@ -361,9 +362,92 @@ export class AssessmentsService {
     if (me === row.revieweeId && row.status !== 'submitted') {
       throw new ForbiddenException('This review isn’t finished yet.');
     }
+    await this.assertRestrictedAccess(user, row);
     // Custom HR roles hold this without being one of the built-in HR roles.
     if (user.permissions?.includes('performance.reviews.manage_all')) return;
     await this.scope.assertCanSee(user, 'performance', row.revieweeId);
+  }
+
+  /** Templates whose reviews only HR and the direct manager may see. */
+  async restrictedTemplateIds(companyId: string): Promise<Set<string>> {
+    const rows = await this.db
+      .select({ id: performanceReviewTemplates.id })
+      .from(performanceReviewTemplates)
+      .where(
+        and(
+          eq(performanceReviewTemplates.companyId, companyId),
+          eq(performanceReviewTemplates.restrictVisibility, true),
+        ),
+      )
+      .execute();
+    return new Set(rows.map((r) => r.id));
+  }
+
+  /**
+   * Restrict Visibility narrows who can see a review to HR, the reviewer,
+   * the person reviewed and their direct manager. Skip-level managers and
+   * anyone else the reporting line would otherwise allow are left out.
+   */
+  async canSeeRestricted(
+    user: User,
+    review: { reviewerId?: string | null; revieweeId: string },
+  ): Promise<boolean> {
+    if (review.reviewerId && review.reviewerId === user.id) return true;
+    if (user.permissions?.includes('performance.reviews.manage_all')) {
+      return true;
+    }
+    const me = await this.scope.employeeIdOf(user);
+    if (me && me === review.revieweeId) return true;
+    return (
+      (await this.scope.lineManagerUserId(
+        user.companyId,
+        review.revieweeId,
+      )) === user.id
+    );
+  }
+
+  /** Stops anyone else reading a review on a restricted template. */
+  async assertRestrictedAccess(
+    user: User,
+    review: {
+      templateId?: string | null;
+      reviewerId?: string | null;
+      revieweeId: string;
+    },
+  ) {
+    if (!review.templateId) return;
+    const restricted = await this.restrictedTemplateIds(user.companyId);
+    if (!restricted.has(review.templateId)) return;
+    if (await this.canSeeRestricted(user, review)) return;
+    throw new ForbiddenException(
+      'Only HR and their direct manager can see this review.',
+    );
+  }
+
+  /** Drops reviews on restricted templates the user may not see. */
+  async filterRestricted<
+    T extends {
+      templateId?: string | null;
+      reviewerId?: string | null;
+      revieweeId: string;
+    },
+  >(user: User, rows: T[]): Promise<T[]> {
+    if (user.permissions?.includes('performance.reviews.manage_all')) {
+      return rows;
+    }
+    const restricted = await this.restrictedTemplateIds(user.companyId);
+    if (!restricted.size) return rows;
+    const visible: T[] = [];
+    for (const row of rows) {
+      if (
+        !row.templateId ||
+        !restricted.has(row.templateId) ||
+        (await this.canSeeRestricted(user, row))
+      ) {
+        visible.push(row);
+      }
+    }
+    return visible;
   }
 
   /** The reviewer starts it, or HR does so on their behalf. Only the reviewer answers. */
@@ -595,6 +679,8 @@ export class AssessmentsService {
         departmentName: a.departmentName,
         jobRoleName: a.jobRoleName,
         revieweeId: a.revieweeId,
+        reviewerId: a.reviewerId,
+        templateId: a.templateId,
         createdAt: a.createdAt,
         submittedAt: a.submittedAt,
         progress: this.calculateProgress(a.status ?? ''),
@@ -781,10 +867,11 @@ export class AssessmentsService {
               questionId: performanceReviewQuestions.id,
               question: performanceReviewQuestions.question,
               type: performanceReviewQuestions.type,
+              options: performanceReviewQuestions.options,
               isGlobal: performanceReviewQuestions.isGlobal,
               response: assessmentResponses.response,
               order: performanceTemplateQuestions.order,
-              isMandatory: performanceTemplateQuestions.isMandatory,
+              isMandatory: performanceReviewQuestions.isMandatory,
               competency: performanceCompetencies.name,
             })
             .from(performanceTemplateQuestions)
@@ -982,6 +1069,9 @@ export class AssessmentsService {
         status: performanceAssessments.status,
         submittedAt: performanceAssessments.submittedAt,
         createdAt: performanceAssessments.createdAt,
+        templateId: performanceAssessments.templateId,
+        reviewerId: performanceAssessments.reviewerId,
+        revieweeId: performanceAssessments.revieweeId,
       })
       .from(performanceAssessments)
       .leftJoin(

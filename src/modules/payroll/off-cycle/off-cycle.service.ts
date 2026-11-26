@@ -10,6 +10,7 @@ import type { User } from 'src/common/types/user.type';
 import { v4 as uuidv4 } from 'uuid';
 import { PayrollSettingsService } from '../settings/payroll-settings.service';
 import Decimal from 'decimal.js';
+import { annualPaye } from '../run/paye';
 import { payroll, payrollApprovals } from '../schema/payroll-run.schema';
 import { employees } from 'src/drizzle/schema';
 import { payrollYtd } from '../schema/payroll-ytd.schema';
@@ -26,58 +27,6 @@ export class OffCycleService {
     private auditService: AuditService,
     private readonly payrollSettingsService: PayrollSettingsService,
   ) {}
-
-  private calculatePAYE(
-    annualSalary: Decimal.Value,
-    pensionDeduction: Decimal.Value,
-    nhfDeduction: Decimal.Value,
-    taxRelief: Decimal.Value,
-  ): { paye: Decimal; taxableIncome: Decimal } {
-    const annual = new Decimal(annualSalary);
-    const pension = new Decimal(pensionDeduction).mul(12);
-    const nhf = new Decimal(nhfDeduction).mul(12);
-    const relief = new Decimal(taxRelief);
-
-    // Redefined salary after deductions
-    const redefinedAnnualSalary = annual.minus(pension).minus(nhf);
-
-    // Personal allowance: ₦200,000 + 20% of redefined salary
-    const personalAllowance = relief.plus(redefinedAnnualSalary.mul(0.2));
-
-    // Taxable Income: salary - personal allowance - pension - nhf
-    const taxableIncome = Decimal.max(
-      annual.minus(personalAllowance).minus(pension).minus(nhf),
-      0,
-    );
-
-    // PAYE Tax Brackets (in Naira)
-    const brackets = [
-      { limit: new Decimal(300_000), rate: 0.07 },
-      { limit: new Decimal(600_000), rate: 0.11 },
-      { limit: new Decimal(1_100_000), rate: 0.15 },
-      { limit: new Decimal(1_600_000), rate: 0.19 },
-      { limit: new Decimal(3_200_000), rate: 0.21 },
-      { limit: new Decimal(Infinity), rate: 0.24 },
-    ];
-
-    let paye = new Decimal(0);
-    let remaining = new Decimal(taxableIncome);
-    let previousLimit = new Decimal(0);
-
-    for (const bracket of brackets) {
-      if (remaining.lte(0)) break;
-
-      const range = Decimal.min(remaining, bracket.limit.minus(previousLimit));
-      paye = paye.plus(range.mul(bracket.rate));
-      remaining = remaining.minus(range);
-      previousLimit = bracket.limit;
-    }
-
-    return {
-      paye: paye.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
-      taxableIncome: taxableIncome.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
-    };
-  }
 
   private async calculateOffCyclePayroll(
     runId: string,
@@ -104,7 +53,6 @@ export class OffCycleService {
     // 2️⃣ Get payroll settings
     const settings =
       await this.payrollSettingsService.getAllPayrollSettings(companyId);
-    const relief = new Decimal(settings.default_tax_relief || 200000);
     const empPct = new Decimal(settings.default_pension_employee_percent || 8);
     const erPct = new Decimal(settings.default_pension_employer_percent || 10);
     const nhfPct = new Decimal(settings.nhf_percent || 2.5);
@@ -169,12 +117,12 @@ export class OffCycleService {
             grossSalary.mul(monthsRemaining),
           );
 
-          const annualResult = this.calculatePAYE(
-            projectedAnnualGross,
-            employeePension,
-            nhf,
-            relief,
-          );
+          const annualResult = annualPaye({
+            annualGross: projectedAnnualGross,
+            annualPension: employeePension.mul(12),
+            annualNhf: nhf.mul(12),
+            annualRent: comp?.annualRent ?? 0,
+          });
 
           const estimatedTotalPAYE = annualResult.paye;
           paye = Decimal.max(

@@ -30,6 +30,8 @@ export const attendanceRecords = pgTable(
 
     isLateArrival: boolean('is_late_arrival').default(false),
     isEarlyDeparture: boolean('is_early_departure').default(false),
+    // A short day of at least the company's half-day length, when allowed.
+    isHalfDay: boolean('is_half_day').default(false),
 
     createdAt: timestamp('created_at').defaultNow(),
     updatedAt: timestamp('updated_at').defaultNow(),

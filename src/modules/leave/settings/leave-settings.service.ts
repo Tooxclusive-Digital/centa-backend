@@ -210,6 +210,8 @@ export class LeaveSettingsService {
       'leave.allow_carryover',
       'leave.carryover_limit',
       'leave.allow_negative_balance',
+      'leave.min_notice_days',
+      'leave.max_consecutive_days',
     ];
     const rows = await this.companySettingsService.fetchSettings(
       companyId,
@@ -222,6 +224,8 @@ export class LeaveSettingsService {
       allowCarryover: Boolean(rows['leave.allow_carryover']),
       carryoverLimit: Number(rows['leave.carryover_limit'] ?? 0),
       allowNegativeBalance: Boolean(rows['leave.allow_negative_balance']),
+      minNoticeDays: Number(rows['leave.min_notice_days'] ?? 3),
+      maxConsecutiveDays: Number(rows['leave.max_consecutive_days'] ?? 30),
     };
   }
 
@@ -273,6 +277,24 @@ export class LeaveSettingsService {
     key: string,
     value: any,
   ): Promise<void> {
+    if (key === 'min_notice_days') {
+      const days = Number(value);
+      if (!Number.isInteger(days) || days < 0) {
+        throw new BadRequestException(
+          'Minimum notice must be a whole number of days, 0 or more.',
+        );
+      }
+      value = days;
+    }
+    if (key === 'max_consecutive_days') {
+      const days = Number(value);
+      if (!Number.isInteger(days) || days < 1) {
+        throw new BadRequestException(
+          'Maximum consecutive days must be a whole number, 1 or more.',
+        );
+      }
+      value = days;
+    }
     const settingKey = `leave.${key}`;
     await this.companySettingsService.setSetting(companyId, settingKey, value);
     // No manual invalidation: version bump in CompanySettingsService makes old cache keys irrelevant.

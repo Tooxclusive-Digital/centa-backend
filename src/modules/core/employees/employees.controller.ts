@@ -31,6 +31,8 @@ import { EmployeesBulkImportWriteService } from './employees-bulk-import-write.s
 import { EmployeesExportService } from './employees-export.service';
 import { parseListScope } from './employment-status';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { EmployeeDocumentsService } from './documents/employee-documents.service';
+import { UploadEmployeeDocumentDto } from './documents/upload-employee-document.dto';
 
 @UseInterceptors(AuditInterceptor)
 @Controller('employees')
@@ -41,6 +43,7 @@ export class EmployeesController extends BaseController {
     private readonly employeesBulk: EmployeesBulkImportWriteService,
     private readonly teamScope: TeamScopeService,
     private readonly employeesExport: EmployeesExportService,
+    private readonly employeeDocuments: EmployeeDocumentsService,
   ) {
     super();
   }
@@ -223,6 +226,62 @@ export class EmployeesController extends BaseController {
   // findAll(@CurrentUser() user: User, @Param('id') id: string) {
   //   return this.employeesService.findAll(id, user.companyId);
   // }
+
+  // ---- Documents on the employee's record, such as contracts and IDs ----
+
+  @Get(':id/documents')
+  @UseGuards(JwtAuthGuard)
+  async listDocuments(@Param('id') id: string, @CurrentUser() user: User) {
+    await this.permissionsService.assertEmployeeAccess(user, id, {
+      self: 'employees.read_self',
+      any: 'employees.read_full',
+    });
+    return this.employeeDocuments.list(id);
+  }
+
+  @Get(':id/documents/:documentId/link')
+  @UseGuards(JwtAuthGuard)
+  async documentLink(
+    @Param('id') id: string,
+    @Param('documentId') documentId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.permissionsService.assertEmployeeAccess(user, id, {
+      self: 'employees.read_self',
+      any: 'employees.read_full',
+    });
+    return this.employeeDocuments.link(id, documentId);
+  }
+
+  @Post(':id/documents')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['employees.manage'])
+  async uploadDocument(
+    @Param('id') id: string,
+    @Body() dto: UploadEmployeeDocumentDto,
+    @CurrentUser() user: User,
+  ) {
+    await this.permissionsService.assertEmployeeAccess(user, id, {
+      self: 'employees.manage',
+      any: 'employees.manage',
+    });
+    return this.employeeDocuments.upload(user.companyId, id, dto);
+  }
+
+  @Delete(':id/documents/:documentId')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['employees.manage'])
+  async deleteDocument(
+    @Param('id') id: string,
+    @Param('documentId') documentId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.permissionsService.assertEmployeeAccess(user, id, {
+      self: 'employees.manage',
+      any: 'employees.manage',
+    });
+    return this.employeeDocuments.remove(id, documentId);
+  }
 
   @Get(':id/full')
   @UseGuards(JwtAuthGuard)

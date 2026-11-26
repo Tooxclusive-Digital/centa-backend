@@ -12,6 +12,7 @@ import { GroupsModule } from './groups/groups.module';
 import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
 import { OnboardingService } from 'src/modules/lifecycle/onboarding/onboarding.service';
 import { EmployeesBulkImportWriteService } from './employees-bulk-import-write.service';
+import { EmployeeDocumentsService } from './documents/employee-documents.service';
 import { BullModule } from '@nestjs/bullmq';
 
 @Module({
@@ -22,6 +23,7 @@ import { BullModule } from '@nestjs/bullmq';
     OnboardingService,
     EmployeesBulkImportWriteService,
     EmployeesExportService,
+    EmployeeDocumentsService,
   ],
   imports: [
     ProfileModule,

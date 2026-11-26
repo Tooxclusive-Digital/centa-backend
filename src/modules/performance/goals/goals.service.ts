@@ -157,6 +157,9 @@ export class GoalsService {
       return ['super_admin', 'admin', 'hr_admin', 'hr_manager'].includes(role);
     };
 
+    // New tasks take the company's default visibility from the task policy.
+    const { visibility } = await this.policy.getEffectivePolicy(user.companyId);
+
     return this.db.transaction(async (tx) => {
       /**
        * ---------------------------------------------------
@@ -386,6 +389,7 @@ export class GoalsService {
           employeeGroupId: groupId ?? null,
           sharedTaskId,
           objectiveId: objectiveId ?? null,
+          visibility,
         }));
 
       const created = await tx
@@ -560,6 +564,8 @@ export class GoalsService {
         weight: performanceGoals.weight,
         status: performanceGoals.status,
         isArchived: performanceGoals.isArchived,
+        visibility: performanceGoals.visibility,
+        assignedBy: performanceGoals.assignedBy,
         employee: sql<string>`CONCAT(${employees.firstName}, ' ', ${employees.lastName})`,
         employeeId: employees.id,
         departmentName: departments.name,
@@ -655,6 +661,8 @@ export class GoalsService {
         status: performanceGoals.status,
         isArchived: performanceGoals.isArchived,
         isRecurring: performanceGoals.isRecurring,
+        visibility: performanceGoals.visibility,
+        assignedBy: performanceGoals.assignedBy,
         employee: sql<string>`CONCAT(${employees.firstName}, ' ', ${employees.lastName})`,
         employeeId: employees.id,
         departmentName: departments.name,
@@ -731,6 +739,8 @@ export class GoalsService {
         sharedTaskId: performanceGoals.sharedTaskId,
         objectiveId: performanceGoals.objectiveId,
         employeeGroupId: performanceGoals.employeeGroupId,
+        visibility: performanceGoals.visibility,
+        assignedBy: performanceGoals.assignedBy,
         avatarUrl: users.avatar,
         employee: sql<string>`CONCAT(${employeeUser.firstName}, ' ', ${employeeUser.lastName})`,
         employeeId: employees.id,

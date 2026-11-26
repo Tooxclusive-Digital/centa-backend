@@ -1,8 +1,10 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { cleanQuestionOptions } from './question-options';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { Inject } from '@nestjs/common';
@@ -22,8 +24,21 @@ export class PerformanceReviewQuestionService {
     private readonly auditService: AuditService,
   ) {}
 
+  /** Dropdown questions need at least two choices; others keep none. */
+  private optionsFor(type: string | undefined, options: unknown) {
+    if (type !== 'dropdown') return null;
+    const choices = cleanQuestionOptions(options);
+    if (choices.length < 2) {
+      throw new BadRequestException(
+        'Add at least two choices for a dropdown question.',
+      );
+    }
+    return choices;
+  }
+
   async create(user: User, dto: CreateQuestionsDto) {
     const { companyId, id: userId } = user;
+    const options = this.optionsFor(dto.type, dto.options);
     const [created] = await this.db
       .insert(performanceReviewQuestions)
       .values({
@@ -33,6 +48,7 @@ export class PerformanceReviewQuestionService {
         competencyId: dto.competencyId,
         isMandatory: dto.isMandatory ?? false,
         allowNotes: dto.allowNotes ?? false,
+        options,
         isActive: true,
         isGlobal: false,
         createdAt: new Date(),
@@ -88,11 +104,21 @@ export class PerformanceReviewQuestionService {
   async update(id: string, user: User, dto: UpdateQuestionsDto) {
     const { companyId, id: userId } = user;
     // Make sure it's company-owned
-    await this.getById(id, companyId);
+    const existing = await this.getById(id, companyId);
+
+    // Choices follow the type: a dropdown keeps or gets them, others lose them.
+    const type = dto.type ?? (existing as { type?: string }).type;
+    const options =
+      type === 'dropdown'
+        ? this.optionsFor(
+            type,
+            dto.options ?? (existing as { options?: unknown }).options,
+          )
+        : null;
 
     await this.db
       .update(performanceReviewQuestions)
-      .set({ ...dto })
+      .set({ ...dto, options })
       .where(eq(performanceReviewQuestions.id, id));
 
     // Log the update action

@@ -1691,6 +1691,7 @@ export class EmployeesService {
         clockOut: attendanceRecords.clockOut,
         workDurationMinutes: attendanceRecords.workDurationMinutes,
         overtimeMinutes: attendanceRecords.overtimeMinutes,
+        isHalfDay: attendanceRecords.isHalfDay,
       })
       .from(attendanceRecords)
       .where(
@@ -1710,6 +1711,7 @@ export class EmployeesService {
         clockOut: Date | null;
         workDurationMinutes: number | null;
         overtimeMinutes: number | null;
+        isHalfDay: boolean;
       }
     >();
 
@@ -1722,6 +1724,7 @@ export class EmployeesService {
           clockOut: r.clockOut ?? null,
           workDurationMinutes: r.workDurationMinutes ?? null,
           overtimeMinutes: r.overtimeMinutes ?? null,
+          isHalfDay: Boolean(r.isHalfDay),
         });
       }
     }
@@ -1744,6 +1747,7 @@ export class EmployeesService {
           checkInTime: null,
           checkOutTime: null,
           status: (isWeekend ? 'weekend' : 'absent') as AttStatus,
+          isHalfDay: false,
         };
       }
 
@@ -1762,6 +1766,7 @@ export class EmployeesService {
           ? formatInTimeZone(rec.clockOut, tz, 'HH:mm:ss')
           : null,
         status: isLate ? 'late' : ('present' as AttStatus),
+        isHalfDay: rec.isHalfDay,
       };
     });
 
@@ -1789,6 +1794,7 @@ export class EmployeesService {
     overtimeMinutes: number;
     isLateArrival: boolean;
     isEarlyDeparture: boolean;
+    isHalfDay: boolean;
   }> {
     const target = new Date(date).toISOString().split('T')[0];
     const startOfDay = new Date(`${target}T00:00:00.000Z`);
@@ -1818,6 +1824,7 @@ export class EmployeesService {
         overtimeMinutes: 0,
         isLateArrival: false,
         isEarlyDeparture: false,
+        isHalfDay: false,
       };
     }
 
@@ -1861,8 +1868,10 @@ export class EmployeesService {
       isValid(shiftStart) &&
       checkIn.getTime() > shiftStart.getTime() + tolerance * 60_000;
 
+    const isHalfDay = Boolean(rec.isHalfDay);
     const isEarlyDeparture =
       !!checkOut &&
+      !isHalfDay &&
       isValid(shiftEnd) &&
       checkOut.getTime() < shiftEnd.getTime();
 
@@ -1878,6 +1887,7 @@ export class EmployeesService {
       overtimeMinutes,
       isLateArrival,
       isEarlyDeparture,
+      isHalfDay,
     };
   }
 

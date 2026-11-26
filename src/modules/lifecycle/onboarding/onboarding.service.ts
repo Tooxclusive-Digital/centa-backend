@@ -17,6 +17,8 @@ import {
 } from 'src/drizzle/schema';
 import { desc, eq, sql, and, ne, inArray } from 'drizzle-orm';
 import { EmployeeOnboardingInputDto } from './dto/employee-onboarding-input.dto';
+
+type Tx = Parameters<Parameters<db['transaction']>[0]>[0];
 import { AwsService } from 'src/common/aws/aws.service';
 import { CacheService } from 'src/common/cache/cache.service';
 
@@ -403,8 +405,6 @@ export class OnboardingService {
         existingRows.map((r) => [r.checklistId, r]),
       );
 
-      let anyCompletedThisRun = false;
-
       // 4) Evaluate satisfaction and UPDATE only when needed
       for (const item of templateChecklist) {
         const statusRow = byChecklistId.get(item.id);
@@ -446,19 +446,11 @@ export class OnboardingService {
               ),
             )
             .execute();
-
-          if (satisfied) anyCompletedThisRun = true;
         }
       }
 
-      // 5) Optional: set employee active if anything just completed
-      if (anyCompletedThisRun) {
-        await tx
-          .update(employees)
-          .set({ employmentStatus: 'active' })
-          .where(eq(employees.id, employeeId))
-          .execute();
-      }
+      // 5) Active once their own steps are done (not HR's or the manager's)
+      await this.activateWhenOwnStepsDone(tx, employeeId);
 
       // Find at most one row still not completed
       const pendingRow = await tx
@@ -526,6 +518,9 @@ export class OnboardingService {
         )
         .execute();
 
+      /* ── 2b. Ticking their last own step makes a new joiner Active ────── */
+      await this.activateWhenOwnStepsDone(tx, employeeId);
+
       /* ── 3. If none remain, mark onboarding as completed ──────────────── */
       if (Number(remaining) === 0) {
         await tx
@@ -539,6 +534,46 @@ export class OnboardingService {
       }
       return updated; // same shape you returned before
     });
+  }
+
+  /**
+   * A new joiner becomes Active once every onboarding step assigned to them
+   * is done. Tasks for HR, IT or their manager, such as a 30-day check-in,
+   * don't hold that up. Only people still onboarding change, so a status HR
+   * has set, such as Probation, stays.
+   */
+  private async activateWhenOwnStepsDone(tx: Tx, employeeId: string) {
+    const [stillToDo] = await tx
+      .select({ id: employeeChecklistStatus.checklistId })
+      .from(employeeChecklistStatus)
+      .innerJoin(
+        onboardingTemplateChecklists,
+        eq(
+          onboardingTemplateChecklists.id,
+          employeeChecklistStatus.checklistId,
+        ),
+      )
+      .where(
+        and(
+          eq(employeeChecklistStatus.employeeId, employeeId),
+          eq(onboardingTemplateChecklists.assignee, 'employee'),
+          ne(employeeChecklistStatus.status, 'completed'),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (stillToDo) return;
+
+    await tx
+      .update(employees)
+      .set({ employmentStatus: 'active' })
+      .where(
+        and(
+          eq(employees.id, employeeId),
+          eq(employees.employmentStatus, 'onboarding'),
+        ),
+      )
+      .execute();
   }
 
   // utils/onboardingFieldResolver.ts

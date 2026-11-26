@@ -31,3 +31,9 @@ export const statusesFor = (scope: EmployeeListScope): EmploymentStatus[] =>
     : scope === 'former'
       ? [...LEAVER_EMPLOYMENT_STATUSES]
       : [...CURRENT_EMPLOYMENT_STATUSES, ...LEAVER_EMPLOYMENT_STATUSES];
+
+/** Expected at work: who attendance counts and approvals can go to. */
+export const AT_WORK_EMPLOYMENT_STATUSES = [
+  'active',
+  'probation',
+] as const satisfies readonly EmploymentStatus[];

@@ -11,6 +11,7 @@ import {
 } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
 import { OrgChartNodeDto } from './dto/org-chart-node.dto';
+import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 type RowNode = {
   id: string;
@@ -71,7 +72,7 @@ export class OrgChartService {
   private activeEmployeeWhere(companyId: string) {
     return and(
       eq(employees.companyId, companyId),
-      eq(employees.employmentStatus, 'active'),
+      inArray(employees.employmentStatus, [...CURRENT_EMPLOYMENT_STATUSES]),
     );
   }
 

@@ -74,6 +74,7 @@ import { EmployeeProfileDto } from './dto/update-employee-details.dto';
 import { OnboardingService } from 'src/modules/lifecycle/onboarding/onboarding.service';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
+import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 type Section =
   | 'core'
@@ -887,7 +888,9 @@ export class EmployeesService {
         .where(
           and(
             eq(employees.companyId, companyId),
-            eq(employees.employmentStatus, 'active'),
+            inArray(employees.employmentStatus, [
+              ...CURRENT_EMPLOYMENT_STATUSES,
+            ]),
             onlyIds ? inArray(employees.id, [...onlyIds]) : undefined,
             q
               ? or(

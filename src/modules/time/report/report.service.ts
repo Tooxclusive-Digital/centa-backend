@@ -28,6 +28,7 @@ import {
   workingDayKeys,
   zonedTimeOn,
 } from '../lib/attendance-days';
+import { AT_WORK_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 type DailyStatus =
   | 'absent'
@@ -36,6 +37,10 @@ type DailyStatus =
   | 'weekend'
   | 'holiday'
   | 'on_leave';
+
+/** Expected at work: on leave isn't absent. */
+const atWork = (status: string | null) =>
+  (AT_WORK_EMPLOYMENT_STATUSES as readonly string[]).includes(status ?? '');
 
 @Injectable()
 export class ReportService {
@@ -174,8 +179,8 @@ export class ReportService {
     const workingDaysPerWeek = Number(s['default_working_days'] ?? 5);
 
     const employees = await this.employeesService.findAllEmployees(companyId);
-    const allEmployees = employees.filter(
-      (emp: any) => emp.employmentStatus === 'active',
+    const allEmployees = employees.filter((emp: any) =>
+      atWork(emp.employmentStatus),
     );
 
     const [todayRecs, yesterdayRecs, summaryList, yesterdayList] =
@@ -535,7 +540,7 @@ export class ReportService {
     const clockedIn = new Set(attendance.map((r) => r.employeeId));
     const allEmployees = employees.filter(
       (emp) =>
-        emp.employmentStatus === 'active' &&
+        atWork(emp.employmentStatus) &&
         (!rostered || rostered.has(emp.id) || clockedIn.has(emp.id)),
     );
 
@@ -1192,7 +1197,7 @@ export class ReportService {
     > = {};
 
     for (const emp of employees) {
-      if (emp.employmentStatus !== 'active') continue;
+      if (!atWork(emp.employmentStatus)) continue;
 
       const deptName =
         departments.find((d) => d.id === emp.departmentId)?.name ?? 'Unknown';

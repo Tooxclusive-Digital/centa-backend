@@ -1,11 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, sql, inArray } from 'drizzle-orm';
 import { employees } from 'src/modules/core/employees/schema/employee.schema';
 import { employeeProfiles } from 'src/modules/core/employees/schema/profile.schema';
 import { departments } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
+import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 export interface BirthdayEntry {
   employeeId: string;
@@ -98,7 +99,9 @@ export class BirthdaysService {
           .where(
             and(
               eq(employees.companyId, companyId),
-              eq(employees.employmentStatus, 'active'),
+              inArray(employees.employmentStatus, [
+                ...CURRENT_EMPLOYMENT_STATUSES,
+              ]),
               sql`${employeeProfiles.dateOfBirth} IS NOT NULL`,
               // Ignore unusable dates: a picker defaulting to today stores a
               // birth year in the present, which would otherwise announce a

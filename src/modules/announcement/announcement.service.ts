@@ -29,6 +29,7 @@ import { CacheService } from 'src/common/cache/cache.service';
 import { PushNotificationService } from '../notification/services/push-notification.service';
 import { format } from 'date-fns';
 import { stripHtml } from 'string-strip-html'; // or write a quick regex
+import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 @Injectable()
 export class AnnouncementService {
@@ -111,12 +112,16 @@ export class AnnouncementService {
               eq(employees.departmentId, input.departmentId),
               // Leavers keep their record (and email) for history; they must
               // not keep receiving company announcements.
-              eq(employees.employmentStatus, 'active'),
+              inArray(employees.employmentStatus, [
+                ...CURRENT_EMPLOYMENT_STATUSES,
+              ]),
               isNotNull(employees.email),
             )
           : and(
               eq(employees.companyId, input.companyId),
-              eq(employees.employmentStatus, 'active'),
+              inArray(employees.employmentStatus, [
+                ...CURRENT_EMPLOYMENT_STATUSES,
+              ]),
               isNotNull(employees.email),
             ),
       )

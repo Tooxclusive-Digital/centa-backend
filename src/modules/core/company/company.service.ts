@@ -10,7 +10,18 @@ import {
   employees,
   jobRoles,
 } from '../schema';
-import { eq, and, or, gte, lte, sql, asc, desc, isNull } from 'drizzle-orm';
+import {
+  eq,
+  and,
+  or,
+  gte,
+  lte,
+  sql,
+  asc,
+  desc,
+  isNull,
+  inArray,
+} from 'drizzle-orm';
 import { CacheService } from 'src/common/cache/cache.service';
 import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays.service';
 import { holidays } from 'src/modules/leave/schema/holidays.schema';
@@ -34,6 +45,7 @@ import {
   employeeChecklistStatus,
 } from 'src/drizzle/schema';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
+import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 @Injectable()
 export class CompanyService {
@@ -197,7 +209,9 @@ export class CompanyService {
           .where(
             and(
               eq(employees.companyId, companyId),
-              eq(employees.employmentStatus, 'active'),
+              inArray(employees.employmentStatus, [
+                ...CURRENT_EMPLOYMENT_STATUSES,
+              ]),
             ),
           )
           .execute();
@@ -259,7 +273,9 @@ export class CompanyService {
             .where(
               and(
                 eq(employees.companyId, companyId),
-                eq(employees.employmentStatus, 'active'),
+                inArray(employees.employmentStatus, [
+                  ...CURRENT_EMPLOYMENT_STATUSES,
+                ]),
               ),
             )
             .execute(),

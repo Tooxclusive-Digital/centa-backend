@@ -18,3 +18,16 @@ export const LEAVER_EMPLOYMENT_STATUSES = [
 
 export const isLeaver = (status: string | null | undefined) =>
   (LEAVER_EMPLOYMENT_STATUSES as readonly string[]).includes(status ?? '');
+
+/** Which people a staff list or export shows. */
+export type EmployeeListScope = 'current' | 'former' | 'all';
+
+export const parseListScope = (value: unknown): EmployeeListScope =>
+  value === 'former' || value === 'all' ? value : 'current';
+
+export const statusesFor = (scope: EmployeeListScope): EmploymentStatus[] =>
+  scope === 'current'
+    ? [...CURRENT_EMPLOYMENT_STATUSES]
+    : scope === 'former'
+      ? [...LEAVER_EMPLOYMENT_STATUSES]
+      : [...CURRENT_EMPLOYMENT_STATUSES, ...LEAVER_EMPLOYMENT_STATUSES];

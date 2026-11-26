@@ -1,3 +1,4 @@
+import { EmployeesExportService } from './employees-export.service';
 import { Module } from '@nestjs/common';
 import { EmployeesService } from './employees.service';
 import { EmployeesController } from './employees.controller';
@@ -20,6 +21,7 @@ import { BullModule } from '@nestjs/bullmq';
     PermissionsService,
     OnboardingService,
     EmployeesBulkImportWriteService,
+    EmployeesExportService,
   ],
   imports: [
     ProfileModule,

@@ -130,6 +130,19 @@ export async function startApp() {
     return { status: res.status, json, data };
   }
 
+  /** A file download: status, content type and the bytes. */
+  async function download(path: string, token: string) {
+    const res = await fetch(`${base}${path}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    return {
+      status: res.status,
+      contentType: res.headers.get('content-type') ?? '',
+      disposition: res.headers.get('content-disposition') ?? '',
+      body: Buffer.from(await res.arrayBuffer()),
+    };
+  }
+
   /** Waits for the background job that gives a new company's roles their permissions. */
   async function waitForPermissions(companyId: string) {
     for (let i = 0; i < 60; i++) {
@@ -215,5 +228,15 @@ export async function startApp() {
   const get = <T>(token: new (...args: never[]) => T): T =>
     app.get(token, { strict: false });
 
-  return { api, sql, registerCompany, signIn, emailsTo, unique, get, stop };
+  return {
+    api,
+    download,
+    sql,
+    registerCompany,
+    signIn,
+    emailsTo,
+    unique,
+    get,
+    stop,
+  };
 }

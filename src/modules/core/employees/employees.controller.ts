@@ -28,6 +28,8 @@ import { SearchEmployeesDto } from './dto/search-employees.dto';
 import { CreateEmployeeMultiDetailsDto } from './dto/create-employee-multi-details.dto';
 import { EmployeeProfileDto } from './dto/update-employee-details.dto';
 import { EmployeesBulkImportWriteService } from './employees-bulk-import-write.service';
+import { EmployeesExportService } from './employees-export.service';
+import { parseListScope } from './employment-status';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @UseInterceptors(AuditInterceptor)
@@ -38,6 +40,7 @@ export class EmployeesController extends BaseController {
     private readonly permissionsService: PermissionsService,
     private readonly employeesBulk: EmployeesBulkImportWriteService,
     private readonly teamScope: TeamScopeService,
+    private readonly employeesExport: EmployeesExportService,
   ) {
     super();
   }
@@ -61,6 +64,31 @@ export class EmployeesController extends BaseController {
       .header(
         'Content-Disposition',
         'attachment; filename="employee_bulk_template.xlsx"',
+      )
+      .send(buffer);
+  }
+
+  /** The staff list as a spreadsheet. `status`: current (default), former or all. */
+  @Get('export')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['employees.read_all'])
+  async exportEmployees(
+    @CurrentUser() user: User,
+    @Res() reply: FastifyReply,
+    @Query('status') status?: string,
+  ) {
+    const scope = parseListScope(status);
+    const { workbook } = await this.employeesExport.workbook(user, scope);
+    const buffer = await workbook.xlsx.writeBuffer();
+    const date = new Date().toISOString().slice(0, 10);
+    reply
+      .header(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      )
+      .header(
+        'Content-Disposition',
+        `attachment; filename="employees-${scope}-${date}.xlsx"`,
       )
       .send(buffer);
   }
@@ -123,11 +151,18 @@ export class EmployeesController extends BaseController {
     return this.employeesService.findAllEmployees(user.companyId);
   }
 
+  /** `status`: current (default), former or all. */
   @Get('all')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['employees.read_all'])
-  findAllCompanyEmployees(@CurrentUser() user: User) {
-    return this.employeesService.findAllEmployees(user.companyId);
+  findAllCompanyEmployees(
+    @CurrentUser() user: User,
+    @Query('status') status?: string,
+  ) {
+    return this.employeesService.findAllEmployees(
+      user.companyId,
+      parseListScope(status),
+    );
   }
 
   // Names and employee numbers for pickers, which staff use too.

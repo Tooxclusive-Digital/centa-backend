@@ -59,6 +59,7 @@ import { ConfigService } from '@nestjs/config';
 import { EmployeeInvitationService } from 'src/modules/notification/services/employee-invitation.service';
 import { CacheService } from 'src/common/cache/cache.service';
 import { payGroups } from 'src/modules/payroll/schema/pay-groups.schema';
+import { statusesFor, type EmployeeListScope } from './employment-status';
 import { CreateEmployeeMultiDetailsDto } from './dto/create-employee-multi-details.dto';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
 import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
@@ -803,7 +804,14 @@ export class EmployeesService {
     );
   }
 
-  async findAllEmployees(companyId: string) {
+  /**
+   * The staff list. `current` (the default) is everyone still employed,
+   * including people on probation or leave; `former` is leavers.
+   */
+  async findAllEmployees(
+    companyId: string,
+    scope: EmployeeListScope = 'current',
+  ) {
     return this.db
       .select({
         id: employees.id,
@@ -822,6 +830,8 @@ export class EmployeesService {
         groupId: employees.payGroupId,
         applyNHf: employeeCompensations.applyNHf,
         role: companyRoles.name,
+        employmentStartDate: employees.employmentStartDate,
+        employmentEndDate: employees.employmentEndDate,
       })
       .from(employees)
       .innerJoin(users, eq(employees.userId, users.id))
@@ -837,7 +847,7 @@ export class EmployeesService {
       .where(
         and(
           eq(employees.companyId, companyId),
-          eq(employees.employmentStatus, 'active'),
+          inArray(employees.employmentStatus, statusesFor(scope)),
         ),
       )
       .execute();

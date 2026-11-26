@@ -213,9 +213,15 @@ export class FeedbackSettingsService {
             .filter((s) => s.type === 'department')
             .map((s) => s.referenceId);
 
+          // A kind is only on while its group is: with 360 feedback off for
+          // a group, every kind in it reads as off.
+          const groupOn =
+            rule.group === 'manager'
+              ? settings.enableManagerFeedback !== false
+              : settings.enableEmployeeFeedback !== false;
           feedbackRulesByGroup[rule.group].push({
             type: rule.type,
-            enabled: rule.enabled,
+            enabled: rule.enabled && groupOn,
             scope: {
               officeOnly: rule.officeOnly,
               departmentOnly: rule.departmentOnly,

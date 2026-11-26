@@ -25,6 +25,10 @@ import {
 import { performanceAssessments } from './schema/performance-assessments.schema';
 import { assessmentResponses } from './schema/performance-assessment-responses.schema';
 import { assessmentSelfSummaries } from './schema/performance-assessment-self-summaries.schema';
+import {
+  requiredQuestionsMessage,
+  unansweredRequiredQuestions,
+} from './required-questions';
 
 @Injectable()
 export class SelfAssessmentsService {
@@ -280,6 +284,15 @@ export class SelfAssessmentsService {
     if (assessment.status === 'submitted')
       throw new BadRequestException('Already submitted');
 
+    const missing = await unansweredRequiredQuestions(
+      this.db,
+      assessmentId,
+      assessment.templateId,
+    );
+    if (missing.length) {
+      throw new BadRequestException(requiredQuestionsMessage(missing));
+    }
+
     const [updated] = await this.db
       .update(performanceAssessments)
       .set({ status: 'submitted', submittedAt: new Date() } as any)
@@ -299,10 +312,11 @@ export class SelfAssessmentsService {
         questionId: performanceReviewQuestions.id,
         question: performanceReviewQuestions.question,
         type: performanceReviewQuestions.type,
+        options: performanceReviewQuestions.options,
         isGlobal: performanceReviewQuestions.isGlobal,
         response: assessmentResponses.response,
         order: performanceTemplateQuestions.order,
-        isMandatory: performanceTemplateQuestions.isMandatory,
+        isMandatory: performanceReviewQuestions.isMandatory,
         competency: performanceCompetencies.name,
       })
       .from(performanceTemplateQuestions)

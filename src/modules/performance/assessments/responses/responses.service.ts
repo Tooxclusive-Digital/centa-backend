@@ -61,6 +61,7 @@ export class AssessmentResponsesService {
             questionId: performanceReviewQuestions.id,
             question: performanceReviewQuestions.question,
             type: performanceReviewQuestions.type,
+            options: performanceReviewQuestions.options,
             order: performanceTemplateQuestions.order,
             response: assessmentResponses.response, // may be null if unanswered
           })

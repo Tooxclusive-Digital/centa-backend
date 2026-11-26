@@ -9,6 +9,7 @@ import {
   UseGuards,
   SetMetadata,
   Query,
+  ForbiddenException,
 } from '@nestjs/common';
 import { GoalsService } from './goals.service';
 import { GoalActivityService } from './goal-activity.service';
@@ -23,6 +24,14 @@ import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import type { User } from 'src/common/types/user.type';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { canSeeTask, type TaskVisibility } from './task-visibility';
+
+type VisibleTask = {
+  visibility?: TaskVisibility | null;
+  employeeId?: string | null;
+  assignedBy?: string | null;
+  status?: string | null;
+};
 
 @Controller('performance-goals')
 @UseGuards(JwtAuthGuard)
@@ -41,16 +50,41 @@ export class GoalsController extends BaseController {
     return this.goalsService.create(dto, user);
   }
 
+  /** Keeps the tasks this user may see; see ./task-visibility.ts. */
+  private async visibleTasks<T extends VisibleTask>(
+    user: User,
+    rows: T[],
+  ): Promise<T[]> {
+    const below = await this.scope.visibleEmployeeIds(user, 'performance');
+    if (!below) return rows; // HR and anyone who sees everyone
+    const employeeId = await this.scope.employeeIdOf(user);
+    const visible: T[] = [];
+    for (const row of rows) {
+      const isLineManager =
+        row.visibility === 'private' &&
+        row.status === 'pending_approval' &&
+        Boolean(row.employeeId) &&
+        (await this.scope.lineManagerUserId(
+          user.companyId,
+          row.employeeId as string,
+        )) === user.id;
+      const allowed = canSeeTask(row, {
+        userId: user.id,
+        employeeId,
+        seesEveryone: false,
+        inLine: Boolean(row.employeeId && below.has(row.employeeId)),
+        isLineManager,
+      });
+      if (allowed) visible.push(row);
+    }
+    return visible;
+  }
+
   @Get()
   @SetMetadata('permissions', ['performance.goals.read'])
   async findAll(@CurrentUser() user: User, @Query('status') status: string) {
     const rows = await this.goalsService.findAll(user.companyId, status);
-    return this.scope.filter(
-      user,
-      'performance',
-      rows,
-      (row) => row.employeeId,
-    );
+    return this.visibleTasks(user, rows);
   }
 
   @Get('employee/:employeeId')
@@ -60,19 +94,27 @@ export class GoalsController extends BaseController {
     @CurrentUser() user: User,
     @Query('status') status?: string,
   ) {
-    await this.scope.assertCanSee(user, 'performance', employeeId);
-    return this.goalsService.findAllByEmployeeId(
+    // Company-wide tasks show to anyone; the rest follow the reporting line.
+    const rows = await this.goalsService.findAllByEmployeeId(
       user.companyId,
       employeeId,
       status,
     );
+    return this.visibleTasks(user, rows);
   }
 
   @Get(':id')
   @SetMetadata('permissions', ['performance.goals.read'])
   async findOne(@Param('id') id: string, @CurrentUser() user: User) {
     const task = await this.goalsService.findOne(id, user.companyId, user);
-    await this.scope.assertCanSee(user, 'performance', task.employeeId);
+    const [visible] = await this.visibleTasks(user, [task]);
+    if (!visible) {
+      throw new ForbiddenException(
+        task.visibility === 'private'
+          ? 'This task is private to its owner and HR.'
+          : 'You can only see yourself and people who report to you.',
+      );
+    }
     return task;
   }
 

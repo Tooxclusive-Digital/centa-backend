@@ -67,6 +67,12 @@ export const assessmentConclusions = pgTable(
     hrApprovedAt: timestamp('hr_approved_at'),
     hrApprovedBy: uuid('hr_approved_by'),
 
+    // Signatures on the final report, when the template asks for them.
+    employeeSignedAt: timestamp('employee_signed_at'),
+    employeeSignedBy: uuid('employee_signed_by'),
+    reviewerSignedAt: timestamp('reviewer_signed_at'),
+    reviewerSignedBy: uuid('reviewer_signed_by'),
+
     createdAt: timestamp('created_at').defaultNow(),
     updatedAt: timestamp('updated_at'),
   },

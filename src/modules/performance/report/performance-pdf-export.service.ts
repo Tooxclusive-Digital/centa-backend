@@ -5,6 +5,7 @@ import type { User } from 'src/common/types/user.type';
 import { GetAssessmentReportDto } from './dto/get-assessment-report.dto';
 import { GetFeedbackReportDto } from './dto/get-feedback-report.dto';
 import { GetGoalReportDto } from './dto/get-goal-report.dto';
+import { GetAppraisalReportDto } from './dto/get-appraisal-report.dto';
 import { AwsService } from 'src/common/aws/aws.service';
 import { PdfUtil } from './PdfUtil';
 
@@ -45,6 +46,27 @@ export class PerformancePdfExportService {
     const pdfBuffer = await PdfUtil.generatePdf(html);
 
     const key = `performance/feedback/feedback_report_${filters.type}_${this.formattedDate}.pdf`;
+    return this.awsService.uploadPdfToS3(user.companyId, key, pdfBuffer);
+  }
+
+  async exportAppraisalReportToPDF(user: User, filters: GetAppraisalReportDto) {
+    const report = await this.reportService.getAppraisalReport(user, filters);
+    const pdfBuffer = await PdfUtil.generatePdf(
+      PdfUtil.renderAppraisalReportHtml(report),
+    );
+    const key = `performance/appraisals/appraisal_summary_${this.formattedDate}.pdf`;
+    return this.awsService.uploadPdfToS3(user.companyId, key, pdfBuffer);
+  }
+
+  async exportCompetencyHeatmapToPDF(user: User, cycleId?: string) {
+    const heatmap = await this.reportService.getCompetencyHeatmap(
+      user,
+      cycleId,
+    );
+    const pdfBuffer = await PdfUtil.generatePdf(
+      PdfUtil.renderHeatmapHtml(heatmap),
+    );
+    const key = `performance/competencies/competency_heatmap_${this.formattedDate}.pdf`;
     return this.awsService.uploadPdfToS3(user.companyId, key, pdfBuffer);
   }
 

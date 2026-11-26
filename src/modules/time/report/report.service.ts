@@ -599,6 +599,7 @@ export class ReportService {
           status,
           totalWorkedMinutes:
             ci && co ? Math.floor((co.getTime() - ci.getTime()) / 60000) : null,
+          isHalfDay: Boolean(rec?.isHalfDay),
         };
       }),
     );
@@ -704,6 +705,7 @@ export class ReportService {
       onLeave: number;
       holidays: number;
       penalties: number;
+      halfDays: number;
     }[] = [];
 
     for (const emp of emps) {
@@ -713,6 +715,7 @@ export class ReportService {
       let onLeave = 0;
       let holidaysCount = 0;
       let penalties = 0;
+      let halfDays = 0;
 
       for (const dateKey of allDates) {
         const rostered = rota.get(dateKey);
@@ -769,6 +772,9 @@ export class ReportService {
         const checkIn = new Date(rec.clockIn);
         const diffMins = (checkIn.getTime() - shiftStart.getTime()) / 60000;
 
+        // Half days still count as days worked; this says how many were short.
+        if (rec.isHalfDay) halfDays++;
+
         if (diffMins <= tolerance) {
           present++;
         } else {
@@ -789,6 +795,7 @@ export class ReportService {
         onLeave,
         holidays: holidaysCount,
         penalties,
+        halfDays,
       });
     }
 

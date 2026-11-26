@@ -1,6 +1,6 @@
 import { Injectable, Inject, BadRequestException } from '@nestjs/common';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq, and, sql, desc, not } from 'drizzle-orm';
+import { eq, and, sql, desc, not, notInArray } from 'drizzle-orm';
 import { companyRoles, employees, users } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -194,7 +194,8 @@ export class SalaryAdvanceService {
       .where(
         and(
           eq(salaryAdvance.employeeId, employee_id),
-          not(eq(salaryAdvance.status, 'paid')),
+          // A rejected request doesn't stop them asking again.
+          notInArray(salaryAdvance.status, ['paid', 'rejected']),
         ),
       )
       .execute();

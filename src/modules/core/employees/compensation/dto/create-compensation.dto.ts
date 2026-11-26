@@ -6,6 +6,7 @@ import {
   Length,
   IsIn,
   IsNumber,
+  Min,
 } from 'class-validator';
 
 export class CreateCompensationDto {
@@ -16,6 +17,13 @@ export class CreateCompensationDto {
   @Type(() => Number) // ← coerce to number
   @IsNumber({ maxDecimalPlaces: 2 }) // ← now we’ll get a real number
   grossSalary!: number; // e.g. "500000.00"
+
+  /** Rent paid in a year, for PAYE rent relief. */
+  @Type(() => Number)
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  annualRent?: number;
 
   @Length(3, 3)
   @IsOptional()

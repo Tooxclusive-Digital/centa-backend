@@ -17,6 +17,7 @@ import {
   users,
 } from 'src/drizzle/schema';
 import { performanceObjectives } from '../../objectives/schema/performance-objectives.schema';
+import { performanceVisibilityEnum } from './goal.enums.schema';
 
 export const performanceGoals = pgTable(
   'performance_goals',
@@ -72,6 +73,9 @@ export const performanceGoals = pgTable(
 
     isRecurring: boolean('is_recurring').default(false),
     isPrivate: boolean('is_private').default(false),
+    // Who can see it, from the task policy when it was created. Older tasks
+    // have none and follow the reporting line.
+    visibility: performanceVisibilityEnum('visibility'),
     updatedAt: timestamp('updated_at').defaultNow(),
     isArchived: boolean('is_archived').default(false),
   },

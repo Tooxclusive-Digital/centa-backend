@@ -26,6 +26,21 @@ import { feedbackQuestions } from '../feedback/schema/performance-feedback-quest
 import { performanceAssessments } from '../assessments/schema/performance-assessments.schema';
 import { assessmentConclusions } from '../assessments/schema/performance-assessment-conclusions.schema';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { GetAppraisalReportDto } from './dto/get-appraisal-report.dto';
+import { assessmentResponses } from '../assessments/schema/performance-assessment-responses.schema';
+import { performanceReviewQuestions } from '../templates/schema/performance-review-questions.schema';
+import { performanceCompetencies } from '../templates/schema/performance-competencies.schema';
+import { competencyLevels } from '../templates/schema/performance-competency-levels.schema';
+import { competencyHeatmap } from './competency-heatmap';
+
+const plainText = (html: string | null | undefined) =>
+  html
+    ? html
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || null
+    : null;
 
 @Injectable()
 export class ReportService {
@@ -56,6 +71,137 @@ export class ReportService {
   ) {
     const rows = await this.assessmentReportRows(user, filters);
     return this.scope.filter(user, 'performance', rows, (r) => r.employeeId);
+  }
+
+  /**
+   * Appraisal Summary: each completed manager review in a cycle, with its
+   * score, promotion recommendation and summary. The active cycle by default.
+   */
+  async getAppraisalReport(user: User, filters?: GetAppraisalReportDto) {
+    const cycleId = await this.cycleOrActive(user.companyId, filters?.cycleId);
+    if (!cycleId) return [];
+
+    const rows = await this.db
+      .select({
+        id: performanceAssessments.id,
+        employeeId: performanceAssessments.revieweeId,
+        employeeName: sql<string>`concat(${employees.firstName}, ' ', ${employees.lastName})`,
+        departmentName: departments.name,
+        jobRoleName: jobRoles.title,
+        appraisalScore: assessmentConclusions.finalScore,
+        promotionRecommendation: assessmentConclusions.promotionRecommendation,
+        submittedAt: performanceAssessments.submittedAt,
+        summary: assessmentConclusions.summary,
+      })
+      .from(performanceAssessments)
+      .innerJoin(
+        assessmentConclusions,
+        eq(assessmentConclusions.assessmentId, performanceAssessments.id),
+      )
+      .leftJoin(employees, eq(employees.id, performanceAssessments.revieweeId))
+      .leftJoin(departments, eq(departments.id, employees.departmentId))
+      .leftJoin(jobRoles, eq(jobRoles.id, employees.jobRoleId))
+      .where(
+        and(
+          eq(performanceAssessments.companyId, user.companyId),
+          eq(performanceAssessments.cycleId, cycleId),
+          eq(performanceAssessments.type, 'manager'),
+          eq(performanceAssessments.status, 'submitted'),
+          filters?.employeeId
+            ? eq(performanceAssessments.revieweeId, filters.employeeId)
+            : undefined,
+          filters?.departmentId
+            ? eq(employees.departmentId, filters.departmentId)
+            : undefined,
+          filters?.minimumScore !== undefined
+            ? gte(assessmentConclusions.finalScore, filters.minimumScore)
+            : undefined,
+        ),
+      )
+      .orderBy(desc(performanceAssessments.submittedAt))
+      .execute();
+
+    const report = rows.map(({ summary, ...row }) => ({
+      ...row,
+      appraisalNote: plainText(summary),
+    }));
+    return this.scope.filter(user, 'performance', report, (r) => r.employeeId);
+  }
+
+  /**
+   * Competency Heatmap: from completed reviews in a cycle, how many people
+   * sit at each level of each competency, from their rating answers.
+   */
+  async getCompetencyHeatmap(user: User, cycleIdFilter?: string) {
+    const cycleId = await this.cycleOrActive(user.companyId, cycleIdFilter);
+    if (!cycleId) return {};
+
+    const answers = await this.db
+      .select({
+        employeeId: performanceAssessments.revieweeId,
+        competency: performanceCompetencies.name,
+        response: assessmentResponses.response,
+      })
+      .from(assessmentResponses)
+      .innerJoin(
+        performanceAssessments,
+        eq(performanceAssessments.id, assessmentResponses.assessmentId),
+      )
+      .innerJoin(
+        performanceReviewQuestions,
+        eq(performanceReviewQuestions.id, assessmentResponses.questionId),
+      )
+      .innerJoin(
+        performanceCompetencies,
+        eq(performanceCompetencies.id, performanceReviewQuestions.competencyId),
+      )
+      .where(
+        and(
+          eq(performanceAssessments.companyId, user.companyId),
+          eq(performanceAssessments.cycleId, cycleId),
+          eq(performanceAssessments.status, 'submitted'),
+          eq(performanceReviewQuestions.type, 'rating'),
+        ),
+      )
+      .execute();
+
+    const visible = await this.scope.filter(
+      user,
+      'performance',
+      answers,
+      (a) => a.employeeId,
+    );
+    const levels = await this.db
+      .select({ name: competencyLevels.name, weight: competencyLevels.weight })
+      .from(competencyLevels)
+      .execute();
+
+    return competencyHeatmap(
+      visible.map((a) => ({
+        employeeId: a.employeeId,
+        competency: a.competency,
+        rating: Number(a.response),
+      })),
+      new Map(levels.map((l) => [l.weight, l.name])),
+    );
+  }
+
+  /** The cycle asked for, or the company's active one. */
+  private async cycleOrActive(companyId: string, cycleId?: string) {
+    if (cycleId) return cycleId;
+    const [active] = await this.db
+      .select({ id: performanceCycles.id })
+      .from(performanceCycles)
+      .where(
+        and(
+          eq(performanceCycles.companyId, companyId),
+          eq(performanceCycles.status, 'active'),
+        ),
+      )
+      .orderBy(desc(performanceCycles.startDate))
+      .limit(1)
+      .execute();
+    return active?.id ?? null;
   }
 
   async getTopEmployees(user: User, filter: GetTopEmployeesDto) {

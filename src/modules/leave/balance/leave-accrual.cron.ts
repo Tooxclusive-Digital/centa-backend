@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 
 import { LeavePolicyService } from '../policy/leave-policy.service';
 import { LeaveBalanceService } from './leave-balance.service';
+import { accrualFrequenciesDue } from './accrual-schedule';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { CompanyService } from 'src/modules/core/company/company.service';
 
@@ -25,10 +26,12 @@ export class LeaveAccrualCronService {
 
   @Cron(CronExpression.EVERY_1ST_DAY_OF_MONTH_AT_MIDNIGHT)
   async handleMonthlyLeaveAccruals() {
-    const currentYear = new Date().getFullYear();
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const due = accrualFrequenciesDue(now.getMonth());
     const companies = await this.companyService.getAllCompanies();
     if (!companies?.length) {
-      this.logger.log('No companies found; skipping monthly accruals.');
+      this.logger.log('No companies found; skipping leave accruals.');
       return;
     }
 
@@ -37,13 +40,11 @@ export class LeaveAccrualCronService {
       try {
         const policies =
           await this.leavePolicyService.findAllAccrualPolicies(companyId);
-        const monthlyPolicies = policies.filter(
-          (p) => p.accrualFrequency === 'monthly',
+        const duePolicies = policies.filter((p) =>
+          due.includes(String(p.accrualFrequency ?? '').toLowerCase()),
         );
-        if (!monthlyPolicies.length) {
-          this.logger.log(
-            `No monthly accrual policies for company ${companyId}`,
-          );
+        if (!duePolicies.length) {
+          this.logger.log(`No accrual policies due for company ${companyId}`);
           continue;
         }
 
@@ -73,7 +74,7 @@ export class LeaveAccrualCronService {
           };
         }> = [];
 
-        for (const policy of monthlyPolicies) {
+        for (const policy of duePolicies) {
           for (const employee of employees) {
             if (policy.onlyConfirmedEmployees && !employee.confirmed) continue;
 
@@ -140,7 +141,9 @@ export class LeaveAccrualCronService {
           await this.auditService.bulkLogActions(auditLogs);
         }
 
-        this.logger.log(`Monthly accruals completed for company ${companyId}`);
+        this.logger.log(
+          `Accruals (${due.join(', ')}) completed for company ${companyId}`,
+        );
       } catch (err) {
         this.logger.error(
           `Accruals failed for company ${companyId}: ${(err as Error).message}`,

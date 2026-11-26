@@ -305,6 +305,8 @@ export class PayslipService {
         housing: payroll.housing,
         transport: payroll.transport,
         paye_tax: payroll.payeTax,
+        bonuses: payroll.bonuses,
+        voluntary_deductions: payroll.voluntaryDeductions,
         pdf_url: paySlips.pdfUrl,
         salaryAdvance: payroll.salaryAdvance,
         pension_contribution: payroll.pensionContribution,

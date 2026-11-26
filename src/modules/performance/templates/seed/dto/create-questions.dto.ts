@@ -1,4 +1,6 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsNotEmpty,
   IsOptional,
@@ -26,4 +28,11 @@ export class CreateQuestionsDto {
   @IsOptional()
   @IsBoolean()
   allowNotes?: boolean;
+
+  /** The choices, for a dropdown question. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  options?: string[];
 }

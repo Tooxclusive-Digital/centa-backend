@@ -5,7 +5,12 @@ import { AwsService } from '../aws/aws.service';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from '../../drizzle/drizzle.module';
 import { paySlips } from 'src/modules/payroll/schema/payslip.schema';
-import { eq } from 'drizzle-orm';
+import { deductionTypes } from 'src/modules/payroll/schema/deduction.schema';
+import {
+  payslipTotals,
+  voluntaryDeductionList,
+} from 'src/modules/payroll/payslip/payslip-figures';
+import { eq, inArray } from 'drizzle-orm';
 import { chromium } from 'playwright-chromium';
 import { formatCurrency } from 'src/utils/formatCurrency';
 
@@ -57,11 +62,25 @@ export class PdfService {
 
     const otherAllowanceYTD = ytdGross - (ytdBasic + ytdHousing + ytdTransport);
 
-    const totalDeductions =
-      Number(payslip.paye_tax) +
-      Number(payslip.pension_contribution) +
-      Number(payslip.nhf_contribution) +
-      Number(payslip.salaryAdvance);
+    // Voluntary deductions, such as a cooperative, by name.
+    const voluntary = voluntaryDeductionList(payslip.voluntary_deductions);
+    const typeIds = [
+      ...new Set(voluntary.map((d) => d.typeId).filter(Boolean)),
+    ];
+    const types = typeIds.length
+      ? await this.db
+          .select({ id: deductionTypes.id, name: deductionTypes.name })
+          .from(deductionTypes)
+          .where(inArray(deductionTypes.id, typeIds))
+          .execute()
+      : [];
+    const nameOf = new Map(types.map((t) => [t.id, t.name]));
+    const otherDeductions = voluntary
+      .map((d) => ({
+        name: nameOf.get(d.typeId) ?? 'Other deduction',
+        amount: Number(d.amount),
+      }))
+      .filter((d) => d.amount > 0);
 
     const reimbursementTotal = Array.isArray(payslip.reimbursement)
       ? payslip.reimbursement.reduce(
@@ -70,8 +89,32 @@ export class PdfService {
         )
       : 0;
 
-    const netPay =
-      Number(payslip.gross_salary) - totalDeductions + reimbursementTotal;
+    // Net pay is what the pay run saved, so it matches the figure at the top.
+    const bonus = Number(payslip.bonuses ?? 0);
+    const netPay = Number(payslip.net_salary);
+    const { totalDeductions, otherPayments } = payslipTotals({
+      gross: Number(payslip.gross_salary),
+      bonus,
+      paye: Number(payslip.paye_tax),
+      pension: Number(payslip.pension_contribution),
+      nhf: Number(payslip.nhf_contribution),
+      salaryAdvance: Number(payslip.salaryAdvance),
+      otherDeductions: otherDeductions.map((d) => d.amount),
+      reimbursements: reimbursementTotal,
+      netPay,
+    });
+    const escapeHtml = (text: string) =>
+      text.replace(
+        /[&<>"']/g,
+        (c) =>
+          ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;',
+          })[c] as string,
+      );
 
     const payrollMonthLabel = new Date(
       payslip.payroll_month + '-01',
@@ -208,6 +251,12 @@ export class PdfService {
               <tr><td>PAYE Tax</td><td class="amount">${money(Number(payslip.paye_tax))}</td><td class="amount">${money(Number(payslip.ytdPaye))}</td></tr>
               <tr><td>Pension Contribution</td><td class="amount">${money(Number(payslip.pension_contribution))}</td><td class="amount">${money(Number(payslip.ytdPension))}</td></tr>
               <tr><td>NHF Contribution</td><td class="amount">${money(Number(payslip.nhf_contribution))}</td><td class="amount">${money(Number(payslip.ytdNhf))}</td></tr>
+              ${otherDeductions
+                .map(
+                  (d) =>
+                    `<tr><td>${escapeHtml(d.name)}</td><td class="amount">${money(d.amount)}</td><td class="amount">—</td></tr>`,
+                )
+                .join('')}
               ${
                 Number(payslip.salaryAdvance) > 0
                   ? `<tr><td>Salary Advance</td><td class="amount">${money(Number(payslip.salaryAdvance))}</td><td class="amount">—</td></tr>`
@@ -252,6 +301,8 @@ export class PdfService {
             <thead><tr><th>Description</th><th class="amount">Amount</th></tr></thead>
             <tbody>
               <tr><td>Gross Earnings</td><td class="amount">${money(Number(payslip.gross_salary))}</td></tr>
+              ${bonus > 0 ? `<tr><td>+ Bonus</td><td class="amount">${money(bonus)}</td></tr>` : ''}
+              ${otherPayments !== 0 ? `<tr><td>+ Other Payments</td><td class="amount">${money(otherPayments)}</td></tr>` : ''}
               <tr><td>- Total Deductions</td><td class="amount">- ${money(totalDeductions)}</td></tr>
               <tr><td>+ Reimbursements</td><td class="amount">${money(reimbursementTotal)}</td></tr>
               <tr><td><strong>NET PAY</strong></td><td class="amount"><strong>${money(netPay)}</strong></td></tr>

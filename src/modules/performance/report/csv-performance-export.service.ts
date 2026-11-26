@@ -7,6 +7,7 @@ import type { User } from 'src/common/types/user.type';
 import { GetAssessmentReportDto } from './dto/get-assessment-report.dto';
 import { GetFeedbackReportDto } from './dto/get-feedback-report.dto';
 import { GetGoalReportDto } from './dto/get-goal-report.dto';
+import { GetAppraisalReportDto } from './dto/get-appraisal-report.dto';
 
 @Injectable()
 export class PerformanceExportService {
@@ -174,6 +175,66 @@ export class PerformanceExportService {
       user.companyId,
       'reports',
       'assessments',
+    );
+  }
+
+  async exportAppraisalReportToCSV(user: User, filters: GetAppraisalReportDto) {
+    const report = await this.reportService.getAppraisalReport(user, filters);
+    const filePath = await ExportUtil.exportToCSV(
+      report.map((r) => ({
+        employeeName: r.employeeName,
+        department: r.departmentName,
+        jobRole: r.jobRoleName,
+        score: r.appraisalScore,
+        recommendation: r.promotionRecommendation,
+        submittedAt: r.submittedAt,
+        note: r.appraisalNote,
+      })),
+      [
+        { field: 'employeeName', title: 'Employee' },
+        { field: 'department', title: 'Department' },
+        { field: 'jobRole', title: 'Job Role' },
+        { field: 'score', title: 'Score' },
+        { field: 'recommendation', title: 'Promotion' },
+        { field: 'submittedAt', title: 'Submitted' },
+        { field: 'note', title: 'Appraisal Note' },
+      ],
+      `appraisal_summary`,
+    );
+    return this.s3Service.uploadFilePath(
+      filePath,
+      user.companyId,
+      'reports',
+      'appraisals',
+    );
+  }
+
+  async exportCompetencyHeatmapToCSV(user: User, cycleId?: string) {
+    const heatmap = await this.reportService.getCompetencyHeatmap(
+      user,
+      cycleId,
+    );
+    const rows = Object.entries(heatmap).flatMap(([competency, levels]) =>
+      Object.entries(levels).map(([level, count]) => ({
+        competency,
+        level,
+        count,
+      })),
+    );
+    const filePath = await ExportUtil.exportToCSV(
+      rows,
+      [
+        { field: 'competency', title: 'Competency' },
+        { field: 'level', title: 'Level' },
+        { field: 'count', title: 'Count' },
+      ],
+      `competency_heatmap`,
+    );
+    return this.s3Service.uploadFilePath(
+      filePath,
+      user.companyId,
+      'reports',
+      'competencies',
     );
   }
 

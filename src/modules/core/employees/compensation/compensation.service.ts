@@ -66,7 +66,9 @@ export class CompensationService {
           employeeId,
           payFrequency: dto.payFrequency || 'monthly',
           currency: dto.currency,
-          grossSalary: dto.grossSalary * 100,
+          // Naira, like every other way a salary is saved.
+          grossSalary: dto.grossSalary,
+          annualRent: dto.annualRent ?? 0,
           effectiveDate: new Date().toISOString(),
         })
         .returning()
@@ -138,6 +140,7 @@ export class CompensationService {
         id: this.table.id,
         employeeId: this.table.employeeId,
         grossSalary: this.table.grossSalary,
+        annualRent: this.table.annualRent,
         payGroupId: employees.payGroupId,
         applyNhf: this.table.applyNHf,
         startDate: employees.employmentStartDate,

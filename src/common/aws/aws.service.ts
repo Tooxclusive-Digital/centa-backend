@@ -3,6 +3,7 @@ import {
   PutObjectCommand,
   S3Client,
   GetObjectCommand,
+  DeleteObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { ConfigService } from '@nestjs/config';
@@ -89,6 +90,43 @@ export class AwsService {
     );
 
     return `https://${this.configService.get('AWS_BUCKET_NAME')}.s3.amazonaws.com/${email}/${fileName}`;
+  }
+
+  /**
+   * Uploads a file that only signed links can open, for private records such
+   * as contracts and IDs. Returns the object's key.
+   */
+  async uploadPrivateFile(key: string, body: Buffer, contentType: string) {
+    await this.s3Client.send(
+      new PutObjectCommand({
+        Bucket: this.configService.get('AWS_BUCKET_NAME'),
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
+    return key;
+  }
+
+  async deleteFile(key: string) {
+    await this.s3Client.send(
+      new DeleteObjectCommand({
+        Bucket: this.configService.get('AWS_BUCKET_NAME'),
+        Key: key,
+      }),
+    );
+  }
+
+  /** The object key for a URL in this bucket, or null for any other URL. */
+  keyFromUrl(url: string): string | null {
+    const bucket = this.configService.get('AWS_BUCKET_NAME');
+    try {
+      const parsed = new URL(url);
+      if (!bucket || !parsed.hostname.startsWith(`${bucket}.s3.`)) return null;
+      return decodeURIComponent(parsed.pathname.replace(/^\//, '')) || null;
+    } catch {
+      return null;
+    }
   }
 
   async getSignedUrl(key: string): Promise<string> {

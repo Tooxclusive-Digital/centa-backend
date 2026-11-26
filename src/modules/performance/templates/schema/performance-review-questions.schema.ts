@@ -1,6 +1,7 @@
 import {
   boolean,
   index,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -26,6 +27,8 @@ export const performanceReviewQuestions = pgTable(
 
     question: text('question').notNull(),
     type: text('type').notNull(), // dropdown, text, etc.
+    // The choices for a dropdown question.
+    options: jsonb('options').$type<string[]>(),
     isMandatory: boolean('is_mandatory').default(false),
     allowNotes: boolean('allow_notes').default(false),
     isActive: boolean('is_active').default(true),

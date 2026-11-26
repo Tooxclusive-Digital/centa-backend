@@ -8,6 +8,7 @@ import { GetGoalReportDto } from './dto/get-goal-report.dto';
 import { GetFeedbackReportDto } from './dto/get-feedback-report.dto';
 import { GetAssessmentReportDto } from './dto/get-assessment-report.dto';
 import { GetTopEmployeesDto } from './dto/get-top-employees.dto';
+import { GetAppraisalReportDto } from './dto/get-appraisal-report.dto';
 import { PerformanceExportService } from './csv-performance-export.service';
 import { PerformancePdfExportService } from './performance-pdf-export.service';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
@@ -62,6 +63,22 @@ export class ReportController extends BaseController {
     return this.reportService.getAssessmentReportSummary(user, filter);
   }
 
+  @Get('appraisal-report')
+  async getAppraisalReport(
+    @CurrentUser() user: User,
+    @Query() filter?: GetAppraisalReportDto,
+  ) {
+    return this.reportService.getAppraisalReport(user, filter);
+  }
+
+  @Get('competency-heatmap')
+  async getCompetencyHeatmap(
+    @CurrentUser() user: User,
+    @Query('cycleId') cycleId?: string,
+  ) {
+    return this.reportService.getCompetencyHeatmap(user, cycleId);
+  }
+
   @Get('top-employees')
   async getTopEmployees(
     @CurrentUser() user: User,
@@ -111,6 +128,32 @@ export class ReportController extends BaseController {
       format === 'pdf'
         ? await this.pdf.exportFeedbackReportToPDF(user, filters)
         : await this.csv.exportFeedbackReportToCSV(user, filters);
+    return { url };
+  }
+
+  @Get('export-appraisal-report')
+  async exportAppraisalReport(
+    @CurrentUser() user: User,
+    @Query('format') format: 'csv' | 'pdf' = 'csv',
+    @Query() filters: GetAppraisalReportDto,
+  ) {
+    const url =
+      format === 'pdf'
+        ? await this.pdf.exportAppraisalReportToPDF(user, filters)
+        : await this.csv.exportAppraisalReportToCSV(user, filters);
+    return { url };
+  }
+
+  @Get('export-competency-heatmap')
+  async exportCompetencyHeatmap(
+    @CurrentUser() user: User,
+    @Query('format') format: 'csv' | 'pdf' = 'csv',
+    @Query('cycleId') cycleId?: string,
+  ) {
+    const url =
+      format === 'pdf'
+        ? await this.pdf.exportCompetencyHeatmapToPDF(user, cycleId)
+        : await this.csv.exportCompetencyHeatmapToCSV(user, cycleId);
     return { url };
   }
 

@@ -85,6 +85,22 @@ export class AssessmentConclusionsController extends BaseController {
   // Workflow
   // ---------------------
 
+  // The employee or the reviewer signs the finished review, when its
+  // template asks for signatures. The service checks who's signing.
+  @Post('sign')
+  @SetMetadata('anyPermissions', [
+    'performance.reviews.read',
+    'performance.reviews.submit_self',
+    ...WRITE_REVIEW,
+  ])
+  async sign(
+    @Param('assessmentId') assessmentId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.assessments.assertCanRead(assessmentId, user);
+    return this.conclusionsService.sign(assessmentId, user);
+  }
+
   // The reviewer completes the review. There is no HR approval step.
   @Post('complete')
   @SetMetadata('anyPermissions', WRITE_REVIEW)

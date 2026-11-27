@@ -35,7 +35,8 @@ export class CompanySettingsService {
     { key: 'default_currency', value: 'USD' },
     { key: 'default_timezone', value: 'UTC' },
     { key: 'default_language', value: 'en' },
-    { key: 'default_manager_id', value: 'UUID-of-super-admin-or-lead' },
+    // Chosen in Settings › Team and security; empty until then.
+    { key: 'default_manager_id', value: '' },
     { key: 'two_factor_auth', value: true },
   ];
 
@@ -183,9 +184,14 @@ export class CompanySettingsService {
     const keys = ['default_manager_id'];
 
     const map = await this.fetchSettings(companyId, keys);
-    return {
-      defaultManager: (map['default_manager_id'] as string) || '',
-    };
+    const value = map['default_manager_id'];
+    // Older companies were seeded with placeholder text; that means unset.
+    const isId =
+      typeof value === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        value,
+      );
+    return { defaultManager: isId ? value : '' };
   }
 
   async getPayrollConfig(companyId: string) {

@@ -7,7 +7,10 @@ import { CompanySettingsService } from 'src/company-settings/company-settings.se
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { employees } from 'src/drizzle/schema';
 import type { db } from 'src/drizzle/types/drizzle';
-import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
+import {
+  CURRENT_EMPLOYMENT_STATUSES,
+  LEAVER_EMPLOYMENT_STATUSES,
+} from 'src/modules/core/employees/employment-status';
 
 export type ScopeArea =
   | 'performance'
@@ -209,18 +212,37 @@ export class TeamScopeService {
   ): Promise<string | null> {
     const rows = await this.lines(companyId);
     const byId = new Map(rows.map((row) => [row.id, row]));
-    const managerId = byId.get(employeeId)?.managerId;
-    const direct = managerId ? byId.get(managerId)?.userId : null;
-    if (direct) return direct;
+    const ownUserId = byId.get(employeeId)?.userId ?? null;
+    const isLeaver = (row: Line | undefined) =>
+      (LEAVER_EMPLOYMENT_STATUSES as readonly string[]).includes(
+        row?.employmentStatus ?? '',
+      );
+
+    // Their manager, or the first one above them still employed: a manager
+    // who has left can't approve anything.
+    const seen = new Set<string>([employeeId]);
+    let managerId = byId.get(employeeId)?.managerId ?? null;
+    while (managerId && !seen.has(managerId)) {
+      seen.add(managerId);
+      const manager = byId.get(managerId);
+      if (manager && !isLeaver(manager)) {
+        if (manager.userId && manager.userId !== ownUserId) {
+          return manager.userId;
+        }
+        break;
+      }
+      managerId = manager?.managerId ?? null;
+    }
 
     const { defaultManager } =
       await this.companySettings.getDefaultManager(companyId);
     if (!defaultManager || defaultManager === employeeId) return null;
     // Stored as an employee ID; older companies may hold a user ID.
-    const fallback =
-      byId.get(defaultManager)?.userId ??
-      rows.find((row) => row.userId === defaultManager)?.userId ??
-      null;
-    return fallback === byId.get(employeeId)?.userId ? null : fallback;
+    const fallbackRow =
+      byId.get(defaultManager) ??
+      rows.find((row) => row.userId === defaultManager);
+    if (!fallbackRow || isLeaver(fallbackRow)) return null;
+    const fallback = fallbackRow.userId ?? null;
+    return fallback === ownUserId ? null : fallback;
   }
 }

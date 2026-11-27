@@ -39,6 +39,7 @@ import {
 } from './subscription-rules';
 import {
   CORE_FEATURES,
+  DEFAULT_PLANS,
   MODULE_LABELS,
   isPlanModule,
   moduleMissingFromPlan,
@@ -125,10 +126,19 @@ export class SubscriptionsService {
 
   /** The plan every company starts on: the cheapest public one. */
   private async startingPlan() {
-    const plan = (await this.plans()).find((p) => p.isPublic);
+    let plan = (await this.plans()).find((p) => p.isPublic);
     if (!plan) {
-      throw new Error('There are no subscription plans: run the migrations.');
+      // A database built from the schema alone has no plans. Add the
+      // defaults, so signing up never fails over billing.
+      await this.db
+        .insert(subscriptionPlans)
+        .values(DEFAULT_PLANS.map((p) => ({ ...p, modules: [...p.modules] })))
+        .onConflictDoNothing()
+        .execute();
+      await this.cache.del(PLANS_CACHE_KEY);
+      plan = (await this.plans()).find((p) => p.isPublic);
     }
+    if (!plan) throw new Error('There are no public subscription plans.');
     return plan;
   }
 

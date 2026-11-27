@@ -92,3 +92,49 @@ export function moduleMissingFromPlan(
   }
   return null;
 }
+
+/**
+ * The plans a new database starts with: the same as migration 0034's seed.
+ * Prices are naira per active employee per month; Enterprise is agreed.
+ */
+export const DEFAULT_PLANS: ReadonlyArray<{
+  key: string;
+  name: string;
+  rank: number;
+  pricePerEmployeeNGN: number | null;
+  minimumMonthlyNGN: number | null;
+  modules: readonly PlanModule[];
+}> = [
+  {
+    key: 'starter',
+    name: 'Starter',
+    rank: 1,
+    pricePerEmployeeNGN: 800,
+    minimumMonthlyNGN: 15000,
+    modules: [],
+  },
+  {
+    key: 'growth',
+    name: 'Growth',
+    rank: 2,
+    pricePerEmployeeNGN: 1500,
+    minimumMonthlyNGN: 35000,
+    modules: ['payroll', 'expenses', 'assets'],
+  },
+  {
+    key: 'pro',
+    name: 'Pro',
+    rank: 3,
+    pricePerEmployeeNGN: 2500,
+    minimumMonthlyNGN: 60000,
+    modules: PLAN_MODULES,
+  },
+  {
+    key: 'enterprise',
+    name: 'Enterprise',
+    rank: 4,
+    pricePerEmployeeNGN: null,
+    minimumMonthlyNGN: null,
+    modules: PLAN_MODULES,
+  },
+];

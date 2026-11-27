@@ -37,6 +37,29 @@ const formatWhen = (date: Date) =>
     minute: '2-digit',
   }).format(date);
 
+const formatTime = (date: Date) =>
+  new Intl.DateTimeFormat('en-GB', {
+    timeZone: TIME_ZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+
+const FIVE_MINUTES = 5 * 60_000;
+
+/**
+ * The meetings a run should remind about "in 30 minutes": those starting
+ * 30 to 35 minutes after the run's five-minute slot. Runs are five minutes
+ * apart, so each meeting falls in exactly one run, however late in its
+ * slot that run fires.
+ */
+export function startingSoonWindow(now = new Date()) {
+  const slot = Math.floor(now.getTime() / FIVE_MINUTES) * FIVE_MINUTES;
+  return {
+    start: new Date(slot + 6 * FIVE_MINUTES),
+    end: new Date(slot + 7 * FIVE_MINUTES),
+  };
+}
+
 /** Tomorrow in Lagos, as [start, end) instants. */
 export function tomorrowInLagos(now = new Date()) {
   const today = new Intl.DateTimeFormat('en-CA', {
@@ -309,10 +332,8 @@ export class OneOnOneNotifier {
     });
   }
 
-  /** At 8am Lagos time: both people, for one-to-ones tomorrow. */
-  @Cron('0 8 * * *', { timeZone: TIME_ZONE })
-  async remindTomorrow() {
-    const { start, end } = tomorrowInLagos();
+  /** Both people, for every meeting still scheduled in [start, end). */
+  private async remind(kind: 'reminder' | 'soon', start: Date, end: Date) {
     const due = await this.db
       .select({ id: oneOnOnes.id })
       .from(oneOnOnes)
@@ -325,31 +346,61 @@ export class OneOnOneNotifier {
       )
       .execute();
     for (const { id } of due) {
-      await this.safely('reminder', async () => {
+      await this.safely(kind, async () => {
         const loaded = await this.load(id);
-        if (!loaded) return;
-        const time = new Intl.DateTimeFormat('en-GB', {
-          timeZone: TIME_ZONE,
-          hour: '2-digit',
-          minute: '2-digit',
-        }).format(new Date(loaded.meeting.scheduledFor));
+        if (!loaded || loaded.meeting.status !== 'scheduled') return;
+        const time = formatTime(new Date(loaded.meeting.scheduledFor));
         for (const person of [loaded.manager, loaded.report]) {
           const other =
             person === loaded.manager ? loaded.report : loaded.manager;
-          await this.tell(loaded.meeting.companyId, person, {
-            title: 'One-to-one tomorrow',
-            body: `Reminder: your one-to-one with ${other.name} is tomorrow at ${time}.`,
-            email: {
-              kind: 'reminder',
-              withName: other.name,
-              when: time,
-              url: this.url(id),
-            },
-          });
+          const email = {
+            kind,
+            withName: other.name,
+            when: time,
+            url: this.url(id),
+          };
+          await this.tell(
+            loaded.meeting.companyId,
+            person,
+            kind === 'soon'
+              ? {
+                  title: 'One-to-one in 30 minutes',
+                  body: `Your one-to-one with ${other.name} starts at ${time}.`,
+                  email,
+                }
+              : {
+                  title: 'One-to-one tomorrow',
+                  body: `Reminder: your one-to-one with ${other.name} is tomorrow at ${time}.`,
+                  email,
+                },
+          );
         }
       });
     }
-    if (due.length)
-      this.logger.log(`Sent reminders for ${due.length} one-to-one(s)`);
+    return due.length;
+  }
+
+  /** At 8am Lagos time: both people, for one-to-ones tomorrow. */
+  @Cron('0 8 * * *', { timeZone: TIME_ZONE })
+  async remindTomorrow() {
+    const { start, end } = tomorrowInLagos();
+    const sent = await this.remind('reminder', start, end);
+    if (sent)
+      this.logger.log(`Sent day-before reminders for ${sent} one-to-one(s)`);
+  }
+
+  /** Every five minutes: both people, for one-to-ones starting in 30. */
+  @Cron('*/5 * * * *')
+  async remindStartingSoonNow() {
+    await this.remindStartingSoon(new Date());
+  }
+
+  /** Kept apart from the cron so tests can pass the time. */
+  async remindStartingSoon(now: Date) {
+    const { start, end } = startingSoonWindow(now);
+    const sent = await this.remind('soon', start, end);
+    if (sent)
+      this.logger.log(`Sent 30-minute reminders for ${sent} one-to-one(s)`);
+    return sent;
   }
 }

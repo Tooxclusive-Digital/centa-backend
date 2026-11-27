@@ -1,7 +1,10 @@
 import { oneOnOneIcs } from 'src/modules/notification/helpers/one-on-one-ics';
 import { oneOnOneSubject } from 'src/modules/notification/templates/one-on-one.html';
 
-import { tomorrowInLagos } from './one-on-one-notifier.service';
+import {
+  startingSoonWindow,
+  tomorrowInLagos,
+} from './one-on-one-notifier.service';
 
 describe('one-to-one calendar invites', () => {
   const base = {
@@ -49,6 +52,21 @@ describe('one-to-one reminders', () => {
   });
 });
 
+describe('30-minute reminders', () => {
+  it('pick the meetings 30 to 35 minutes after the run', () => {
+    const { start, end } = startingSoonWindow(new Date('2026-11-28T08:30:00Z'));
+    expect(start.toISOString()).toBe('2026-11-28T09:00:00.000Z');
+    expect(end.toISOString()).toBe('2026-11-28T09:05:00.000Z');
+  });
+
+  it('use the run slot, so a late run neither skips nor repeats a meeting', () => {
+    const late = startingSoonWindow(new Date('2026-11-28T08:34:59Z'));
+    expect(late.start.toISOString()).toBe('2026-11-28T09:00:00.000Z');
+    const next = startingSoonWindow(new Date('2026-11-28T08:35:00Z'));
+    expect(next.start.toISOString()).toBe(late.end.toISOString());
+  });
+});
+
 describe('one-to-one email subjects', () => {
   it('name the other person and the time', () => {
     expect(
@@ -67,5 +85,8 @@ describe('one-to-one email subjects', () => {
     ).toBe(
       'Your one-to-one with Ada Obi on Friday 28 November, 09:00 is cancelled',
     );
+    expect(
+      oneOnOneSubject({ kind: 'soon', withName: 'Ada Obi', when: '09:00' }),
+    ).toBe('In 30 minutes: one-to-one with Ada Obi at 09:00');
   });
 });

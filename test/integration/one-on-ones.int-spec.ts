@@ -1,12 +1,15 @@
 import * as bcrypt from 'bcryptjs';
 
+import { OneOnOneNotifier } from 'src/modules/performance/one-on-ones/one-on-one-notifier.service';
+
 import { addReferenceData, importDemoEmployees } from './fixtures';
 import { startApp, type Harness } from './harness';
 
 /*
  * One-to-ones: the two people in it change it; HR reads every one, and a
  * manager reads those held by leads under them. Private notes stay private.
- * Booking one emails the report a calendar invite.
+ * Booking one emails the report a calendar invite, and both get a
+ * reminder 30 minutes before.
  *
  * In the demo company Chidi manages Sani and reports to Ngozi; Zainab runs
  * another team; Ifeoma is an HR manager.
@@ -135,6 +138,47 @@ describe('one-to-ones', () => {
     ).find((row) => row.kind === 'one_on_one');
     expect(item?.meetingId).toBe(meetingId);
     expect(item?.employeeId).toBe(ids['sani.yusuf']);
+  });
+
+  it('reminds both people 30 minutes before it starts', async () => {
+    // On a five-minute mark two days out, so one run picks it up.
+    const step = 5 * 60_000;
+    const at = Math.ceil((Date.now() + 2 * 86_400_000) / step) * step;
+    const booked = await h.api('POST', '/api/one-on-ones', {
+      token: tokens['chidi.nwosu'],
+      body: {
+        reportEmployeeId: ids['sani.yusuf'],
+        scheduledFor: new Date(at).toISOString(),
+      },
+    });
+    expect(booked.status).toBeLessThan(300);
+
+    // Emails send before the run returns. Other runs may share the
+    // database, so count this run's people's emails, not meetings.
+    const reminders = async (name: string) =>
+      (await h.emailsTo(emailOf(name)))
+        .map((e) => String(e.subject))
+        .filter((subject) => subject.startsWith('In 30 minutes'));
+    const notifier = h.get(OneOnOneNotifier);
+
+    // A run 40 minutes before is too early.
+    await notifier.remindStartingSoon(new Date(at - 40 * 60_000));
+    expect(await reminders('sani.yusuf')).toEqual([]);
+
+    // The run 30 minutes before tells both of them, once.
+    await notifier.remindStartingSoon(new Date(at - 30 * 60_000));
+    for (const [to, other] of [
+      ['sani.yusuf', 'Chidi Nwosu'],
+      ['chidi.nwosu', 'Sani Yusuf'],
+    ]) {
+      const sent = await reminders(to);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatch(
+        new RegExp(
+          `^In 30 minutes: one-to-one with ${other} at \\d\\d:\\d\\d$`,
+        ),
+      );
+    }
   });
 
   it('still lets the two people in it change it', async () => {

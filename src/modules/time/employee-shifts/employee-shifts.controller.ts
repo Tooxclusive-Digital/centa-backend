@@ -10,6 +10,7 @@ import {
   Get,
   Query,
   Patch,
+  Put,
 } from '@nestjs/common';
 import type { User } from 'src/common/types/user.type';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
@@ -18,6 +19,7 @@ import { BaseController } from 'src/common/interceptor/base.controller';
 import { EmployeeShiftsService } from './employee-shifts.service';
 import { CreateEmployeeShiftDto } from './dto/create-employee-shift.dto';
 import { BulkCreateEmployeeShiftDto } from './dto/bulk-assign-employee-shifts.dto';
+import { SetWorkingDaysDto } from './dto/set-working-days.dto';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('employee-shifts')
@@ -40,6 +42,20 @@ export class EmployeeShiftsController extends BaseController {
   ) {
     await this.scope.assertCanSee(user, 'attendance', employeeId);
     return this.employeeShiftsService.assignShift(employeeId, dto, user, ip);
+  }
+
+  /** Sets the days someone works, on one shift, for one or more weeks. */
+  @Put(':employeeId/working-days')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['employee_shifts.assign'])
+  async setWorkingDays(
+    @Param('employeeId') employeeId: string,
+    @Body() dto: SetWorkingDaysDto,
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+  ) {
+    await this.scope.assertCanSee(user, 'attendance', employeeId);
+    return this.employeeShiftsService.setWorkingDays(employeeId, dto, user, ip);
   }
 
   @Patch(':assignmentId')

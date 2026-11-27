@@ -25,6 +25,7 @@ import { SeederModule } from './seed/seeder.module';
 import { PerformanceModule } from './performance/performance.module';
 import { ChecklistModule } from './checklist/checklist.module';
 import { PlatformAdminModule } from './platform-admin/platform-admin.module';
+import { BillingModule } from './billing/billing.module';
 
 @Global()
 @Module({
@@ -55,6 +56,7 @@ import { PlatformAdminModule } from './platform-admin/platform-admin.module';
     PerformanceModule,
     ChecklistModule,
     PlatformAdminModule,
+    BillingModule,
   ],
   exports: [
     CoreModule,
@@ -80,6 +82,7 @@ import { PlatformAdminModule } from './platform-admin/platform-admin.module';
     IntegrationsModule,
     SeederModule,
     ChecklistModule,
+    BillingModule,
   ],
 })
 export class ModulesModule {}

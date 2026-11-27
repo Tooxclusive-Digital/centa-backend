@@ -1,3 +1,5 @@
+import { SubscriptionsService } from 'src/modules/billing/subscriptions.service';
+import { TRIAL_DAYS } from 'src/modules/billing/subscription-rules';
 // user.service.ts
 import {
   Injectable,
@@ -47,6 +49,7 @@ export class UserService {
     private readonly invitation: InvitationService,
     private readonly companySettingsService: CompanySettingsService,
     private readonly permissionService: PermissionsService,
+    private readonly subscriptions: SubscriptionsService,
     @InjectQueue('permission-seed-queue') private permissionSeedQueue: Queue,
     private readonly performance: PerformanceTemplatesService,
     private readonly feedbackQuestionService: FeedbackQuestionService,
@@ -76,16 +79,20 @@ export class UserService {
   private async createCompany(
     dto: RegisterDto,
   ): Promise<{ id: string; name: string }> {
+    const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
     const [company] = await this.db
       .insert(companies)
       .values({
         name: dto.companyName,
         country: dto.country,
         domain: dto.domain.toLowerCase(),
-        trialEndsAt: new Date(Date.now() + 21 * 24 * 60 * 60 * 1000), // 21 days from now
+        trialEndsAt,
       })
       .returning({ id: companies.id, name: companies.name })
       .execute();
+
+    // Every new company starts on a trial, on the starting plan.
+    await this.subscriptions.startTrial(company.id, trialEndsAt);
 
     return company;
   }

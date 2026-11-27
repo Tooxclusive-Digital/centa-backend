@@ -21,6 +21,7 @@ import { DefaultRolePermissions, PermissionKeys } from './permission-keys';
 import type { User } from 'src/common/types/user.type';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { companies, employees } from 'src/drizzle/schema';
+import { SubscriptionsService } from 'src/modules/billing/subscriptions.service';
 
 @Injectable()
 export class PermissionsService implements OnApplicationBootstrap {
@@ -30,6 +31,7 @@ export class PermissionsService implements OnApplicationBootstrap {
     @Inject(DRIZZLE) private db: db,
     private readonly cache: CacheService,
     private readonly auditService: AuditService,
+    private readonly subscriptions: SubscriptionsService,
   ) {}
 
   /** Keeps the permissions table in step with the keys in code. Only adds. */
@@ -411,8 +413,9 @@ export class PermissionsService implements OnApplicationBootstrap {
   }
 
   /**
-   * A role's permission keys. Pass the company when you have it: every
-   * signed-in request calls this, and looking the company up costs a query.
+   * A role's permission keys, less those of modules the company's plan
+   * leaves out. Pass the company when you have it: every signed-in request
+   * calls this, and looking the company up costs a query.
    */
   async getPermissionKeysForUser(
     roleId: string,
@@ -428,10 +431,10 @@ export class PermissionsService implements OnApplicationBootstrap {
       companyId = role.companyId;
     }
 
-    return this.cache.getOrSetVersioned(
+    const keys = await this.cache.getOrSetVersioned(
       companyId,
-      // v2: ignore lists cached before the permission rollout grants.
-      ['role', roleId, 'permission-keys-v2'],
+      // v3: ignore lists cached before the billing permission grants.
+      ['role', roleId, 'permission-keys-v3'],
       async () => {
         const rows = await this.db
           .select({ permissionKey: permissions.key })
@@ -446,6 +449,7 @@ export class PermissionsService implements OnApplicationBootstrap {
         return rows.map((p) => p.permissionKey);
       },
     );
+    return this.subscriptions.filterPermissions(companyId, keys);
   }
 
   async getCompanyPermissionsSummary(companyId: string) {

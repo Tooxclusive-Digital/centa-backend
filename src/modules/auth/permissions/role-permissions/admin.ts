@@ -18,6 +18,7 @@ import { SalaryAdvancePermissions } from '../permission-keys/salary_advance';
 import { ShiftPermissions } from '../permission-keys/shifts';
 import { TaxPermissions } from '../permission-keys/tax';
 import { PerformancePermissions } from '../permission-keys/performance';
+import { BillingPermissions } from '../permission-keys/billing';
 
 export const AdminPermissions = [
   'dashboard.login',
@@ -32,6 +33,7 @@ export const AdminPermissions = [
   ...ExpensePermissions,
   ...LeavePermissions,
   ...CompanyPermissions,
+  ...BillingPermissions,
   ...LocationPermissions,
   ...DepartmentPermissions,
   ...OrgChartPermissions,

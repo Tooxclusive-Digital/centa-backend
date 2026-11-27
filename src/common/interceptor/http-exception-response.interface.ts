@@ -1,5 +1,7 @@
 interface error {
   message: string;
+  /** A machine-readable reason, such as SUBSCRIPTION_READ_ONLY. */
+  code?: string;
 }
 
 export interface HttpExceptionResponse {

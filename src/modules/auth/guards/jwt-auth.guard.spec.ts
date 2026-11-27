@@ -53,3 +53,123 @@ describe('permission guard', () => {
     expect(await check(employee, {})).toBe(true);
   });
 });
+
+/** The read-only part of the guard: a company whose subscription has lapsed. */
+async function readOnlyCheck(opts: {
+  method: string;
+  readOnly: boolean;
+  allowWhenReadOnly?: boolean;
+}) {
+  const guard = Object.assign(Object.create(JwtAuthGuard.prototype), {
+    jwtGuard: { canActivate: () => Promise.resolve(true) },
+    logger: { error: () => undefined, warn: () => undefined },
+    reflector: {
+      get: () => undefined,
+      getAllAndOverride: () => opts.allowWhenReadOnly ?? false,
+    },
+    subscriptions: { isReadOnly: () => Promise.resolve(opts.readOnly) },
+    reject: (
+      _request: unknown,
+      _message: string,
+      _status: number,
+      code?: string,
+    ) => {
+      throw new Error(code ?? 'denied');
+    },
+  }) as JwtAuthGuard;
+  const context = {
+    getHandler: () => ({}),
+    getClass: () => ({}),
+    switchToHttp: () => ({
+      getRequest: () => ({
+        method: opts.method,
+        user: { permissions: [], companyId: 'company' },
+        headers: {},
+      }),
+      getResponse: () => ({}),
+    }),
+  };
+  try {
+    return await guard.canActivate(context as never);
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+describe('read-only after a lapsed subscription', () => {
+  it('still allows reading', async () => {
+    expect(await readOnlyCheck({ method: 'GET', readOnly: true })).toBe(true);
+  });
+
+  it('refuses changes', async () => {
+    expect(await readOnlyCheck({ method: 'POST', readOnly: true })).toBe(
+      'SUBSCRIPTION_READ_ONLY',
+    );
+  });
+
+  it('keeps billing and signing in and out working', async () => {
+    expect(
+      await readOnlyCheck({
+        method: 'PATCH',
+        readOnly: true,
+        allowWhenReadOnly: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('leaves a paid-up company alone', async () => {
+    expect(await readOnlyCheck({ method: 'POST', readOnly: false })).toBe(true);
+  });
+});
+
+/** A module outside the company's plan: the route says so. */
+async function planCheck(missingModule: string | null) {
+  const guard = Object.assign(Object.create(JwtAuthGuard.prototype), {
+    jwtGuard: { canActivate: () => Promise.resolve(true) },
+    logger: { error: () => undefined, warn: () => undefined },
+    reflector: {
+      get: (key: string) =>
+        key === 'permissions' ? ['payroll.run.read'] : undefined,
+      getAllAndOverride: () => false,
+    },
+    subscriptions: {
+      isReadOnly: () => Promise.resolve(false),
+      moduleMissingFromPlan: () => Promise.resolve(missingModule),
+    },
+    reject: (
+      _request: unknown,
+      _message: string,
+      _status: number,
+      code?: string,
+    ) => {
+      throw new Error(code ?? 'denied');
+    },
+  }) as JwtAuthGuard;
+  const context = {
+    getHandler: () => ({}),
+    getClass: () => ({}),
+    switchToHttp: () => ({
+      getRequest: () => ({
+        method: 'GET',
+        user: { permissions: [], companyId: 'company' },
+        headers: {},
+      }),
+      getResponse: () => ({}),
+    }),
+  };
+  try {
+    return await guard.canActivate(context as never);
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+describe('modules outside the plan', () => {
+  it('says the plan leaves the module out', async () => {
+    expect(await planCheck('Payroll')).toBe('PLAN_UPGRADE_REQUIRED');
+  });
+
+  it('is a plain refusal when the role is what is missing', async () => {
+    expect(await planCheck(null)).toBe('denied');
+  });
+});

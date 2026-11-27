@@ -7,6 +7,7 @@ import { EmailVerificationService } from './services/email-verification.service'
 import { EmployeeInvitationService } from './services/employee-invitation.service';
 import { PusherService } from './services/pusher.service';
 import { PayrollApprovalEmailService } from './services/payroll-approval.service';
+import { SubscriptionRenewalEmailService } from './services/subscription-renewal-email.service';
 import { GoalNotificationService } from './services/goal-notification.service';
 import { PushNotificationService } from './services/push-notification.service';
 import { ContactEmailService } from './services/contact-email.service';
@@ -41,6 +42,7 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
     EmployeeInvitationService,
     PusherService,
     PayrollApprovalEmailService,
+    SubscriptionRenewalEmailService,
     GoalNotificationService,
     PushNotificationService,
     ContactEmailService,
@@ -61,6 +63,7 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
     EmployeeInvitationService,
     PusherService,
     PayrollApprovalEmailService,
+    SubscriptionRenewalEmailService,
     GoalNotificationService,
     PushNotificationService,
     LeaveNotificationService,

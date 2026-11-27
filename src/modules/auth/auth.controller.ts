@@ -42,9 +42,12 @@ import { RefreshJwtGuard } from './guards/refresh.guard';
 import { JwtType } from './types/user.type';
 import { RegisterDto } from './dto/register-user.dto';
 import { LoginVerificationService } from './services/login-verification.service';
+import { AllowWhenReadOnly } from 'src/modules/billing/allow-when-read-only.decorator';
 
 @UseInterceptors(AuditInterceptor)
 @Controller('auth')
+// Signing in and out keeps working while an account is read-only.
+@AllowWhenReadOnly()
 export class AuthController {
   constructor(
     private readonly auth: AuthService,

@@ -81,6 +81,8 @@ export const ManagerPermissions = [
   'performance.reviews.read',
   'performance.reviews.read_team',
   'performance.calibration.view',
+  // The Appraisals page, task form and review forms all list the cycles.
+  'performance.cycles.read',
 
   // Hiring (light)
   'jobs.read',

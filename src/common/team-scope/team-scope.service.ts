@@ -7,6 +7,7 @@ import { CompanySettingsService } from 'src/company-settings/company-settings.se
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { employees } from 'src/drizzle/schema';
 import type { db } from 'src/drizzle/types/drizzle';
+import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 export type ScopeArea =
   | 'performance'
@@ -34,7 +35,12 @@ const COMPANY_WIDE: Record<ScopeArea, readonly string[]> = {
   ],
 };
 
-type Line = { id: string; managerId: string | null; userId: string | null };
+type Line = {
+  id: string;
+  managerId: string | null;
+  userId: string | null;
+  employmentStatus: string | null;
+};
 
 /**
  * Reporting-line access. Being a manager means having people under you,
@@ -52,17 +58,38 @@ export class TeamScopeService {
   private lines(companyId: string): Promise<Line[]> {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['team-scope', 'lines'],
+      // v2: lines carry the employment status.
+      ['team-scope', 'lines-v2'],
       () =>
         this.db
           .select({
             id: employees.id,
             managerId: employees.managerId,
             userId: employees.userId,
+            employmentStatus: employees.employmentStatus,
           })
           .from(employees)
           .where(eq(employees.companyId, companyId))
           .execute(),
+    );
+  }
+
+  /**
+   * Whether anyone still employed is under this user, at any depth. That's
+   * what makes someone a line manager, whatever their role.
+   */
+  async hasCurrentReports(companyId: string, userId: string) {
+    const rows = await this.lines(companyId);
+    const me = rows.find((row) => row.userId === userId)?.id;
+    if (!me) return false;
+    const below = await this.below(companyId, me);
+    if (!below.size) return false;
+    return rows.some(
+      (row) =>
+        below.has(row.id) &&
+        (CURRENT_EMPLOYMENT_STATUSES as readonly string[]).includes(
+          row.employmentStatus ?? '',
+        ),
     );
   }
 

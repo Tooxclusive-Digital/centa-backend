@@ -93,13 +93,15 @@ export class ReportController extends BaseController {
   @Get('utilization-report')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['leave.reports'])
-  getLeaveUtilizationReport(
+  async getLeaveUtilizationReport(
     @CurrentUser() user: User,
     @Query() dto: SearchLeaveReportsDto,
   ) {
+    // Line managers get their own line's totals, HR the company's.
     return this.reportService.generateLeaveUtilizationReport(
       user.companyId,
       dto,
+      await this.scope.visibleEmployeeIds(user, 'leave'),
     );
   }
 

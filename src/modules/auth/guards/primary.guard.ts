@@ -94,6 +94,7 @@ export class PrimaryGuard implements CanActivate {
       await this.permissionsService.getPermissionKeysForUser(
         user.roleId,
         user.companyId,
+        user.id,
       );
 
     return {

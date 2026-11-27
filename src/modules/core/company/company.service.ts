@@ -342,6 +342,9 @@ export class CompanyService {
             .select({ id: announcements.id, title: announcements.title })
             .from(announcements)
             .where(eq(announcements.companyId, companyId))
+            // Newest first, as everywhere else.
+            .orderBy(desc(announcements.createdAt))
+            .limit(10)
             .execute(),
 
           this.birthdaysService.getUpcomingBirthdays(companyId, 30),

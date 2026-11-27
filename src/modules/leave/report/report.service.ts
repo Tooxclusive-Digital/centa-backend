@@ -1,7 +1,7 @@
 import { Injectable, Inject } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { and, eq, SQL, sql } from 'drizzle-orm';
+import { and, eq, inArray, SQL, sql } from 'drizzle-orm';
 import { leaveBalances } from '../schema/leave-balance.schema';
 import { leaveRequests } from '../schema/leave-requests.schema';
 import { departments, employees } from 'src/drizzle/schema';
@@ -95,7 +95,11 @@ export class LeaveReportService {
   }
 
   // 3. Departmental leave usage summary
-  async departmentLeaveSummary(companyId: string) {
+  async departmentLeaveSummary(
+    companyId: string,
+    onlyEmployeeIds?: Set<string> | null,
+  ) {
+    if (onlyEmployeeIds && !onlyEmployeeIds.size) return [];
     return this.db
       .select({
         departmentName: departments.name,
@@ -108,6 +112,9 @@ export class LeaveReportService {
         and(
           eq(leaveRequests.companyId, companyId),
           eq(leaveRequests.status, 'approved'),
+          onlyEmployeeIds
+            ? inArray(leaveRequests.employeeId, [...onlyEmployeeIds])
+            : undefined,
         ),
       )
       .groupBy(departments.name)
@@ -129,13 +136,20 @@ export class LeaveReportService {
       .execute();
   }
 
-  async searchLeaveReports(companyId: string, dto: SearchLeaveReportsDto) {
+  async searchLeaveReports(
+    companyId: string,
+    dto: SearchLeaveReportsDto,
+    onlyEmployeeIds?: Set<string> | null,
+  ) {
     const { year } = dto;
+    if (onlyEmployeeIds && !onlyEmployeeIds.size) return [];
 
     const maybeClauses = [
       eq(leaveRequests.companyId, companyId),
       eq(leaveRequests.status, 'approved'),
       year && sql`EXTRACT(YEAR FROM ${leaveRequests.startDate}) = ${year}`,
+      onlyEmployeeIds &&
+        inArray(leaveRequests.employeeId, [...onlyEmployeeIds]),
     ];
 
     const clauses = maybeClauses.filter((c): c is SQL => Boolean(c));
@@ -163,12 +177,21 @@ export class LeaveReportService {
     };
   }
 
+  /** Pass `onlyEmployeeIds` to count only those people; null counts everyone. */
   async generateLeaveUtilizationReport(
     companyId: string,
     dto: SearchLeaveReportsDto,
+    onlyEmployeeIds?: Set<string> | null,
   ) {
-    const utilization = await this.searchLeaveReports(companyId, dto);
-    const departmentUsage = await this.departmentLeaveSummary(companyId);
+    const utilization = await this.searchLeaveReports(
+      companyId,
+      dto,
+      onlyEmployeeIds,
+    );
+    const departmentUsage = await this.departmentLeaveSummary(
+      companyId,
+      onlyEmployeeIds,
+    );
 
     return {
       leaveUtilization: utilization,

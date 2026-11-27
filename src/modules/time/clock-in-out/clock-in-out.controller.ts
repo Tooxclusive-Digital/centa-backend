@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   Controller,
   Get,
   Post,
@@ -98,6 +99,12 @@ export class ClockInOutController extends BaseController {
     @Query('yearMonth') yearMonth: string, // "YYYY-MM" // "2023-10"
     @CurrentUser() user: User,
   ) {
+    // Company-wide figures: only for people who see everyone's attendance.
+    if (!this.scope.seesEveryone(user, 'attendance')) {
+      throw new ForbiddenException(
+        'Company attendance figures are for HR and admins.',
+      );
+    }
     return this.clockInOutService.getMonthlyDashboardStats(
       user.companyId,
       yearMonth,
@@ -112,6 +119,10 @@ export class ClockInOutController extends BaseController {
     @Query('yearMonth') yearMonth: string, // "YYYY-MM"
     @CurrentUser() user: User,
   ) {
+    // HR and admins see everyone; anyone else only their own line.
+    if (!this.scope.seesEveryone(user, 'attendance')) {
+      await this.scope.assertCanSee(user, 'attendance', employeeId);
+    }
     return this.clockInOutService.getEmployeeAttendanceByDate(
       employeeId,
       user.companyId,
@@ -127,6 +138,10 @@ export class ClockInOutController extends BaseController {
     @Query('yearMonth') yearMonth: string, // "YYYY-MM"
     @CurrentUser() user: User,
   ) {
+    // HR and admins see everyone; anyone else only their own line.
+    if (!this.scope.seesEveryone(user, 'attendance')) {
+      await this.scope.assertCanSee(user, 'attendance', employeeId);
+    }
     return this.clockInOutService.getEmployeeAttendanceByMonth(
       employeeId,
       user.companyId,

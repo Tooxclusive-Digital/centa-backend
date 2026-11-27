@@ -20,6 +20,8 @@ import {
 } from 'src/drizzle/schema';
 import { toCamelCase } from 'src/utils/toCamelCase';
 import { UpdateEmployeeShiftDto } from './dto/update-employee-shift.dto';
+import { SetWorkingDaysDto } from './dto/set-working-days.dto';
+import { datesInRange, planWorkingDays } from './working-days';
 import { CacheService } from 'src/common/cache/cache.service';
 import { eachDayOfInterval, format } from 'date-fns';
 import { anyOf } from 'src/common/sql-any-of';
@@ -161,6 +163,128 @@ export class EmployeeShiftsService {
     await this.cache.bumpCompanyVersion(user.companyId);
 
     return rec;
+  }
+
+  /**
+   * Sets the days someone works, on one shift, for one or more weeks, in one
+   * go: ticked days they're not on are added, ticked days on another shift
+   * move to this one, and unticked days are cleared.
+   */
+  async setWorkingDays(
+    employeeId: string,
+    dto: SetWorkingDaysDto,
+    user: User,
+    ip: string,
+  ) {
+    const [employee] = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, employeeId),
+          eq(employees.companyId, user.companyId),
+        ),
+      )
+      .execute();
+    if (!employee) {
+      throw new BadRequestException(`Employee ${employeeId} not found.`);
+    }
+
+    const [shift] = await this.db
+      .select({ id: shifts.id })
+      .from(shifts)
+      .where(
+        and(eq(shifts.id, dto.shiftId), eq(shifts.companyId, user.companyId)),
+      )
+      .execute();
+    if (!shift) {
+      throw new BadRequestException(`Shift ${dto.shiftId} not found.`);
+    }
+
+    const weekStart = dto.weekStart.slice(0, 10);
+    const range = datesInRange(weekStart, dto.weeks);
+    const first = range[0].date;
+    const last = range[range.length - 1].date;
+
+    const result = await this.db.transaction(async (trx) => {
+      const existing = await trx
+        .select({
+          id: employeeShifts.id,
+          shiftDate: employeeShifts.shiftDate,
+          shiftId: employeeShifts.shiftId,
+        })
+        .from(employeeShifts)
+        .where(
+          and(
+            eq(employeeShifts.companyId, user.companyId),
+            eq(employeeShifts.employeeId, employeeId),
+            eq(employeeShifts.isDeleted, false),
+            gte(employeeShifts.shiftDate, first),
+            lte(employeeShifts.shiftDate, last),
+          ),
+        )
+        .execute();
+
+      const plan = planWorkingDays(
+        existing.map((row) => ({ ...row, shiftDate: String(row.shiftDate) })),
+        { ...dto, weekStart },
+      );
+
+      if (plan.add.length) {
+        await trx
+          .insert(employeeShifts)
+          .values(
+            plan.add.map((shiftDate) => ({
+              companyId: user.companyId,
+              employeeId,
+              shiftId: dto.shiftId,
+              shiftDate,
+            })),
+          )
+          .execute();
+      }
+      if (plan.move.length) {
+        await trx
+          .update(employeeShifts)
+          .set({ shiftId: dto.shiftId })
+          .where(
+            and(
+              eq(employeeShifts.companyId, user.companyId),
+              inArray(employeeShifts.id, plan.move),
+            ),
+          )
+          .execute();
+      }
+      if (plan.remove.length) {
+        await trx
+          .update(employeeShifts)
+          .set({ isDeleted: true })
+          .where(
+            and(
+              eq(employeeShifts.companyId, user.companyId),
+              inArray(employeeShifts.id, plan.remove),
+            ),
+          )
+          .execute();
+      }
+      return {
+        added: plan.add.length,
+        changed: plan.move.length,
+        removed: plan.remove.length,
+      };
+    });
+
+    await this.auditService.logAction({
+      action: 'update',
+      entity: 'employee shift',
+      details: `Set working days from ${first} to ${last}`,
+      entityId: employeeId,
+      userId: user.id,
+      ipAddress: ip,
+      changes: { before: {}, after: { ...dto, ...result } },
+    });
+    await this.cache.bumpCompanyVersion(user.companyId);
+    return result;
   }
 
   async updateShift(

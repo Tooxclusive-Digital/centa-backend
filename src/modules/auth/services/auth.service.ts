@@ -89,6 +89,7 @@ export class AuthService {
       await this.permissionsService.getPermissionKeysForUser(
         updatedUser.roleId,
         updatedUser.companyId,
+        updatedUser.id,
       );
 
     const checklistStatus = await this.checklist.getOverallChecklistStatus(

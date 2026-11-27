@@ -10,6 +10,15 @@ import { CustomHttpExceptionResponse } from 'src/common/interceptor/http-excepti
 import { PrimaryGuard } from './primary.guard';
 import { AuthenticatedRequest } from '../types/custom-request.interface'; // Import the custom type
 import * as fs from 'fs';
+import { SubscriptionsService } from 'src/modules/billing/subscriptions.service';
+import { ALLOW_WHEN_READ_ONLY } from 'src/modules/billing/allow-when-read-only.decorator';
+
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const DENIED_MESSAGE = `You don't have permission to perform this action.`;
+export const notOnPlanMessage = (module: string) =>
+  `${module} isn’t part of your company’s CentaHR plan. An admin can change the plan from Billing and plan.`;
+export const READ_ONLY_MESSAGE =
+  'Your company’s CentaHR subscription has lapsed, so the account is read-only. An admin can renew it from Billing and plan.';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -18,6 +27,7 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly jwtGuard: PrimaryGuard,
+    private readonly subscriptions: SubscriptionsService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -48,12 +58,9 @@ export class JwtAuthGuard implements CanActivate {
       );
 
       if (!hasPermission) {
+        await this.rejectIfNotOnPlan(request, requiredPermissions);
         // 403, not 401: a new token wouldn't help, so clients mustn't refresh.
-        this.reject(
-          request,
-          `You don't have permission to perform this action.`,
-          403,
-        );
+        this.reject(request, DENIED_MESSAGE, 403);
       }
     }
 
@@ -65,14 +72,49 @@ export class JwtAuthGuard implements CanActivate {
       anyOf.length > 0 &&
       !anyOf.some((perm) => user?.permissions.includes(perm))
     ) {
-      this.reject(
-        request,
-        `You don't have permission to perform this action.`,
-        403,
-      );
+      await this.rejectIfNotOnPlan(request, anyOf);
+      this.reject(request, DENIED_MESSAGE, 403);
+    }
+
+    // A lapsed subscription leaves the account read-only: reading still
+    // works, changes don't, except signing in and out and billing.
+    if (
+      user?.companyId &&
+      !READ_METHODS.has(String(request.method).toUpperCase()) &&
+      !this.reflector.getAllAndOverride<boolean>(ALLOW_WHEN_READ_ONLY, [
+        context.getHandler(),
+        context.getClass(),
+      ]) &&
+      (await this.subscriptions.isReadOnly(user.companyId))
+    ) {
+      this.reject(request, READ_ONLY_MESSAGE, 403, 'SUBSCRIPTION_READ_ONLY');
     }
 
     return true;
+  }
+
+  /**
+   * When the plan leaves out the module a route belongs to, says so, rather
+   * than calling it a missing permission.
+   */
+  private async rejectIfNotOnPlan(
+    request: AuthenticatedRequest,
+    keys: string[],
+  ) {
+    const companyId = request.user?.companyId;
+    if (!companyId || !this.subscriptions) return;
+    const missing = await this.subscriptions.moduleMissingFromPlan(
+      companyId,
+      keys.filter((key) => !request.user?.permissions.includes(key)),
+    );
+    if (missing) {
+      this.reject(
+        request,
+        notOnPlanMessage(missing),
+        403,
+        'PLAN_UPGRADE_REQUIRED',
+      );
+    }
   }
 
   private handleUnauthorized(request: AuthenticatedRequest, error: any): void {
@@ -83,10 +125,11 @@ export class JwtAuthGuard implements CanActivate {
     request: AuthenticatedRequest,
     error: any,
     statusCode: 401 | 403,
+    code?: string,
   ): void {
     const errorResponse: CustomHttpExceptionResponse = {
       status: 'error',
-      error: { message: error },
+      error: code ? { message: error, code } : { message: error },
     };
 
     const errorLog = this.logError(errorResponse, request);

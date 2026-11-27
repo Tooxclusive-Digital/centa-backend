@@ -47,6 +47,7 @@ export const ManagerPermissions = [
 
   // Company & Org (read-only)
   'company.read',
+  'billing.read',
   'company.summary',
   'locations.read',
   'department.read',

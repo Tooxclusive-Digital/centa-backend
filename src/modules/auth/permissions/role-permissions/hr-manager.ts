@@ -35,6 +35,8 @@ export const HrManagerPermissions = [
   ...ExpensePermissions,
   ...LeavePermissions,
   ...CompanyPermissions,
+  // Sees the plan and billing; admins change the billing details.
+  'billing.read',
   ...LocationPermissions,
   ...DepartmentPermissions,
   ...OrgChartPermissions,

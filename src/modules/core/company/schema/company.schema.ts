@@ -40,6 +40,13 @@ export const companies = pgTable(
     primaryContactEmail: varchar('primary_contact_email', { length: 255 }),
     primaryContactPhone: varchar('primary_contact_phone', { length: 20 }),
 
+    // Who gets billing emails and what goes on their invoices. The billing
+    // email falls back to the primary contact email when it's blank.
+    billingEmail: varchar('billing_email', { length: 255 }),
+    billingContactName: varchar('billing_contact_name', { length: 255 }),
+    billingPhone: varchar('billing_phone', { length: 20 }),
+    billingAddress: varchar('billing_address', { length: 500 }),
+
     subscriptionPlan: planEnum('subscription_plan').notNull().default('free'),
     trialEndsAt: timestamp('trial_ends_at'),
 

@@ -229,12 +229,12 @@ export class ExpensesService {
       await this.pusher.createEmployeeNotification(
         user.companyId,
         expense.employeeId,
-        `Your expense request has been auto-approved`,
+        `Your reimbursement request has been auto-approved`,
         'expense',
       );
       await this.pusher.createNotification(
         user.companyId,
-        `Your expense request has been auto-approved`,
+        `Your reimbursement request has been auto-approved`,
         'expense',
       );
 
@@ -308,7 +308,7 @@ export class ExpensesService {
 
     await this.pusher.createNotification(
       user.companyId,
-      `Expense request by ${user.firstName} ${user.lastName} for ${dto.purpose} has been created.`,
+      `Reimbursement request by ${user.firstName} ${user.lastName} for ${dto.purpose} has been created.`,
       'expense',
     );
 
@@ -319,7 +319,7 @@ export class ExpensesService {
       entity: 'expense',
       entityId: expense.id,
       userId: user.id,
-      details: 'Expense created',
+      details: 'Reimbursement created',
       changes: {
         date: expense.date,
         category: expense.category,
@@ -461,7 +461,7 @@ export class ExpensesService {
       entity: 'expense',
       entityId: updated.id,
       userId: user.id,
-      details: 'Expense updated',
+      details: 'Reimbursement updated',
       changes: {
         date: updated.date,
         category: updated.category,
@@ -503,7 +503,9 @@ export class ExpensesService {
       .execute();
 
     if (!expense || (user && expense.companyId !== user.companyId)) {
-      throw new NotFoundException(`Expense with ID ${expenseId} not found`);
+      throw new NotFoundException(
+        `Reimbursement with ID ${expenseId} not found`,
+      );
     }
 
     if (!expense.workflowId) {
@@ -590,18 +592,18 @@ export class ExpensesService {
       .limit(1)
       .execute();
 
-    if (!expense) throw new NotFoundException(`Expense not found`);
+    if (!expense) throw new NotFoundException(`Reimbursement not found`);
     if (
       expense.approvalStatus === 'approved' ||
       expense.approvalStatus === 'rejected'
     ) {
       throw new BadRequestException(
-        `This expense has already been ${expense.approvalStatus}.`,
+        `This reimbursement has already been ${expense.approvalStatus}.`,
       );
     }
     if (!expense.workflowId) {
       throw new BadRequestException(
-        `Approval workflow not initialized for this expense.`,
+        `Approval workflow not initialized for this reimbursement.`,
       );
     }
 
@@ -669,18 +671,18 @@ export class ExpensesService {
       await this.pusher.createEmployeeNotification(
         user.companyId,
         expense.employeeId,
-        `Your expense request has been ${action}`,
+        `Your reimbursement request has been ${action}`,
         'expense',
       );
       await this.pusher.createNotification(
         user.companyId,
-        `Your expense request has been ${action}`,
+        `Your reimbursement request has been ${action}`,
         'expense',
       );
 
       await this.push.createAndSendToEmployee(expense.employeeId, {
-        title: 'Expense Request Update',
-        body: `Your expense request has been ${action}`,
+        title: 'Reimbursement request update',
+        body: `Your reimbursement request has been ${action}`,
         route: '/screens/dashboard/reimbursement/reimbursement-details',
         data: {
           id: expenseId,
@@ -691,7 +693,7 @@ export class ExpensesService {
       // write -> invalidate
       await this.cache.bumpCompanyVersion(expense.companyId);
 
-      return `Expense rejected successfully`;
+      return `Reimbursement rejected successfully`;
     }
 
     if (isFallback) {
@@ -720,18 +722,18 @@ export class ExpensesService {
       await this.pusher.createEmployeeNotification(
         user.companyId,
         expense.employeeId,
-        `Your expense request has been ${action}`,
+        `Your reimbursement request has been ${action}`,
         'expense',
       );
       await this.pusher.createNotification(
         user.companyId,
-        `Your expense request has been ${action}`,
+        `Your reimbursement request has been ${action}`,
         'expense',
       );
 
       await this.push.createAndSendToEmployee(expense.employeeId, {
-        title: 'Expense Request Update',
-        body: `Your expense request has been ${action}`,
+        title: 'Reimbursement request update',
+        body: `Your reimbursement request has been ${action}`,
         route: '/screens/dashboard/reimbursement/reimbursement-details',
         data: {
           id: expenseId,
@@ -742,7 +744,7 @@ export class ExpensesService {
       // write -> invalidate
       await this.cache.bumpCompanyVersion(expense.companyId);
 
-      return `Expense fully approved via fallback`;
+      return `Reimbursement fully approved via fallback`;
     }
 
     await this.db
@@ -773,18 +775,18 @@ export class ExpensesService {
     await this.pusher.createEmployeeNotification(
       user.companyId,
       expense.employeeId,
-      `Your expense request has been ${action}`,
+      `Your reimbursement request has been ${action}`,
       'expense',
     );
     await this.pusher.createNotification(
       user.companyId,
-      `Your expense request has been ${action}`,
+      `Your reimbursement request has been ${action}`,
       'expense',
     );
 
     await this.push.createAndSendToEmployee(expense.employeeId, {
-      title: 'Expense Request Update',
-      body: `Your expense request has been ${action}`,
+      title: 'Reimbursement request update',
+      body: `Your reimbursement request has been ${action}`,
       route: '/screens/dashboard/reimbursement/reimbursement-details',
       data: {
         id: expenseId,
@@ -795,7 +797,7 @@ export class ExpensesService {
     // write -> invalidate
     await this.cache.bumpCompanyVersion(expense.companyId);
 
-    return `Expense ${action} successfully`;
+    return `Reimbursement ${action} successfully`;
   }
 
   async remove(id: string, user: User) {
@@ -812,7 +814,7 @@ export class ExpensesService {
       entity: 'expense',
       entityId: updated.id,
       userId: user.id,
-      details: 'Expense soft-deleted',
+      details: 'Reimbursement soft-deleted',
       changes: { deletedAt: updated.deletedAt },
     });
 
@@ -897,7 +899,7 @@ export class ExpensesService {
       .from(expenses)
       .where(eq(expenses.id, id));
     if (!expense)
-      throw new BadRequestException(`Expense with ID ${id} not found`);
+      throw new BadRequestException(`Reimbursement with ID ${id} not found`);
     return expense;
   }
 

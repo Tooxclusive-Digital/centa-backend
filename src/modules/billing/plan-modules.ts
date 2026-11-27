@@ -25,7 +25,7 @@ export type PlanModule = (typeof PLAN_MODULES)[number];
 
 export const MODULE_LABELS: Record<PlanModule, string> = {
   payroll: 'Payroll',
-  expenses: 'Expenses',
+  expenses: 'Reimbursements',
   assets: 'Assets',
   performance: 'Performance',
   recruitment: 'Hiring',

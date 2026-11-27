@@ -13,6 +13,7 @@ export type OneOnOneEmailKind =
   | 'rescheduled'
   | 'cancelled'
   | 'reminder'
+  | 'soon'
   | 'completed';
 
 export interface OneOnOneEmailProps {
@@ -45,6 +46,10 @@ const COPY: Record<OneOnOneEmailKind, { title: string; heading: string }> = {
     title: 'One-to-one tomorrow',
     heading: 'Your one-to-one is tomorrow',
   },
+  soon: {
+    title: 'One-to-one in 30 minutes',
+    heading: 'Your one-to-one starts soon',
+  },
   completed: {
     title: 'One-to-one notes',
     heading: 'Notes from your one-to-one',
@@ -64,6 +69,8 @@ export function oneOnOneSubject(
       return `Your one-to-one with ${p.withName} on ${p.when} is cancelled`;
     case 'reminder':
       return `Reminder: one-to-one with ${p.withName} tomorrow, ${p.when}`;
+    case 'soon':
+      return `In 30 minutes: one-to-one with ${p.withName} at ${p.when}`;
     case 'completed':
       return `Notes from your one-to-one with ${p.withName}`;
   }
@@ -77,6 +84,7 @@ export const oneOnOneHtml = (p: OneOnOneEmailProps): string => {
     rescheduled: `${withName} has moved your one-to-one${p.previousWhen ? ` from ${esc(p.previousWhen)}` : ''}.`,
     cancelled: `${withName} has cancelled your one-to-one.`,
     reminder: `A reminder that you meet ${withName} tomorrow. Add anything you'd like to talk about to the agenda.`,
+    soon: `You meet ${withName} in 30 minutes. Have a look at the agenda before you start.`,
     completed: `Here's what was noted in your one-to-one with ${withName}.`,
   }[p.kind];
 

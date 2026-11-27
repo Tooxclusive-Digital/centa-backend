@@ -30,7 +30,7 @@ const cached: Record<string, unknown> = {
   delegations: [{ fromUserId: 'u1', toUserId: 'u4' }],
   away: [{ userId: 'u6' }],
   timing: { remindAfterDays: 2, escalateAfterDays: 5 },
-  'role-holders': [
+  'role-holders-v2': [
     { userId: 'u0', role: 'ceo_title' },
     { userId: 'u3', role: 'hr_manager' },
     { userId: 'u4', role: 'finance_officer' },
@@ -219,5 +219,31 @@ describe('approval routing', () => {
     ])('%s', async (_name, user, s, since, expected) => {
       expect(await routing.inboxReason(user, s, since)).toBe(expected);
     });
+  });
+});
+
+describe('role steps and the fallback', () => {
+  it('names the HR manager for someone else’s request', async () => {
+    expect(await routing.concreteApprover(COMPANY, 'e2', 'hr_manager')).toBe(
+      'u3',
+    );
+  });
+
+  it('never names the person asking for their own request', async () => {
+    expect(
+      await routing.concreteApprover(COMPANY, 'e3', 'hr_manager'),
+    ).toBeNull();
+  });
+
+  it('falls back to HR first', async () => {
+    expect(await routing.fallbackApprover(COMPANY, 'u2')).toEqual({
+      userId: 'u3',
+      role: 'hr_manager',
+    });
+  });
+
+  it('falls back to nobody rather than the person asking', async () => {
+    // Here nobody but u3 holds HR, admin or super admin.
+    expect(await routing.fallbackApprover(COMPANY, 'u3')).toBeNull();
   });
 });

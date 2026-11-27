@@ -25,18 +25,22 @@ import {
   oneOnOnePrivateNotes,
   oneOnOnes,
 } from './schema/one-on-ones.schema';
+import { OneOnOneNotifier } from './one-on-one-notifier.service';
 
 type Meeting = typeof oneOnOnes.$inferSelect;
 
 /**
- * Meetings between a manager and someone under them. Only those two can open
- * one, HR included: people need to be able to speak freely here.
+ * Meetings between a manager and someone under them. Only those two can
+ * change one. HR and admins can read every one-to-one, and a manager can
+ * read those held by leads anywhere under them; private notes stay with
+ * whoever wrote them.
  */
 @Injectable()
 export class OneOnOnesService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly scope: TeamScopeService,
+    private readonly notifier: OneOnOneNotifier,
   ) {}
 
   private async me(user: User) {
@@ -46,8 +50,16 @@ export class OneOnOnesService {
     return id;
   }
 
-  private async open(user: User, id: string) {
-    const me = await this.me(user);
+  /** HR and admins see every one-to-one in the company. */
+  private seesAll(user: User) {
+    return this.scope.seesEveryone(user, 'performance');
+  }
+
+  /**
+   * A meeting, for one of the two people in it, or with `read`, for someone
+   * who oversees it: HR, or anyone the meeting's manager reports up to.
+   */
+  private async open(user: User, id: string, mode: 'edit' | 'read' = 'edit') {
     const [meeting] = await this.db
       .select()
       .from(oneOnOnes)
@@ -55,10 +67,27 @@ export class OneOnOnesService {
       .limit(1)
       .execute();
     if (!meeting) throw new NotFoundException('One-to-one not found.');
-    if (meeting.managerId !== me && meeting.reportId !== me) {
-      throw new ForbiddenException('Only the two people in it can open this.');
+    const me = await this.scope.employeeIdOf(user);
+    if (me && (meeting.managerId === me || meeting.reportId === me)) {
+      return {
+        meeting,
+        me,
+        role: meeting.managerId === me ? 'manager' : 'report',
+      } as const;
     }
-    return { meeting, me };
+    if (mode === 'read') {
+      const oversees =
+        this.seesAll(user) ||
+        (me
+          ? (await this.scope.below(user.companyId, me)).has(meeting.managerId)
+          : false);
+      if (oversees) return { meeting, me, role: 'viewer' } as const;
+    }
+    throw new ForbiddenException(
+      mode === 'read'
+        ? 'You can only see one-to-ones in your part of the company.'
+        : 'Only the two people in it can change this.',
+    );
   }
 
   private async people(ids: string[]) {
@@ -86,34 +115,64 @@ export class OneOnOnesService {
     );
   }
 
+  /**
+   * Your one-to-ones, and those you oversee: every one for HR, otherwise
+   * those held by leads under you.
+   */
   async list(user: User) {
     const me = await this.scope.employeeIdOf(user);
-    if (!me) return [];
+    const all = this.seesAll(user);
+    if (!me && !all) return [];
+    const leadsUnder =
+      me && !all ? [...(await this.scope.below(user.companyId, me))] : [];
+
+    const mine = me
+      ? [eq(oneOnOnes.managerId, me), eq(oneOnOnes.reportId, me)]
+      : [];
     const meetings = await this.db
       .select()
       .from(oneOnOnes)
       .where(
         and(
           eq(oneOnOnes.companyId, user.companyId),
-          or(eq(oneOnOnes.managerId, me), eq(oneOnOnes.reportId, me)),
+          all
+            ? undefined
+            : or(
+                ...mine,
+                ...(leadsUnder.length
+                  ? [inArray(oneOnOnes.managerId, leadsUnder)]
+                  : []),
+              ),
         ),
       )
       .orderBy(desc(oneOnOnes.scheduledFor))
-      .limit(100)
+      // The page filters by status, person, month and cycle.
+      .limit(500)
       .execute();
 
     const names = await this.people([
       ...new Set(meetings.flatMap((m) => [m.managerId, m.reportId])),
     ]);
-    return meetings.map((meeting) => ({
-      id: meeting.id,
-      scheduledFor: meeting.scheduledFor,
-      status: meeting.status,
-      myRole: meeting.managerId === me ? 'manager' : 'report',
-      withPerson: names.get(
-        meeting.managerId === me ? meeting.reportId : meeting.managerId,
-      ),
-    }));
+    return meetings.map((meeting) => {
+      const myRole =
+        meeting.managerId === me
+          ? 'manager'
+          : meeting.reportId === me
+            ? 'report'
+            : 'viewer';
+      return {
+        id: meeting.id,
+        scheduledFor: meeting.scheduledFor,
+        status: meeting.status,
+        myRole,
+        // For your own: the other person. For one you oversee: the lead.
+        withPerson: names.get(
+          myRole === 'manager' ? meeting.reportId : meeting.managerId,
+        ),
+        manager: names.get(meeting.managerId),
+        report: names.get(meeting.reportId),
+      };
+    });
   }
 
   async create(user: User, dto: CreateOneOnOneDto) {
@@ -124,7 +183,7 @@ export class OneOnOnesService {
       );
     }
 
-    return this.db.transaction(async (tx) => {
+    const created = await this.db.transaction(async (tx) => {
       const [created] = await tx
         .insert(oneOnOnes)
         .values({
@@ -172,6 +231,9 @@ export class OneOnOnesService {
       }
       return created;
     });
+    // Told in the background, so a slow mail server never holds this up.
+    void this.notifier.scheduled(created.id, user.id);
+    return created;
   }
 
   private async tasksOf(meeting: Meeting) {
@@ -191,7 +253,7 @@ export class OneOnOnesService {
   }
 
   async get(user: User, id: string) {
-    const { meeting, me } = await this.open(user, id);
+    const { meeting, role } = await this.open(user, id, 'read');
     const [items, note, names, tasks] = await Promise.all([
       this.db
         .select()
@@ -220,7 +282,9 @@ export class OneOnOnesService {
       scheduledFor: meeting.scheduledFor,
       status: meeting.status,
       sharedNotes: meeting.sharedNotes ?? '',
-      myRole: meeting.managerId === me ? 'manager' : 'report',
+      myRole: role,
+      // Only the two people in it change it; others read it.
+      canEdit: role !== 'viewer',
       manager: names.get(meeting.managerId),
       report: names.get(meeting.reportId),
       agenda: items.map((item) => ({
@@ -231,7 +295,7 @@ export class OneOnOnesService {
         goalTitle: item.goalId ? (titles.get(item.goalId) ?? null) : null,
         mine: item.addedBy === user.id,
       })),
-      privateNote: note[0]?.body ?? '',
+      privateNote: role === 'viewer' ? '' : (note[0]?.body ?? ''),
       tasks,
     };
   }
@@ -262,6 +326,24 @@ export class OneOnOnesService {
       })
       .where(eq(oneOnOnes.id, id))
       .execute();
+
+    // Tell the other person what changed, in the background.
+    const movedTo = dto.scheduledFor ? new Date(dto.scheduledFor) : null;
+    if (dto.status === 'cancelled' && meeting.status !== 'cancelled') {
+      void this.notifier.cancelled(id, user.id);
+    } else if (dto.status === 'completed' && meeting.status !== 'completed') {
+      void this.notifier.completed(id);
+    } else if (
+      movedTo &&
+      movedTo.getTime() !== new Date(meeting.scheduledFor).getTime() &&
+      (dto.status ?? meeting.status) === 'scheduled'
+    ) {
+      void this.notifier.rescheduled(
+        id,
+        new Date(meeting.scheduledFor),
+        user.id,
+      );
+    }
     return this.get(user, id);
   }
 
@@ -282,6 +364,7 @@ export class OneOnOnesService {
         goalId: dto.goalId ?? null,
       })
       .execute();
+    void this.notifier.agendaAdded(id, user.id, dto.body.trim());
     return this.get(user, id);
   }
 

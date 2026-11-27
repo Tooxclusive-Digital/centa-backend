@@ -63,3 +63,76 @@ describe('who counts as a line manager', () => {
     expect(await scope.hasCurrentReports('co', 'u-nobody')).toBe(false);
   });
 });
+
+/** Line managers for approvals, with a default manager setting. */
+function scopeWithDefault(
+  rows: {
+    id: string;
+    managerId: string | null;
+    userId: string | null;
+    employmentStatus: string;
+  }[],
+  defaultManager = '',
+) {
+  return Object.assign(Object.create(TeamScopeService.prototype), {
+    lines: () => Promise.resolve(rows),
+    companySettings: {
+      getDefaultManager: () => Promise.resolve({ defaultManager }),
+    },
+  }) as TeamScopeService;
+}
+
+describe('whose line manager approves', () => {
+  const rows = [
+    { id: 'ceo', managerId: null, userId: 'u-ceo', employmentStatus: 'active' },
+    {
+      id: 'head',
+      managerId: 'ceo',
+      userId: 'u-head',
+      employmentStatus: 'active',
+    },
+    {
+      id: 'gone',
+      managerId: 'head',
+      userId: 'u-gone',
+      employmentStatus: 'resigned',
+    },
+    {
+      id: 'ada',
+      managerId: 'gone',
+      userId: 'u-ada',
+      employmentStatus: 'active',
+    },
+    {
+      id: 'solo',
+      managerId: null,
+      userId: 'u-solo',
+      employmentStatus: 'active',
+    },
+    { id: 'hr', managerId: null, userId: 'u-hr', employmentStatus: 'active' },
+  ];
+
+  it('skips a manager who has left, to the next one up', async () => {
+    expect(await scopeWithDefault(rows).lineManagerUserId('co', 'ada')).toBe(
+      'u-head',
+    );
+  });
+
+  it('uses the default manager for someone with no manager', async () => {
+    expect(
+      await scopeWithDefault(rows, 'hr').lineManagerUserId('co', 'solo'),
+    ).toBe('u-hr');
+  });
+
+  it('has nobody when no default manager is set', async () => {
+    expect(
+      await scopeWithDefault(rows).lineManagerUserId('co', 'solo'),
+    ).toBeNull();
+  });
+
+  it("isn't a default manager who has left", async () => {
+    expect(
+      await scopeWithDefault(rows, 'gone').lineManagerUserId('co', 'solo'),
+    ).toBeNull();
+  });
+});

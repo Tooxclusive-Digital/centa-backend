@@ -22,6 +22,7 @@ import {
   normalizeSteps,
 } from './approval-steps';
 import { approvalDelegations } from './schema/approval-delegations.schema';
+import { LEAVER_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 /** How someone got the right to act: their own step, standing in, or escalation. */
 export type Acting = 'self' | 'delegate' | 'escalation' | 'admin';
@@ -112,7 +113,7 @@ export class ApprovalRoutingService {
 
   /**
    * For modules that store one approver per step (leave): the person a
-   * step names, or the first holder of its role.
+   * step names, or a holder of its role who isn't the person asking.
    */
   async concreteApprover(
     companyId: string,
@@ -122,18 +123,51 @@ export class ApprovalRoutingService {
     if (isPersonStep(approver)) {
       return this.personFor(companyId, employeeId, approver);
     }
-    return this.firstUserWithRole(companyId, canonicalApprover(approver));
+    const requester = (await this.scope.allLines(companyId)).find(
+      (line) => line.id === employeeId,
+    )?.userId;
+    return this.firstUserWithRole(
+      companyId,
+      canonicalApprover(approver),
+      requester ?? undefined,
+    );
   }
 
+  /** The longest-standing holder of a role who still works here. */
   async firstUserWithRole(
     companyId: string,
     role: string,
+    exceptUserId?: string,
   ): Promise<string | null> {
     const holders = await this.roleHolders(companyId);
     return (
-      holders.find((holder) => this.roleMatches(holder.role, role))?.userId ??
-      null
+      holders.find(
+        (holder) =>
+          holder.employed !== false &&
+          holder.userId !== exceptUserId &&
+          this.roleMatches(holder.role, role),
+      )?.userId ?? null
     );
+  }
+
+  /**
+   * Who approves when no step finds anyone: HR first, as everything should
+   * go through HR, then an admin, and the super admin only as a last
+   * resort. Never the person asking, unless they're the only one there is.
+   */
+  async fallbackApprover(
+    companyId: string,
+    requesterUserId?: string,
+  ): Promise<{ userId: string; role: string } | null> {
+    for (const role of ['hr_manager', 'admin', 'super_admin']) {
+      const userId = await this.firstUserWithRole(
+        companyId,
+        role,
+        requesterUserId,
+      );
+      if (userId) return { userId, role };
+    }
+    return null;
   }
 
   /** Each employee → their department head's employee ID. */
@@ -157,21 +191,42 @@ export class ApprovalRoutingService {
       );
   }
 
-  /** Every login in the company with its role. */
+  /**
+   * Every login in the company with its role, and whether they still work
+   * here (a login without an employee record counts as employed).
+   */
   private roleHolders(
     companyId: string,
-  ): Promise<{ userId: string; role: string }[]> {
+  ): Promise<{ userId: string; role: string; employed: boolean }[]> {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['approvals', 'role-holders'],
-      () =>
-        this.db
-          .select({ userId: users.id, role: companyRoles.name })
+      ['approvals', 'role-holders-v2'],
+      async () => {
+        const rows = await this.db
+          .select({
+            userId: users.id,
+            role: companyRoles.name,
+            employmentStatus: employees.employmentStatus,
+          })
           .from(users)
           .innerJoin(companyRoles, eq(companyRoles.id, users.companyRoleId))
+          .leftJoin(
+            employees,
+            and(
+              eq(employees.userId, users.id),
+              eq(employees.companyId, companyId),
+            ),
+          )
           .where(eq(users.companyId, companyId))
           .orderBy(users.createdAt)
-          .execute(),
+          .execute();
+        return rows.map(({ employmentStatus, ...row }) => ({
+          ...row,
+          employed: !(LEAVER_EMPLOYMENT_STATUSES as readonly string[]).includes(
+            employmentStatus ?? '',
+          ),
+        }));
+      },
     );
   }
 

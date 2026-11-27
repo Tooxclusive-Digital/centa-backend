@@ -29,6 +29,7 @@ import { BlockedDaysService } from '../blocked-days/blocked-days.service';
 import { ReservedDaysService } from '../reserved-days/reserved-days.service';
 import { CacheService } from 'src/common/cache/cache.service';
 import { LeaveNotificationService } from 'src/modules/notification/services/leave-notification.service';
+import { planApprovalChain } from 'src/common/approvals/approval-chain';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
 import { stepsFor } from 'src/common/approvals/approval-steps';
@@ -250,53 +251,28 @@ export class LeaveRequestService {
     const multiLevel =
       await this.leaveSettingsService.isMultiLevelApproval(companyId);
 
-    let approverId = '';
-    const approvalChain: {
-      level: number;
-      approverRole: string;
-      approverId: string;
-      status: string;
-      actionedAt: Date | null;
-    }[] = [];
-
-    if (multiLevel) {
-      // In approval order, skipping steps this length of leave doesn't reach.
-      const chain = stepsFor(
-        await this.leaveSettingsService.getApprovalChain(companyId),
-        effectiveLeaveDays,
-      );
-      let level = 0;
-      for (const { approver: role } of chain) {
-        const approver = await this.determineApproverByRole(
-          employee.id,
-          companyId,
-          role,
-        );
-
-        if (!approver) {
-          throw new NotFoundException(`Approver for role '${role}' not found.`);
-        }
-
-        approvalChain.push({
-          level,
-          approverRole: role,
-          approverId: approver,
-          status: 'pending',
-          actionedAt: null,
-        });
-
-        level++;
-      }
-      approverId = approvalChain[0].approverId;
-    } else {
-      const approverSetting =
-        await this.leaveSettingsService.getApproverSetting(companyId);
-      approverId = await this.determineApproverByRole(
-        employee.id,
-        companyId,
-        approverSetting,
-      );
-    }
+    // Who approves, in order. Steps that find nobody, or only the person
+    // asking, are skipped; if none finds anyone, HR approves.
+    const steps = multiLevel
+      ? stepsFor(
+          await this.leaveSettingsService.getApprovalChain(companyId),
+          effectiveLeaveDays,
+        ).map((step) => step.approver)
+      : [await this.leaveSettingsService.getApproverSetting(companyId)];
+    const requesterUserId = (await this.scope.allLines(companyId)).find(
+      (line) => line.id === employee.id,
+    )?.userId;
+    const planned = await planApprovalChain(
+      steps,
+      (step) => this.routing.concreteApprover(companyId, employee.id, step),
+      requesterUserId,
+      () =>
+        this.routing.fallbackApprover(companyId, requesterUserId ?? undefined),
+    );
+    const approvalChain = multiLevel ? planned : [];
+    const approverId =
+      planned[0]?.approverId ??
+      (await this.employeesService.findSuperAdminUser(companyId));
 
     // 12. Create Leave Request (WRITE → invalidate)
     const [leaveRequest] = await this.db
@@ -373,23 +349,6 @@ export class LeaveRequestService {
   }
 
   /** The step's person or role holder. Nobody approves their own leave. */
-  private async determineApproverByRole(
-    employeeId: string,
-    companyId: string,
-    role: string,
-  ): Promise<string> {
-    const approver = await this.routing.concreteApprover(
-      companyId,
-      employeeId,
-      role,
-    );
-    const requester = (await this.scope.allLines(companyId)).find(
-      (line) => line.id === employeeId,
-    )?.userId;
-    if (approver && approver !== requester) return approver;
-    return this.employeesService.findSuperAdminUser(companyId);
-  }
-
   private leaveIsSplit(startDate: string, endDate: string) {
     const start = new Date(startDate);
     const end = new Date(endDate);

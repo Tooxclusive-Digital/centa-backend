@@ -19,6 +19,7 @@ import { leaveTypes } from 'src/modules/leave/schema/leave-types.schema';
 import { performanceAssessments } from 'src/modules/performance/assessments/schema/performance-assessments.schema';
 import { performanceGoalUpdates } from 'src/modules/performance/goals/schema/performance-goal-updates.schema';
 import { performanceGoals } from 'src/modules/performance/goals/schema/performance-goals.schema';
+import { oneOnOnes } from 'src/modules/performance/one-on-ones/schema/one-on-ones.schema';
 import { ClockInOutService } from 'src/modules/time/clock-in-out/clock-in-out.service';
 import { AttendanceSettingsService } from 'src/modules/time/settings/attendance-settings.service';
 import { ProbationService } from 'src/modules/probation/probation.service';
@@ -63,7 +64,7 @@ function nextOccurrence(date: string, today: string) {
 }
 
 export type ComingUp = {
-  kind: 'probation' | 'birthday' | 'anniversary';
+  kind: 'probation' | 'birthday' | 'anniversary' | 'one_on_one';
   employeeId: string;
   name: string;
   avatarUrl: string | null;
@@ -71,6 +72,9 @@ export type ComingUp = {
   /** Negative when a probation end date has already passed. */
   inDays: number;
   years: number | null;
+  /** A one-to-one: which, and when exactly. */
+  meetingId?: string;
+  at?: string;
 };
 
 type TeamPerson = {
@@ -186,9 +190,32 @@ export class TeamService {
     ] as string[]);
     const until = addDays(today, LOOK_AHEAD_DAYS);
 
-    const [probationState, managerTasks] = await Promise.all([
+    const [probationState, managerTasks, meetings] = await Promise.all([
       this.probation.latestFor(ids),
       this.teamTasks.list(user),
+      // Your one-to-ones with people under you, still to come.
+      me
+        ? this.db
+            .select({
+              id: oneOnOnes.id,
+              reportId: oneOnOnes.reportId,
+              scheduledFor: oneOnOnes.scheduledFor,
+            })
+            .from(oneOnOnes)
+            .where(
+              and(
+                eq(oneOnOnes.companyId, companyId),
+                eq(oneOnOnes.managerId, me),
+                eq(oneOnOnes.status, 'scheduled'),
+                gte(oneOnOnes.scheduledFor, new Date()),
+                lte(
+                  oneOnOnes.scheduledFor,
+                  new Date(Date.now() + (LOOK_AHEAD_DAYS + 1) * 86_400_000),
+                ),
+              ),
+            )
+            .execute()
+        : Promise.resolve([]),
     ]);
 
     const [attendance, tasks, cycle, leave] = await Promise.all([
@@ -279,7 +306,36 @@ export class TeamService {
           avatarUrl: person?.avatarUrl ?? null,
         };
       }),
-      comingUp: this.comingUp(people, today, until, nameOf)
+      comingUp: [
+        ...this.comingUp(people, today, until, nameOf),
+        ...meetings.flatMap((meeting): ComingUp[] => {
+          const person = byId.get(meeting.reportId);
+          const date = formatInTimeZone(
+            meeting.scheduledFor,
+            timeZone,
+            'yyyy-MM-dd',
+          );
+          if (!person || date > until) return [];
+          return [
+            {
+              kind: 'one_on_one',
+              employeeId: person.id,
+              name: nameOf(person),
+              avatarUrl: person.avatarUrl ?? null,
+              date,
+              inDays: daysBetween(today, date),
+              years: null,
+              meetingId: meeting.id,
+              at: new Date(meeting.scheduledFor).toISOString(),
+            },
+          ];
+        }),
+      ]
+        // Soonest first; on the same day, by time.
+        .sort(
+          (a, b) =>
+            a.inDays - b.inDays || (a.at ?? '').localeCompare(b.at ?? ''),
+        )
         // A decision to end stays out of the way while HR offboards them.
         .filter(
           (item) =>

@@ -1,0 +1,4 @@
+Name,IsPaid,ColorTag
+Study Leave,true,#00809A
+Compassionate Leave,true,#B8790A
+Leave Without Pay,false,#64748B

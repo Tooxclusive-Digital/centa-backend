@@ -1,0 +1,4 @@
+LeaveTypeName,AccrualEnabled,AccrualFrequency,AccrualAmount,MaxBalance,AllowCarryover,CarryoverLimit,OnlyConfirmedEmployees,GenderEligibility,LeaveNature,IsSplittable,MinTenureMonths,RequiresManagerApproval
+Study Leave,true,monthly,0.5,6,false,0,true,any,paid,true,12,true
+Compassionate Leave,false,,,5,false,0,false,any,paid,false,0,true
+Leave Without Pay,false,,,30,false,0,false,any,unpaid,true,6,true

@@ -1,3 +1,4 @@
+import { isYes, parseWorkingDays } from './shift-import';
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { CreateShiftDto } from './dto/create-shift.dto';
@@ -78,19 +79,13 @@ export class ShiftsService {
     const dtos: CreateShiftDto[] = [];
 
     for (const row of rows) {
-      const rawDays = row['Working Days'] ?? row['workingDays'];
-      let workingDays: string[];
-
-      if (typeof rawDays === 'string') {
-        try {
-          workingDays = JSON.parse(rawDays);
-        } catch {
-          throw new BadRequestException(
-            `Invalid WorkingDays format for "${row['Name'] ?? row['name']}": must be a JSON array`,
-          );
-        }
-      } else {
-        workingDays = rawDays;
+      const workingDays = parseWorkingDays(
+        row['Working Days'] ?? row['workingDays'],
+      );
+      if (!workingDays) {
+        throw new BadRequestException(
+          `Working days for "${row['Name'] ?? row['name']}" aren't clear. Use day names, such as "Monday, Tuesday, Wednesday".`,
+        );
       }
 
       // Map location name to ID
@@ -122,19 +117,14 @@ export class ShiftsService {
           row['Late Tolerance Minutes'] !== undefined
             ? +row['Late Tolerance Minutes']
             : 10,
-        allowEarlyClockIn:
-          row['Allow Early ClockIn'] !== undefined
-            ? Boolean(row['Allow Early ClockIn'])
-            : false,
+        // Boolean("false") is true; read the words.
+        allowEarlyClockIn: isYes(row['Allow Early ClockIn']),
         earlyClockInMinutes:
           row['Early ClockIn Minutes'] !== undefined &&
           row['Early ClockIn Minutes'] !== null
             ? +row['Early ClockIn Minutes']
             : 0,
-        allowLateClockOut:
-          row['Allow Late ClockOut'] !== undefined
-            ? Boolean(row['Allow Late ClockOut'])
-            : false,
+        allowLateClockOut: isYes(row['Allow Late ClockOut']),
         lateClockOutMinutes:
           row['Late ClockOut Minutes'] !== undefined &&
           row['Late ClockOut Minutes'] !== null

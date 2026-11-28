@@ -45,5 +45,10 @@ export const attendanceRecords = pgTable(
     // Reporting queries filter by company over a clock-in date range; the
     // single-column indexes above force a filter step after the index scan.
     index('attendance_records_company_clock_in_idx').on(t.companyId, t.clockIn),
+    // One person's day or month: every clock-in and out, and their timesheet.
+    index('attendance_records_employee_clock_in_idx').on(
+      t.employeeId,
+      t.clockIn,
+    ),
   ],
 );

@@ -86,5 +86,8 @@ export const performanceGoals = pgTable(
     index('idx_goals_employee_group_id').on(t.employeeGroupId),
     index('idx_goals_shared_task_id').on(t.sharedTaskId),
     index('idx_goals_objective_id').on(t.objectiveId),
+    // Deleting a task clears this link on its sub-tasks; without an index
+    // every delete scans the whole table.
+    index('idx_goals_parent_goal_id').on(t.parentGoalId),
   ],
 );

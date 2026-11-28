@@ -41,6 +41,8 @@ export const oneOnOnes = pgTable(
     index('one_on_ones_manager_idx').on(t.managerId),
     index('one_on_ones_report_idx').on(t.reportId),
     index('one_on_ones_company_idx').on(t.companyId),
+    // The reminders: scheduled meetings in a time window, every five minutes.
+    index('one_on_ones_status_scheduled_idx').on(t.status, t.scheduledFor),
   ],
 );
 
@@ -64,7 +66,11 @@ export const oneOnOneAgendaItems = pgTable(
       .defaultNow()
       .notNull(),
   },
-  (t) => [index('one_on_one_agenda_items_meeting_idx').on(t.oneOnOneId)],
+  (t) => [
+    index('one_on_one_agenda_items_meeting_idx').on(t.oneOnOneId),
+    // Deleting a task clears this link; an index keeps that a lookup.
+    index('one_on_one_agenda_items_goal_idx').on(t.goalId),
+  ],
 );
 
 /** One per person per meeting, and only its author ever reads it. */

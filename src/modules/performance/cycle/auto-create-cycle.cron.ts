@@ -26,6 +26,15 @@ export class AutoCreateCycleCronService {
     const companies = await this.companyService.getAllCompanies();
     const today = format(new Date(), 'yyyy-MM-dd');
 
+    // Draft cycles whose start date has come begin, whether or not the
+    // company creates cycles automatically. Before the 4am review job.
+    try {
+      const started = await this.cycleService.activateStartedCycles(today);
+      if (started) this.logger.log(`Started ${started} draft cycle(s)`);
+    } catch (e: any) {
+      this.logger.error('Starting draft cycles failed', e?.stack ?? String(e));
+    }
+
     for (const company of companies) {
       try {
         const settings = await this.settingsService.getAllPerformanceSettings(

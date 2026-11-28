@@ -44,5 +44,10 @@ export const employeeShifts = pgTable(
       t.companyId,
       t.shiftDate,
     ),
+    // One person's shift on a day: checked at every clock-in.
+    index('employee_shifts_employee_shift_date_idx').on(
+      t.employeeId,
+      t.shiftDate,
+    ),
   ],
 );

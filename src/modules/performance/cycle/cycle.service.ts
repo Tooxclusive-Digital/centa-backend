@@ -31,6 +31,29 @@ export class CycleService {
   }
 
   /**
+   * A cycle made ahead of time starts as a draft. Once its start date has
+   * come, it's active: reports and the cycle list treat it as the one
+   * running. Every company at once; returns how many cycles started.
+   */
+  async activateStartedCycles(today: string) {
+    const started = await this.db
+      .update(performanceCycles)
+      .set({ status: 'active' })
+      .where(
+        and(
+          eq(performanceCycles.status, 'draft'),
+          lte(performanceCycles.startDate, today),
+        ),
+      )
+      .returning({ companyId: performanceCycles.companyId })
+      .execute();
+    for (const companyId of new Set(started.map((c) => c.companyId))) {
+      await this.invalidate(companyId);
+    }
+    return started.length;
+  }
+
+  /**
    * ---------------------------------------------------
    * FIND BY NAME (used by cron)
    * ---------------------------------------------------

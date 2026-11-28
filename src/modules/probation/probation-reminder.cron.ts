@@ -92,6 +92,8 @@ export class ProbationReminderCron {
           title: 'Probation ending soon',
           body,
           type: 'message',
+          // Home, where the manager's probation card asks for a decision.
+          route: '/(tabs)',
           data: {},
         });
         sent++;

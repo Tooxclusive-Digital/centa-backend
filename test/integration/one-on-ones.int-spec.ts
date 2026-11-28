@@ -126,18 +126,25 @@ describe('one-to-ones', () => {
   });
 
   it("shows on the manager's My team, under what's coming up", async () => {
-    const team = await h.api('GET', '/api/team/overview', {
+    type Row = { kind: string; meetingId?: string; employeeId: string };
+    const team = await h.api('GET', '/api/team/overview?include=one_on_ones', {
       token: tokens['chidi.nwosu'],
     });
-    const item = (
-      team.json.data.comingUp as {
-        kind: string;
-        meetingId?: string;
-        employeeId: string;
-      }[]
-    ).find((row) => row.kind === 'one_on_one');
+    const item = (team.json.data.comingUp as Row[]).find(
+      (row) => row.kind === 'one_on_one',
+    );
     expect(item?.meetingId).toBe(meetingId);
     expect(item?.employeeId).toBe(ids['sani.yusuf']);
+
+    // Only for clients that ask: the 2.0 app can't show them.
+    const plain = await h.api('GET', '/api/team/overview', {
+      token: tokens['chidi.nwosu'],
+    });
+    expect(
+      (plain.json.data.comingUp as Row[]).some(
+        (row) => row.kind === 'one_on_one',
+      ),
+    ).toBe(false);
   });
 
   it('reminds both people 30 minutes before it starts', async () => {

@@ -141,11 +141,12 @@ export class ApprovalReminderCron {
       body,
       'approval',
     );
-    // No app route: the mobile app has no approvals screen yet.
+    // Opens the app's Approvals tab.
     await this.push.createAndSendToEmployee(employeeId, {
       title,
       body,
       type: 'message',
+      route: '/approvals',
       data: {},
     });
     return 1;

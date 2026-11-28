@@ -133,7 +133,12 @@ export class TeamService {
     private readonly calibration: CalibrationService,
   ) {}
 
-  async overview(user: User) {
+  /**
+   * `oneOnOnes`: include upcoming one-to-ones in Coming up. Only clients
+   * that know how to show them ask (the web; the app from 2.1). The 2.0
+   * app would show them as a name with a blank line.
+   */
+  async overview(user: User, opts: { oneOnOnes?: boolean } = {}) {
     const { companyId } = user;
     const timeZone =
       await this.attendanceSettings.getCompanyTimeZone(companyId);
@@ -194,7 +199,7 @@ export class TeamService {
       this.probation.latestFor(ids),
       this.teamTasks.list(user),
       // Your one-to-ones with people under you, still to come.
-      me
+      me && opts.oneOnOnes
         ? this.db
             .select({
               id: oneOnOnes.id,

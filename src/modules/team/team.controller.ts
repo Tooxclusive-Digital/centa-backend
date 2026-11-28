@@ -4,6 +4,7 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  Query,
   SetMetadata,
   UseGuards,
 } from '@nestjs/common';
@@ -41,7 +42,11 @@ export class TeamController extends BaseController {
   @Get('overview')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['employees.read_self'])
-  overview(@CurrentUser() user: User) {
-    return this.team.overview(user);
+  overview(@CurrentUser() user: User, @Query('include') include?: string) {
+    // ?include=one_on_ones adds one-to-ones to Coming up.
+    const extras = (include ?? '').split(',');
+    return this.team.overview(user, {
+      oneOnOnes: extras.includes('one_on_ones'),
+    });
   }
 }

@@ -289,7 +289,8 @@ export class LeaveApprovalService {
           await this.push.createAndSendToEmployee(nextApproverId, {
             title: 'Leave approval required',
             body: `A leave request needs your approval (${approvedLevel}/${totalLevels}).`,
-            route: `/screens/dashboard/leave/approvals/${leaveRequestId}`,
+            // The app's Approvals tab, where the approver decides it.
+            route: '/approvals',
             data: { leaveRequestId },
             type: 'message',
           });

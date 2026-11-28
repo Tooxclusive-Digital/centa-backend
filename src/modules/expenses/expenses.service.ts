@@ -1,5 +1,7 @@
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -44,7 +46,25 @@ export class ExpensesService {
     private readonly cache: CacheService,
     private readonly push: PushNotificationService,
     private readonly routing: ApprovalRoutingService,
+    private readonly scope: TeamScopeService,
   ) {}
+
+  /** Can file and change anyone's claims; otherwise only their own. */
+  private managesClaims(user: User) {
+    return Boolean(user.permissions?.includes('expenses.manage'));
+  }
+
+  /** The employee behind this login, for a claim they file for themselves. */
+  private async ownEmployeeId(user: User) {
+    const employeeId = await this.scope.employeeIdOfUser(
+      user.companyId,
+      user.id,
+    );
+    if (!employeeId) {
+      throw new ForbiddenException('Only employees can claim reimbursements.');
+    }
+    return employeeId;
+  }
 
   /** When the current step started waiting: the last approval, else when it was raised. */
   private async waitingSince(
@@ -260,6 +280,16 @@ export class ExpensesService {
   // ---------- writes (bump cache version) ----------
 
   async create(dto: CreateExpenseDto, user: User) {
+    // Without expenses.manage, a claim is always your own.
+    if (!this.managesClaims(user)) {
+      const own = await this.ownEmployeeId(user);
+      if (dto.employeeId && dto.employeeId !== own) {
+        throw new ForbiddenException(
+          'You can only claim reimbursements for yourself.',
+        );
+      }
+      dto = { ...dto, employeeId: own };
+    }
     let receiptUrl: string | null | undefined = dto.receiptUrl;
 
     // ✅ optional receipt
@@ -421,6 +451,28 @@ export class ExpensesService {
 
   async update(id: string, dto: UpdateExpenseDto, user: User) {
     const expense = await this.findOne(id);
+    if (expense.companyId !== user.companyId) {
+      throw new NotFoundException(`Reimbursement with ID ${id} not found`);
+    }
+    // Without expenses.manage: only your own claim, only before it's
+    // decided, and only its details, never who it's for or its status.
+    if (!this.managesClaims(user)) {
+      if (expense.employeeId !== (await this.ownEmployeeId(user))) {
+        throw new ForbiddenException(
+          'You can only change your own reimbursements.',
+        );
+      }
+      // "requested" until every step approves; "pending" then means
+      // approved and waiting to be paid.
+      if (expense.status !== 'requested') {
+        throw new BadRequestException(
+          'This reimbursement has been decided, so it can’t be changed.',
+        );
+      }
+      const { date, category, purpose, amount, receiptUrl, paymentMethod } =
+        dto;
+      dto = { date, category, purpose, amount, receiptUrl, paymentMethod };
+    }
 
     let receiptUrl = dto.receiptUrl;
     const [meta = '', base64Data = ''] = dto.receiptUrl

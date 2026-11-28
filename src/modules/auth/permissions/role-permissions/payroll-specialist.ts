@@ -1,4 +1,6 @@
-export const PayrollSpecialistPermissions = [
+import { EmployeeRolePermissions } from './employee';
+
+const PayrollSpecialistOwnPermissions = [
   'ess.login',
   // Announcements (read & comment)
   'announcements.read',
@@ -108,4 +110,13 @@ export const PayrollSpecialistPermissions = [
   // Payroll Settings (view & manage)
   'payroll_settings.read',
   'payroll_settings.manage',
+];
+
+/**
+ * Payroll specialists are employees too: everything an employee does for themselves
+ * (clock in, leave, payslips, reimbursements, tasks and reviews), plus
+ * their own job.
+ */
+export const PayrollSpecialistPermissions = [
+  ...new Set([...EmployeeRolePermissions, ...PayrollSpecialistOwnPermissions]),
 ];

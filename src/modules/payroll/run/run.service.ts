@@ -1,3 +1,8 @@
+import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
+import {
+  ESCALATION_ROLES,
+  stepLabel,
+} from 'src/common/approvals/approval-steps';
 import {
   BadRequestException,
   Inject,
@@ -75,7 +80,32 @@ export class RunService {
     private readonly pusher: PusherService,
     private readonly payrollApprovalEmailService: PayrollApprovalEmailService,
     private readonly configService: ConfigService,
+    private readonly routing: ApprovalRoutingService,
   ) {}
+
+  /**
+   * Whether this person can approve a run's waiting step: it's their role,
+   * one of the company's payroll fallback roles, or nobody in the step's
+   * role can take it today (none, left, on leave with no stand-in, or the
+   * one who submitted it) and they're HR or an admin, who cover for them.
+   */
+  private async mayApproveStep(
+    user: User,
+    stepRole: string,
+    submittedBy: string | null,
+    fallbackRoles: string | string[],
+  ): Promise<{ allowed: boolean; covering: boolean }> {
+    if (stepRole === user.role || fallbackRoles.includes(user.role)) {
+      return { allowed: true, covering: false };
+    }
+    if (
+      ESCALATION_ROLES.includes(user.role) &&
+      !(await this.routing.roleCovered(user.companyId, stepRole, submittedBy))
+    ) {
+      return { allowed: true, covering: true };
+    }
+    return { allowed: false, covering: false };
+  }
 
   /** A year's PAYE under the Nigeria Tax Act 2025; see ./paye.ts. */
   private calculatePAYE(
@@ -1056,9 +1086,12 @@ export class RunService {
   private async emailStepApprovers(
     companyId: string,
     runId: string,
-    role: string,
+    stepRole: string,
     payrollDate: string,
+    submittedBy?: string | null,
   ) {
+    // Whoever acts for the role today: HR when nobody in it can.
+    const role = await this.routing.coverRole(companyId, stepRole, submittedBy);
     const approvers = await this.db
       .select({
         email: users.email,
@@ -1190,6 +1223,7 @@ export class RunService {
         runId,
         firstRole,
         existing[0].payrollDate,
+        actorId,
       );
     }
 
@@ -1204,6 +1238,7 @@ export class RunService {
         approvalStatus: payroll.approvalStatus,
         approvalDate: payroll.approvalDate,
         payrollDate: payroll.payrollDate,
+        requestedBy: payroll.requestedBy,
       })
       .from(payroll)
       .where(eq(payroll.payrollRunId, runId))
@@ -1246,12 +1281,15 @@ export class RunService {
     const payrollSettings =
       await this.payrollSettingsService.getAllPayrollSettings(user.companyId);
     const fallbackRoles = payrollSettings.approval_fallback || '[]';
-    const isFallback = fallbackRoles.includes(user.role);
-    const actorRole = currentStep.role; // This should be resolved based on your user system
-
-    if (actorRole !== user.role && !isFallback) {
+    const { allowed } = await this.mayApproveStep(
+      user,
+      currentStep.role,
+      payrollRow.requestedBy,
+      fallbackRoles,
+    );
+    if (!allowed) {
       throw new BadRequestException(
-        `Actor ${user.role} does not have permission to approve this step`,
+        `Only ${stepLabel(currentStep.role)} can approve this step.`,
       );
     }
 
@@ -1307,6 +1345,7 @@ export class RunService {
           runId,
           next.role,
           payrollRow.payrollDate,
+          payrollRow.requestedBy,
         );
       }
     }
@@ -1314,13 +1353,14 @@ export class RunService {
     return 'Payroll run approved successfully';
   }
 
-  async checkApprovalStatus(runId: string, companyId: string) {
+  async checkApprovalStatus(runId: string, companyId: string, user?: User) {
     // 1) Make sure that run exists and grab its workflowId + status
     const [payrollRow] = await this.db
       .select({
         workflowId: payroll.workflowId,
         approvalStatus: payroll.approvalStatus,
         payrollDate: payroll.payrollDate,
+        requestedBy: payroll.requestedBy,
       })
       .from(payroll)
       .where(
@@ -1349,11 +1389,30 @@ export class RunService {
       .orderBy(approvalSteps.sequence)
       .execute();
 
-    // 3) Return combined structure
+    // 3) Can the person asking approve the waiting step, and are they
+    // covering for a role nobody can take today?
+    const current = steps.find((step) => step.status === 'pending');
+    let canApprove = false;
+    let coveringFor: string | null = null;
+    if (user && current && payrollRow.approvalStatus !== 'approved') {
+      const settings =
+        await this.payrollSettingsService.getAllPayrollSettings(companyId);
+      const decision = await this.mayApproveStep(
+        user,
+        current.role,
+        payrollRow.requestedBy,
+        settings.approval_fallback || '[]',
+      );
+      canApprove = decision.allowed;
+      coveringFor = decision.covering ? stepLabel(current.role) : null;
+    }
+
     return {
       payrollDate: payrollRow.payrollDate,
       approvalStatus: payrollRow.approvalStatus,
       approvalSteps: steps,
+      canApprove,
+      coveringFor,
     };
   }
 

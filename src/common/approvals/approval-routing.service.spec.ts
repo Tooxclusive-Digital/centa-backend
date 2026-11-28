@@ -247,3 +247,107 @@ describe('role steps and the fallback', () => {
     expect(await routing.fallbackApprover(COMPANY, 'u3')).toBeNull();
   });
 });
+
+/*
+ * HR covers a role step nobody in the role can take today: the finance
+ * officer (u4) is on leave with no stand-in, has left, or is the one asking.
+ */
+describe('when nobody in a role can take a step', () => {
+  const routingWith = (changes: Record<string, unknown>) => {
+    const data = { ...cached, ...changes };
+    const fake = {
+      getOrSetVersioned: (_company: string, key: string[]) =>
+        Promise.resolve(key[0] === 'team-scope' ? lines : data[key[1]]),
+      bumpCompanyVersion: () => Promise.resolve(),
+    };
+    const teamScope = new TeamScopeService(
+      {} as never,
+      fake as never,
+      settings as never,
+    );
+    return new ApprovalRoutingService(
+      {} as never,
+      fake as never,
+      teamScope,
+      settings as never,
+    );
+  };
+  const hr = as('u3', 'hr_manager');
+  const financeAway = routingWith({ away: [{ userId: 'u4' }] });
+  const financeLeft = routingWith({
+    'role-holders-v2': [
+      { userId: 'u3', role: 'hr_manager', employed: true },
+      { userId: 'u4', role: 'finance_officer', employed: false },
+    ],
+  });
+  const financeAwayWithStandIn = routingWith({
+    away: [{ userId: 'u4' }],
+    delegations: [{ fromUserId: 'u4', toUserId: 'u2' }],
+  });
+
+  it('lets HR act at once when the finance officer is on leave with no stand-in', async () => {
+    expect(
+      await financeAway.canActForRole(hr, 'finance_officer', [], fresh),
+    ).toBe('escalation');
+  });
+
+  it('lets HR act at once when the finance officer has left', async () => {
+    expect(
+      await financeLeft.canActForRole(hr, 'finance_officer', [], fresh),
+    ).toBe('escalation');
+  });
+
+  it('lets HR act on the finance officer’s own request', async () => {
+    expect(
+      await routing.canActForRole(hr, 'finance_officer', [], fresh, 'u4'),
+    ).toBe('escalation');
+  });
+
+  it('leaves it with finance while a finance officer can take it', async () => {
+    expect(await routing.canActForRole(hr, 'finance_officer', [], fresh)).toBe(
+      null,
+    );
+    expect(
+      await financeAwayWithStandIn.canActForRole(
+        hr,
+        'finance_officer',
+        [],
+        fresh,
+      ),
+    ).toBe(null);
+  });
+
+  it('puts it in HR’s inbox at once, and only then', async () => {
+    const step = { approver: 'finance_officer', approverUserId: null };
+    expect(await financeAway.inboxReason(hr, step, fresh)).toBe('escalated');
+    expect(await routing.inboxReason(hr, step, fresh)).toBe(null);
+  });
+
+  it('reminds HR instead of the absent finance officer', async () => {
+    const step = { approver: 'finance_officer', approverUserId: null };
+    expect(await financeAway.peopleOnStep(COMPANY, step)).toEqual(['u3']);
+    expect(await routing.peopleOnStep(COMPANY, step)).toEqual(['u4']);
+  });
+
+  it('says who acts for the role today', async () => {
+    expect(await financeAway.coverRole(COMPANY, 'finance_officer')).toBe(
+      'hr_manager',
+    );
+    expect(await routing.coverRole(COMPANY, 'finance_officer')).toBe(
+      'finance_officer',
+    );
+  });
+
+  it('prefers a finance officer who is in today', async () => {
+    const twoInFinance = routingWith({
+      away: [{ userId: 'u4' }],
+      'role-holders-v2': [
+        { userId: 'u4', role: 'finance_officer' },
+        { userId: 'u5', role: 'finance_officer' },
+      ],
+    });
+    expect(
+      await twoInFinance.firstUserWithRole(COMPANY, 'finance_officer'),
+    ).toBe('u5');
+  });
+});

@@ -96,7 +96,10 @@ export class ApprovalReminderCron {
   }
 
   private async approversAndStandIns(companyId: string, item: PendingApproval) {
-    const approvers = await this.routing.peopleOnStep(companyId, item.step);
+    const approvers = await this.routing.peopleOnStep(companyId, {
+      ...item.step,
+      requesterUserId: item.requesterUserId,
+    });
     const standIns = await Promise.all(
       approvers.map((userId) => this.routing.delegateOf(companyId, userId)),
     );

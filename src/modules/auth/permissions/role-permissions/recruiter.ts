@@ -1,4 +1,6 @@
-export const RecruiterPermissions = [
+import { EmployeeRolePermissions } from './employee';
+
+const RecruiterOwnPermissions = [
   'ess.login',
   // Jobs
   'jobs.read',
@@ -44,4 +46,13 @@ export const RecruiterPermissions = [
 
   // Permissions (view-only, optional)
   'roles.read',
+];
+
+/**
+ * Recruiters are employees too: everything an employee does for themselves
+ * (clock in, leave, payslips, reimbursements, tasks and reviews), plus
+ * their own job.
+ */
+export const RecruiterPermissions = [
+  ...new Set([...EmployeeRolePermissions, ...RecruiterOwnPermissions]),
 ];

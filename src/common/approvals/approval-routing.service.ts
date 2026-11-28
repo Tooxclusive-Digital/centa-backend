@@ -41,6 +41,9 @@ const DEFAULT_TIMING: ApprovalTiming = {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+/** Who covers when nobody else can: HR first, then an admin, then the super admin. */
+const FALLBACK_ORDER = ['hr_manager', 'admin', 'super_admin'] as const;
+
 /**
  * Who approves what, for every module. Resolves chain steps to people,
  * and decides whether someone may act on a step: as the approver, as their
@@ -133,12 +136,22 @@ export class ApprovalRoutingService {
     );
   }
 
-  /** The longest-standing holder of a role who still works here. */
+  /**
+   * The longest-standing holder of a role who can take it today, else the
+   * longest-standing one who still works here (if they're all on leave,
+   * escalation lets HR act while they're away).
+   */
   async firstUserWithRole(
     companyId: string,
     role: string,
     exceptUserId?: string,
   ): Promise<string | null> {
+    const available = await this.availableHolders(
+      companyId,
+      role,
+      exceptUserId,
+    );
+    if (available.length) return available[0];
     const holders = await this.roleHolders(companyId);
     return (
       holders.find(
@@ -151,6 +164,84 @@ export class ApprovalRoutingService {
   }
 
   /**
+   * Holders of a role who can take a step today: they still work here,
+   * aren't the person asking, and aren't on leave unless someone stands in
+   * for them. Oldest first.
+   */
+  async availableHolders(
+    companyId: string,
+    role: string,
+    exceptUserId?: string | null,
+  ): Promise<string[]> {
+    const [holders, away] = await Promise.all([
+      this.roleHolders(companyId),
+      this.awayToday(companyId),
+    ]);
+    const available: string[] = [];
+    for (const holder of holders) {
+      if (
+        holder.employed === false ||
+        holder.userId === exceptUserId ||
+        !this.roleMatches(holder.role, role)
+      ) {
+        continue;
+      }
+      if (
+        away.has(holder.userId) &&
+        !(await this.delegateOf(companyId, holder.userId))
+      ) {
+        continue;
+      }
+      available.push(holder.userId);
+    }
+    return available;
+  }
+
+  /**
+   * Whether anyone in a role can take a step today. When nobody can (no
+   * one has the role, they've left, they're the person asking, or they're
+   * on leave with no stand-in), HR has the authority instead: see
+   * `coverRole`.
+   */
+  async roleCovered(
+    companyId: string,
+    role: string,
+    exceptUserId?: string | null,
+  ): Promise<boolean> {
+    return (
+      (await this.availableHolders(companyId, role, exceptUserId)).length > 0
+    );
+  }
+
+  /**
+   * Who acts for a role step today: the role itself if someone in it can,
+   * else HR, then an admin, then the super admin.
+   */
+  async coverRole(
+    companyId: string,
+    role: string,
+    exceptUserId?: string | null,
+  ): Promise<string> {
+    if (await this.roleCovered(companyId, role, exceptUserId)) return role;
+    for (const fallback of FALLBACK_ORDER) {
+      if (await this.roleCovered(companyId, fallback, exceptUserId)) {
+        return fallback;
+      }
+    }
+    return role;
+  }
+
+  /** The user behind an employee, from the cached reporting lines. */
+  private async userOfEmployee(
+    companyId: string,
+    employeeId: string | null | undefined,
+  ): Promise<string | null> {
+    if (!employeeId) return null;
+    const lines = await this.scope.allLines(companyId);
+    return lines.find((line) => line.id === employeeId)?.userId ?? null;
+  }
+
+  /**
    * Who approves when no step finds anyone: HR first, as everything should
    * go through HR, then an admin, and the super admin only as a last
    * resort. Never the person asking, unless they're the only one there is.
@@ -159,7 +250,7 @@ export class ApprovalRoutingService {
     companyId: string,
     requesterUserId?: string,
   ): Promise<{ userId: string; role: string } | null> {
-    for (const role of ['hr_manager', 'admin', 'super_admin']) {
+    for (const role of FALLBACK_ORDER) {
       const userId = await this.firstUserWithRole(
         companyId,
         role,
@@ -401,12 +492,17 @@ export class ApprovalRoutingService {
     return null;
   }
 
-  /** On a step anyone with a role can take. */
+  /**
+   * On a step anyone with a role can take. HR (and admins) can act at once
+   * when nobody in the role can take it today, and on anything that has
+   * waited past the escalation time.
+   */
   async canActForRole(
     user: User,
     stepRole: string,
     fallbackRoles: readonly string[],
     since: Date | string | null | undefined,
+    requesterUserId?: string | null,
   ): Promise<Acting | null> {
     if (this.roleMatches(user.role, stepRole)) return 'self';
     if (
@@ -425,11 +521,15 @@ export class ApprovalRoutingService {
       );
       if (standsInForHolder) return 'delegate';
     }
-    if (
-      ESCALATION_ROLES.includes(user.role) &&
-      (await this.isEscalated(user.companyId, null, since))
-    ) {
-      return 'escalation';
+    if (ESCALATION_ROLES.includes(user.role)) {
+      if (
+        !(await this.roleCovered(user.companyId, stepRole, requesterUserId))
+      ) {
+        return 'escalation';
+      }
+      if (await this.isEscalated(user.companyId, null, since)) {
+        return 'escalation';
+      }
     }
     return null;
   }
@@ -458,7 +558,13 @@ export class ApprovalRoutingService {
         ? 'admin'
         : null;
     }
-    return this.canActForRole(user, step.approver, fallbackRoles, since);
+    return this.canActForRole(
+      user,
+      step.approver,
+      fallbackRoles,
+      since,
+      await this.userOfEmployee(user.companyId, step.requesterEmployeeId),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -472,7 +578,11 @@ export class ApprovalRoutingService {
    */
   async inboxReason(
     user: User,
-    step: { approver: string; approverUserId: string | null },
+    step: {
+      approver: string;
+      approverUserId: string | null;
+      requesterUserId?: string | null;
+    },
     since: Date | string | null | undefined,
   ): Promise<'yours' | 'delegated' | 'escalated' | null> {
     const isHr = ESCALATION_ROLES.includes(user.role);
@@ -498,15 +608,25 @@ export class ApprovalRoutingService {
     }
 
     if (this.roleMatches(user.role, step.approver)) return 'yours';
-    const holders = (await this.roleHolders(user.companyId)).filter((holder) =>
-      this.roleMatches(holder.role, step.approver),
+    const holders = (await this.roleHolders(user.companyId)).filter(
+      (holder) =>
+        holder.employed !== false &&
+        this.roleMatches(holder.role, step.approver),
     );
     if (holders.some((holder) => delegators.has(holder.userId))) {
       return 'delegated';
     }
     if (!isHr) return null;
-    // A role nobody holds would otherwise wait forever.
-    if (!holders.length) return 'escalated';
+    // Nobody in the role can take it today: HR has the authority instead.
+    if (
+      !(await this.roleCovered(
+        user.companyId,
+        step.approver,
+        step.requesterUserId,
+      ))
+    ) {
+      return 'escalated';
+    }
     return (await this.isEscalated(user.companyId, null, since))
       ? 'escalated'
       : null;
@@ -515,14 +635,22 @@ export class ApprovalRoutingService {
   /** Everyone a waiting step would notify. */
   async peopleOnStep(
     companyId: string,
-    step: { approver: string; approverUserId: string | null },
+    step: {
+      approver: string;
+      approverUserId: string | null;
+      requesterUserId?: string | null;
+    },
   ): Promise<string[]> {
     if (isPersonStep(step.approver)) {
       return step.approverUserId ? [step.approverUserId] : [];
     }
-    return (await this.roleHolders(companyId))
-      .filter((holder) => this.roleMatches(holder.role, step.approver))
-      .map((holder) => holder.userId);
+    // Whoever in the role can take it today; HR if nobody can.
+    const role = await this.coverRole(
+      companyId,
+      step.approver,
+      step.requesterUserId,
+    );
+    return this.availableHolders(companyId, role, step.requesterUserId);
   }
 
   // ---------------------------------------------------------------------------

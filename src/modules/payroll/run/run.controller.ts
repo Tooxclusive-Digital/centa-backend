@@ -98,7 +98,7 @@ export class RunController extends BaseController {
     @CurrentUser() user: User,
     @Param('payRunId') payRunId: string,
   ) {
-    return this.runService.checkApprovalStatus(payRunId, user.companyId);
+    return this.runService.checkApprovalStatus(payRunId, user.companyId, user);
   }
 
   @Patch('approve-payroll/:id')

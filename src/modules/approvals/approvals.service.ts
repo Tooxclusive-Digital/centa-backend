@@ -77,7 +77,7 @@ export class ApprovalsService {
           }
           const reason = await this.routing.inboxReason(
             user,
-            item.step,
+            { ...item.step, requesterUserId: item.requesterUserId },
             item.since,
           );
           if (!reason) return null;

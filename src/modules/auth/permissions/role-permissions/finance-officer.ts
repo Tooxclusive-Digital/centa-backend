@@ -1,4 +1,6 @@
-export const FinanceOfficerPermissions = [
+import { EmployeeRolePermissions } from './employee';
+
+const FinanceOfficerOwnPermissions = [
   'ess.login',
   // Announcements (read)
   'announcements.read',
@@ -88,4 +90,13 @@ export const FinanceOfficerPermissions = [
 
   // Payroll Settings (view only)
   'payroll_settings.read',
+];
+
+/**
+ * Finance officers are employees too: everything an employee does for themselves
+ * (clock in, leave, payslips, reimbursements, tasks and reviews), plus
+ * their own job.
+ */
+export const FinanceOfficerPermissions = [
+  ...new Set([...EmployeeRolePermissions, ...FinanceOfficerOwnPermissions]),
 ];

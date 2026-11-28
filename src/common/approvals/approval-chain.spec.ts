@@ -54,6 +54,31 @@ describe('who approves, step by step', () => {
     expect(chain.map((l) => l.approverId)).toEqual(['u-hr']);
   });
 
+  it('gives a finance step to HR when nobody in finance can take it', async () => {
+    const chain = await planApprovalChain(
+      ['manager', 'finance_officer'],
+      resolve({ ...people, finance_officer: null }),
+      'u-staff',
+      hrFallback,
+    );
+    expect(chain.map((l) => [l.approverRole, l.approverId])).toEqual([
+      ['manager', 'u-lead'],
+      ['hr_manager', 'u-hr2'],
+    ]);
+  });
+
+  it('gives a finance step to HR when the finance officer is the one asking', async () => {
+    const chain = await planApprovalChain(
+      ['finance_officer'],
+      resolve({ ...people, finance_officer: 'u-fin' }),
+      'u-fin',
+      hrFallback,
+    );
+    expect(chain.map((l) => [l.approverRole, l.approverId])).toEqual([
+      ['hr_manager', 'u-hr2'],
+    ]);
+  });
+
   it('goes to HR when no step finds anyone', async () => {
     const chain = await planApprovalChain(
       ['manager'],

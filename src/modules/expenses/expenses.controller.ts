@@ -32,7 +32,8 @@ export class ExpensesController extends BaseController {
 
   @Post()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['expenses.manage'])
+  // Your own claim (expenses.create), or anyone's (expenses.manage).
+  @SetMetadata('anyPermissions', ['expenses.manage', 'expenses.create'])
   create(
     @Body() createExpenseDto: CreateExpenseDto,
     @CurrentUser() user: User,
@@ -75,7 +76,8 @@ export class ExpensesController extends BaseController {
 
   @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['expenses.manage'])
+  // Your own claim before it's decided (expenses.create), or anyone's (expenses.manage).
+  @SetMetadata('anyPermissions', ['expenses.manage', 'expenses.create'])
   update(
     @Param('id') id: string,
     @Body() updateExpenseDto: UpdateExpenseDto,

@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Resend } from 'resend';
 
+import { withPlainText } from './email/plain-text';
+
 @Injectable()
 export class ResendProvider {
   private readonly logger = new Logger(ResendProvider.name);
@@ -11,7 +13,12 @@ export class ResendProvider {
   private readonly redirectTo?: string;
 
   constructor(private config: ConfigService) {
-    const real = new Resend(this.config.get<string>('RESEND_API_KEY'));
+    // Every message gets a plain-text part: the one the email layout wrote
+    // into the HTML, or one converted from it. Spam filters mark down
+    // HTML-only mail, and some people read in plain text.
+    const real = this.withText(
+      new Resend(this.config.get<string>('RESEND_API_KEY')),
+    );
     this.redirectTo = this.config.get<string>('EMAIL_TEST_REDIRECT')?.trim();
 
     this.client = this.redirectTo ? this.wrap(real, this.redirectTo) : real;
@@ -23,6 +30,24 @@ export class ResendProvider {
         note: 'ALL outbound email is being redirected — unset EMAIL_TEST_REDIRECT for production',
       });
     }
+  }
+
+  /**
+   * Fills in each send's plain-text part, single and batch alike. Built on
+   * the originals, so their other methods still work.
+   */
+  private withText(real: Resend): Resend {
+    const emails = Object.create(real.emails);
+    emails.send = (payload: any, options?: any) =>
+      real.emails.send(withPlainText(payload), options);
+    const batch = Object.create(real.batch);
+    batch.send = (payloads: any[], options?: any) =>
+      real.batch.send(payloads.map(withPlainText), options);
+
+    const proxy = Object.create(real) as Resend;
+    Object.defineProperty(proxy, 'emails', { value: emails });
+    Object.defineProperty(proxy, 'batch', { value: batch });
+    return proxy;
   }
 
   /**

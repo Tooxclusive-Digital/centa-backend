@@ -1,4 +1,5 @@
-import { layout, button, panel, detailRow, esc, theme } from './_layout';
+import { PLATFORM_BRAND, esc, renderEmail } from '../email/email-layout';
+import { requestHeadline, sentenceCase } from './_request-wording';
 
 export interface AssetRequestHtmlProps {
   employeeName: string;
@@ -13,6 +14,7 @@ export interface AssetRequestHtmlProps {
   remarks?: string;
   actionUrl?: string;
   actionText?: string;
+  /** Kept for callers; the layout carries the CentaHR logo. */
   logoUrl?: string;
 }
 
@@ -28,44 +30,38 @@ export const assetRequestHtml = ({
   rejectionReason,
   remarks,
   actionUrl,
-  actionText = 'View Request',
-  logoUrl,
+  actionText = 'View request',
 }: AssetRequestHtmlProps): string =>
-  layout({
-    title: 'Asset Request Update',
-    preheader: `Asset request ${statusTitle} for ${employeeName} (${assetType})`,
-    heading: `Asset Request ${statusTitle}`,
-    subheading: `Hello <strong style="color: ${theme.text}">${esc(employeeName)}</strong>, ${esc(statusMessage)}`,
-    logoUrl,
-    logoAlt: companyName,
-    body: panel(`
-                  <tr>
-                    <td style="padding: 16px">
-                      <div style="font-size: 13px; color: ${theme.muted}">Employee</div>
-                      <div style="font-size: 16px; font-weight: 700">${esc(employeeName)}</div>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style="padding: 0 16px 16px 16px">
-                      <table width="100%">
-                        ${detailRow('Asset Type', assetType)}
-                        ${detailRow('Purpose', purpose)}
-                        ${detailRow('Urgency', urgency)}
-                        ${notes ? detailRow('Notes', notes) : ''}
-                        ${remarks ? detailRow('Remarks', remarks) : ''}
-                        ${rejectionReason ? detailRow('Rejection Reason', rejectionReason) : ''}
-                      </table>
-                    </td>
-                  </tr>`),
-    cta: actionUrl ? button(actionUrl, actionText) : undefined,
-    footer: `<p style="margin: 0 0 16px 0">
-                  If you have any questions, feel free to reach out to your HR or
-                  company administrator.
-                </p>
-
-                <p style="margin: 0">
-                  Best regards,<br />
-                  <strong>${esc(companyName)}</strong><br />
-                  HR &amp; Payroll Team
-                </p>`,
+  renderEmail({
+    brand: PLATFORM_BRAND,
+    title: 'Asset request update',
+    preheader: `Asset request ${statusTitle.toLowerCase()} for ${employeeName} (${assetType})`,
+    eyebrow: companyName,
+    headline: requestHeadline('Asset', statusTitle),
+    intro: `Hello ${esc(employeeName)}, ${esc(statusMessage)}`,
+    blocks: [
+      {
+        type: 'facts',
+        rows: [
+          { label: 'Employee', value: esc(employeeName) },
+          { label: 'Asset', value: esc(assetType) },
+          { label: 'Purpose', value: esc(purpose) },
+          { label: 'Urgency', value: esc(urgency) },
+          notes && { label: 'Notes', value: esc(notes) },
+          remarks && { label: 'Remarks', value: esc(remarks) },
+        ],
+      },
+      rejectionReason && {
+        type: 'callout',
+        tone: 'critical',
+        title: 'Reason',
+        html: esc(rejectionReason),
+      },
+      actionUrl && {
+        type: 'button',
+        label: sentenceCase(actionText),
+        href: actionUrl,
+      },
+    ],
+    footerNote: 'Questions? Ask your HR team or company administrator.',
   });

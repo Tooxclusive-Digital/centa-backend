@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { offerHtml } from '../templates/offer.html';
-import { fromHeader } from '../templates/_layout';
+import { fromHeader } from '../email/email-layout';
 
 @Injectable()
 export class OfferEmailService {

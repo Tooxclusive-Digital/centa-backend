@@ -1,4 +1,9 @@
-import { layout, button, linkFallback, esc, theme } from './_layout';
+import {
+  PLATFORM_BRAND,
+  esc,
+  renderEmail,
+  strong,
+} from '../email/email-layout';
 
 export interface PayrollApprovalHtmlProps {
   name: string;
@@ -13,32 +18,24 @@ export const payrollApprovalHtml = ({
   companyName,
   url,
 }: PayrollApprovalHtmlProps): string =>
-  layout({
-    title: 'Payroll Approval',
-    preheader: `Payroll for ${month} is awaiting your approval.`,
-    heading: `Approve payroll for ${month}`,
-    subheading: `Hi <strong style="color: ${theme.text}">${esc(name)}</strong>,`,
-    logoAlt: companyName,
-    body: `<p style="margin: 0 0 14px 0">
-                  Payroll for <strong>${esc(month)}</strong> at
-                  <strong>${esc(companyName)}</strong> has been prepared and is
-                  awaiting your approval.
-                </p>
-
-                <p style="margin: 0">
-                  Please review the run and approve it so payments can be
-                  processed on schedule.
-                </p>`,
-    cta: `${button(url, 'Review & Approve')}
-                ${linkFallback(url)}`,
-    footer: `<p style="margin: 0 0 16px 0">
-                  If you believe you received this in error, please contact your
-                  company administrator.
-                </p>
-
-                <p style="margin: 0">
-                  Best regards,<br />
-                  <strong>${esc(companyName)}</strong><br />
-                  HR &amp; Payroll Team
-                </p>`,
+  renderEmail({
+    brand: PLATFORM_BRAND,
+    title: 'Payroll approval',
+    preheader: `Payroll for ${month} is waiting for your approval.`,
+    eyebrow: companyName,
+    headline: `Approve payroll for ${month}`,
+    intro: `Hi ${esc(name)}, payroll for ${strong(month)} at ${strong(companyName)} is ready and waiting for your approval.`,
+    blocks: [
+      {
+        type: 'text',
+        html: 'Review the run and approve it so everyone is paid on time.',
+      },
+      {
+        type: 'button',
+        label: 'Review and approve',
+        href: url,
+        showLink: true,
+      },
+    ],
+    footerNote: 'Not expecting this? Contact your company administrator.',
   });

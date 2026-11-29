@@ -1,4 +1,9 @@
-import { layout, button, linkFallback, esc, theme } from './_layout';
+import {
+  PLATFORM_BRAND,
+  esc,
+  renderEmail,
+  strong,
+} from '../email/email-layout';
 
 export interface InvitationHtmlProps {
   name: string;
@@ -16,42 +21,26 @@ export const invitationHtml = ({
   verifyLink,
   signInOnly = false,
 }: InvitationHtmlProps): string =>
-  layout({
-    title: 'Invitation',
+  renderEmail({
+    brand: PLATFORM_BRAND,
+    title: signInOnly ? 'Your role has changed' : 'Invitation',
     preheader: signInOnly
       ? `Your role at ${companyName} on CentaHR is now ${role}.`
       : `You've been invited to join ${companyName} as ${role} on CentaHR.`,
-    heading: signInOnly ? 'Your role has changed' : 'You have been invited',
-    subheading: `Hi <strong style="color: ${theme.text}">${esc(name)}</strong>,`,
-    logoAlt: companyName,
-    body: signInOnly
-      ? `<p style="margin: 0 0 14px 0">
-                  Your role at <strong>${esc(companyName)}</strong> on CentaHR
-                  is now <strong>${esc(role)}</strong>.
-                </p>
-
-                <p style="margin: 0">
-                  Sign in with your usual email and password to get started.
-                </p>`
-      : `<p style="margin: 0 0 14px 0">
-                  You've been invited to join <strong>${esc(companyName)}</strong>
-                  on CentaHR as <strong>${esc(role)}</strong>.
-                </p>
-
-                <p style="margin: 0">
-                  Accept the invitation below to set up your account and get
-                  started.
-                </p>`,
-    cta: `${button(verifyLink, signInOnly ? 'Sign in' : 'Accept Invitation')}
-                ${linkFallback(verifyLink)}`,
-    footer: `<p style="margin: 0 0 16px 0">
-                  If you have any questions, feel free to reach out to your HR or
-                  company administrator.
-                </p>
-
-                <p style="margin: 0">
-                  Best regards,<br />
-                  <strong>${esc(companyName)}</strong><br />
-                  HR &amp; Payroll Team
-                </p>`,
+    eyebrow: companyName,
+    headline: signInOnly
+      ? 'Your role has changed'
+      : `Join ${companyName} on CentaHR`,
+    intro: signInOnly
+      ? `Hi ${esc(name)}, your role at ${strong(companyName)} is now ${strong(role)}. Sign in with your usual email and password to see what's new.`
+      : `Hi ${esc(name)}, you've been invited to join ${strong(companyName)} on CentaHR as ${strong(role)}. Accept the invitation to set up your account.`,
+    blocks: [
+      {
+        type: 'button',
+        label: signInOnly ? 'Sign in' : 'Accept invitation',
+        href: verifyLink,
+        showLink: true,
+      },
+    ],
+    footerNote: 'Questions? Ask your HR team or company administrator.',
   });

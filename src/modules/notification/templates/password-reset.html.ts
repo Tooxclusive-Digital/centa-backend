@@ -1,4 +1,4 @@
-import { layout, button, linkFallback, esc, theme } from './_layout';
+import { PLATFORM_BRAND, esc, renderEmail } from '../email/email-layout';
 
 export interface PasswordResetHtmlProps {
   name: string;
@@ -9,28 +9,22 @@ export const passwordResetHtml = ({
   name,
   verifyLink,
 }: PasswordResetHtmlProps): string =>
-  layout({
-    title: 'Password Reset',
+  renderEmail({
+    brand: PLATFORM_BRAND,
+    title: 'Reset your password',
     preheader: 'Reset your CentaHR password.',
-    heading: 'Reset your password',
-    subheading: `Hi <strong style="color: ${theme.text}">${esc(name)}</strong>,`,
-    body: `<p style="margin: 0 0 14px 0">
-                  We received a request to reset the password on your CentaHR
-                  account. Click the button below to choose a new one.
-                </p>
-
-                <p style="margin: 0">
-                  If you didn't request this, you can safely ignore this email —
-                  your password will stay unchanged.
-                </p>`,
-    cta: `${button(verifyLink, 'Reset Password')}
-                ${linkFallback(verifyLink)}`,
-    footer: `<p style="margin: 0 0 16px 0">
-                  For your security, this link will expire after a short period.
-                </p>
-
-                <p style="margin: 0">
-                  Best regards,<br />
-                  <strong>The CentaHR Team</strong>
-                </p>`,
+    headline: 'Reset your password',
+    intro: `Hi ${esc(name)}, we got a request to reset the password for your CentaHR account.`,
+    blocks: [
+      {
+        type: 'button',
+        label: 'Reset password',
+        href: verifyLink,
+        showLink: true,
+      },
+      {
+        type: 'note',
+        html: "If you didn't ask for this, ignore this email and your password stays as it is. The link stops working after a short time.",
+      },
+    ],
   });

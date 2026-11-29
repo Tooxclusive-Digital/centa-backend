@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 
+/** How long one support session lasts before support starts another. */
+export const SUPPORT_SESSION_SECONDS = 30 * 60;
+
 @Injectable()
 export class TokenGeneratorService {
   constructor(
@@ -38,6 +41,31 @@ export class TokenGeneratorService {
     });
 
     return { accessToken, refreshToken };
+  }
+
+  /**
+   * A CentaHR support session: acts as the account holder, and names the
+   * support operator (`act`) and the company's grant (`gid`). The guard
+   * checks the grant on every request, so ending it ends the session at
+   * once. 30 minutes, and never refreshed: support starts a new session.
+   */
+  async generateSupportToken(params: {
+    user: { id: string; email: string };
+    actingAdminId: string;
+    grantId: string;
+  }) {
+    return this.jwtService.sign(
+      {
+        sub: params.user.id,
+        email: params.user.email,
+        act: params.actingAdminId,
+        gid: params.grantId,
+      },
+      {
+        secret: this.configService.get<string>('JWT_SECRET'),
+        expiresIn: SUPPORT_SESSION_SECONDS,
+      },
+    );
   }
 
   async generateTempToken(user: any) {

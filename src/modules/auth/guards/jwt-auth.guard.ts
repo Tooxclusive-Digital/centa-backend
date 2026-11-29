@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
@@ -40,6 +41,10 @@ export class JwtAuthGuard implements CanActivate {
       if (!isAuthenticated) return false;
     } catch (error) {
       this.logger.error(error.message);
+      // An ended support session: 403, so the client doesn't refresh and retry.
+      if (error instanceof ForbiddenException) {
+        this.reject(request, error.message, 403, 'SUPPORT_SESSION_ENDED');
+      }
       this.handleUnauthorized(request, error.message);
     }
 

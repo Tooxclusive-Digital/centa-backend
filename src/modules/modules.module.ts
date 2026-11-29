@@ -3,6 +3,7 @@ import { AuditModule } from './audit/audit.module';
 import { CoreModule } from './core/core.module';
 import { AuthModule } from './auth/auth.module';
 import { NotificationModule } from './notification/notification.module';
+import { SupportAccessModule } from './support-access/support-access.module';
 import { DrizzleModule } from 'src/drizzle/drizzle.module';
 import { LeaveModule } from './leave/leave.module';
 import { CompanySettingsModule } from 'src/company-settings/company-settings.module';
@@ -57,6 +58,7 @@ import { BillingModule } from './billing/billing.module';
     ChecklistModule,
     PlatformAdminModule,
     BillingModule,
+    SupportAccessModule,
   ],
   exports: [
     CoreModule,

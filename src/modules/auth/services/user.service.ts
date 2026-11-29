@@ -6,6 +6,7 @@ import {
   Inject,
   BadRequestException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcryptjs';
@@ -557,49 +558,77 @@ export class UserService {
     return user[0];
   }
 
+  /**
+   * A PATCH: changes only what was sent. The app's "Change photo" sends just
+   * the picture, and Drizzle throws "No values to set" on an update with
+   * nothing in it, so each update runs only when it has something to change.
+   */
   async UpdateUserProfile(user_id: string, dto: UpdateProfileDto) {
+    const profile = {
+      id: users.id,
+      email: users.email,
+      first_name: users.firstName,
+      last_name: users.lastName,
+      avatar: users.avatar,
+      companyId: users.companyId,
+    };
+
     // Only a newly picked image arrives as a data URL. Anything else is the
     // current avatar's link sent back with the form, which must not be
     // uploaded: it would be written over the picture as junk bytes.
-    const userAvatar =
-      typeof dto.avatar === 'string' && dto.avatar.startsWith('data:image')
-        ? await this.awsService.uploadImageToS3(dto.email, 'avatar', dto.avatar)
-        : undefined;
+    // The file is named after the account's own email, never the email in
+    // the request, so nobody can overwrite someone else's picture.
+    let userAvatar: string | undefined;
+    if (typeof dto.avatar === 'string' && dto.avatar.startsWith('data:image')) {
+      const [me] = await this.db
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.id, user_id))
+        .execute();
+      if (!me) throw new NotFoundException('User not found');
+      userAvatar = await this.awsService.uploadImageToS3(
+        me.email,
+        'avatar',
+        dto.avatar,
+      );
+    }
+
+    const names: { firstName?: string; lastName?: string } = {};
+    if (dto.first_name !== undefined) names.firstName = dto.first_name;
+    if (dto.last_name !== undefined) names.lastName = dto.last_name;
+    const userChanges = {
+      ...names,
+      ...(userAvatar ? { avatar: userAvatar } : {}),
+    };
 
     return await this.db.transaction(async (tx) => {
-      // 1) update users
-      const [userRow] = await tx
-        .update(users)
-        .set({
-          firstName: dto.first_name,
-          lastName: dto.last_name,
-          ...(userAvatar ? { avatar: userAvatar } : {}),
-        })
-        .where(eq(users.id, user_id))
-        .returning({
-          id: users.id,
-          email: users.email,
-          first_name: users.firstName,
-          last_name: users.lastName,
-          avatar: users.avatar,
-          companyId: users.companyId,
-        })
-        .execute();
+      const [userRow] = Object.keys(userChanges).length
+        ? await tx
+            .update(users)
+            .set(userChanges)
+            .where(eq(users.id, user_id))
+            .returning(profile)
+            .execute()
+        : await tx
+            .select(profile)
+            .from(users)
+            .where(eq(users.id, user_id))
+            .execute();
+      if (!userRow) throw new NotFoundException('User not found');
 
-      // 2) mirror names into employees (if you want employees to remain the source of truth for names)
-      await tx
-        .update(employees)
-        .set({
-          firstName: dto.first_name,
-          lastName: dto.last_name,
-        })
-        .where(eq(employees.userId, user_id))
-        .execute();
+      // Employees keep a copy of the names.
+      if (Object.keys(names).length) {
+        await tx
+          .update(employees)
+          .set(names)
+          .where(eq(employees.userId, user_id))
+          .execute();
+      }
 
-      // 🔔 Invalidate all employee-by-user caches under this company
+      // Cached employee lookups include the name and photo.
       await this.cacheService.bumpCompanyVersion(userRow.companyId);
 
-      return userRow; // or shape however your controller expects
+      return userRow;
     });
   }
 }

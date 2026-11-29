@@ -33,46 +33,46 @@ export interface OneOnOneEmailProps {
 }
 
 const COPY: Record<OneOnOneEmailKind, { title: string; heading: string }> = {
-  scheduled: { title: 'New one-to-one', heading: 'You have a one-to-one' },
+  scheduled: { title: 'New 1-on-1', heading: 'You have a 1-on-1' },
   rescheduled: {
-    title: 'One-to-one moved',
-    heading: 'Your one-to-one has moved',
+    title: '1-on-1 moved',
+    heading: 'Your 1-on-1 has moved',
   },
   cancelled: {
-    title: 'One-to-one cancelled',
-    heading: 'Your one-to-one is cancelled',
+    title: '1-on-1 cancelled',
+    heading: 'Your 1-on-1 is cancelled',
   },
   reminder: {
-    title: 'One-to-one tomorrow',
-    heading: 'Your one-to-one is tomorrow',
+    title: '1-on-1 tomorrow',
+    heading: 'Your 1-on-1 is tomorrow',
   },
   soon: {
-    title: 'One-to-one in 30 minutes',
-    heading: 'Your one-to-one starts soon',
+    title: '1-on-1 in 30 minutes',
+    heading: 'Your 1-on-1 starts soon',
   },
   completed: {
-    title: 'One-to-one notes',
-    heading: 'Notes from your one-to-one',
+    title: '1-on-1 notes',
+    heading: 'Notes from your 1-on-1',
   },
 };
 
-/** The subject line for each kind of one-to-one email. */
+/** The subject line for each kind of 1-on-1 email. */
 export function oneOnOneSubject(
   p: Pick<OneOnOneEmailProps, 'kind' | 'withName' | 'when'>,
 ) {
   switch (p.kind) {
     case 'scheduled':
-      return `One-to-one with ${p.withName}: ${p.when}`;
+      return `1-on-1 with ${p.withName}: ${p.when}`;
     case 'rescheduled':
-      return `Your one-to-one with ${p.withName} has moved to ${p.when}`;
+      return `Your 1-on-1 with ${p.withName} has moved to ${p.when}`;
     case 'cancelled':
-      return `Your one-to-one with ${p.withName} on ${p.when} is cancelled`;
+      return `Your 1-on-1 with ${p.withName} on ${p.when} is cancelled`;
     case 'reminder':
-      return `Reminder: one-to-one with ${p.withName} tomorrow, ${p.when}`;
+      return `Reminder: 1-on-1 with ${p.withName} tomorrow, ${p.when}`;
     case 'soon':
-      return `In 30 minutes: one-to-one with ${p.withName} at ${p.when}`;
+      return `In 30 minutes: 1-on-1 with ${p.withName} at ${p.when}`;
     case 'completed':
-      return `Notes from your one-to-one with ${p.withName}`;
+      return `Notes from your 1-on-1 with ${p.withName}`;
   }
 }
 
@@ -80,12 +80,12 @@ export const oneOnOneHtml = (p: OneOnOneEmailProps): string => {
   const copy = COPY[p.kind];
   const withName = `<strong>${esc(p.withName)}</strong>`;
   const lead = {
-    scheduled: `${withName} has booked a one-to-one with you. It's in your calendar invite, and you can add to the agenda before you meet.`,
-    rescheduled: `${withName} has moved your one-to-one${p.previousWhen ? ` from ${esc(p.previousWhen)}` : ''}.`,
-    cancelled: `${withName} has cancelled your one-to-one.`,
+    scheduled: `${withName} has booked a 1-on-1 with you. It's in your calendar invite, and you can add to the agenda before you meet.`,
+    rescheduled: `${withName} has moved your 1-on-1${p.previousWhen ? ` from ${esc(p.previousWhen)}` : ''}.`,
+    cancelled: `${withName} has cancelled your 1-on-1.`,
     reminder: `A reminder that you meet ${withName} tomorrow. Add anything you'd like to talk about to the agenda.`,
     soon: `You meet ${withName} in 30 minutes. Have a look at the agenda before you start.`,
-    completed: `Here's what was noted in your one-to-one with ${withName}.`,
+    completed: `Here's what was noted in your 1-on-1 with ${withName}.`,
   }[p.kind];
 
   const details = panel(
@@ -110,7 +110,7 @@ export const oneOnOneHtml = (p: OneOnOneEmailProps): string => {
                    (item) => `<li style="margin: 0 0 4px 0">${esc(item)}</li>`,
                  )
                  .join('')}</ul>
-               <p style="margin: 10px 0 0 0">These carry over to your next one-to-one.</p>`
+               <p style="margin: 10px 0 0 0">These carry over to your next 1-on-1.</p>`
             : ''
         }`
       : '';
@@ -125,9 +125,9 @@ export const oneOnOneHtml = (p: OneOnOneEmailProps): string => {
                 ${notes}`,
     cta:
       p.url && p.kind !== 'cancelled'
-        ? `${button(p.url, 'Open the one-to-one')}
+        ? `${button(p.url, 'Open the 1-on-1')}
                 ${linkFallback(p.url)}`
         : undefined,
-    footer: `<p style="margin: 0">Only you and ${esc(p.withName)} can change this one-to-one. HR can read it, but never your private notes.</p>`,
+    footer: `<p style="margin: 0">Only you and ${esc(p.withName)} can change this 1-on-1. HR can read it, but never your private notes.</p>`,
   });
 };

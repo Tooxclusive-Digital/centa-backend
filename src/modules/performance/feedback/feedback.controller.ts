@@ -9,6 +9,7 @@ import {
   UseGuards,
   SetMetadata,
   Query,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { FeedbackService } from './feedback.service';
 import { CreateFeedbackDto } from './dto/create-feedback.dto';
@@ -18,6 +19,16 @@ import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import type { User } from 'src/common/types/user.type';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { ContinuousFeedbackService } from './continuous-feedback.service';
+import { AskForFeedbackDto, GiveFeedbackDto } from './dto/quick-feedback.dto';
+
+/** Anyone who can give feedback of some kind. */
+const GIVES_FEEDBACK = [
+  'performance.reviews.submit_self',
+  'performance.reviews.submit_peer',
+  'performance.reviews.submit_manager',
+  'performance.reviews.read',
+];
 
 @Controller('feedback')
 @UseGuards(JwtAuthGuard)
@@ -25,8 +36,46 @@ export class FeedbackController extends BaseController {
   constructor(
     private readonly feedbackService: FeedbackService,
     private readonly scope: TeamScopeService,
+    private readonly continuous: ContinuousFeedbackService,
   ) {
     super();
+  }
+
+  /** Quick feedback to a colleague, or an answer to a request for it. */
+  @Post('quick')
+  @SetMetadata('anyPermissions', GIVES_FEEDBACK)
+  give(@Body() dto: GiveFeedbackDto, @CurrentUser() user: User) {
+    return this.continuous.give(dto, user);
+  }
+
+  /** Feedback on a task this user may read, and requests about it. */
+  @Get('task/:goalId')
+  @SetMetadata('anyPermissions', [...GIVES_FEEDBACK, 'performance.goals.read'])
+  forTask(
+    @Param('goalId', ParseUUIDPipe) goalId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.continuous.forTask(goalId, user);
+  }
+
+  /** Requests waiting on this user, and the ones they've made. */
+  @Get('requests')
+  @SetMetadata('anyPermissions', GIVES_FEEDBACK)
+  requests(@CurrentUser() user: User) {
+    return this.continuous.requests(user);
+  }
+
+  /** Asks up to three colleagues for feedback on a task of yours. */
+  @Post('requests')
+  @SetMetadata('anyPermissions', GIVES_FEEDBACK)
+  ask(@Body() dto: AskForFeedbackDto, @CurrentUser() user: User) {
+    return this.continuous.ask(dto, user);
+  }
+
+  @Post('requests/:id/decline')
+  @SetMetadata('anyPermissions', GIVES_FEEDBACK)
+  decline(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
+    return this.continuous.decline(id, user);
   }
 
   // Submit feedback (self, peer, or manager)

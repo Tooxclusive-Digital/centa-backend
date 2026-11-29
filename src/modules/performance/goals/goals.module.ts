@@ -8,12 +8,14 @@ import { BullModule } from '@nestjs/bullmq';
 import { GoalCheckinCronService } from './goal-checkin-cron.service';
 import { GoalRolloverCronService } from './goal-rollover-cron.service';
 import { CycleService } from '../cycle/cycle.service';
+import { FeedbackModule } from '../feedback/feedback.module';
 
 @Module({
   imports: [
     BullModule.registerQueue({
       name: 'emailQueue',
     }),
+    FeedbackModule,
   ],
   controllers: [GoalsController, PerformancePolicyController],
   providers: [

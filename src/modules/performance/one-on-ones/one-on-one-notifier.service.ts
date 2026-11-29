@@ -15,7 +15,7 @@ import type { OneOnOneEmailProps } from 'src/modules/notification/templates/one-
 
 import { oneOnOneAgendaItems, oneOnOnes } from './schema/one-on-ones.schema';
 
-/** One-to-ones are shown in Lagos time, like the rest of the app. */
+/** 1-on-1s are shown in Lagos time, like the rest of the app. */
 const TIME_ZONE = 'Africa/Lagos';
 
 type Person = {
@@ -71,7 +71,7 @@ export function tomorrowInLagos(now = new Date()) {
 }
 
 /**
- * Tells people about their one-to-ones, by email (with a calendar invite
+ * Tells people about their 1-on-1s, by email (with a calendar invite
  * when the time is set or changes), the bell and a push to the app. Never
  * the person who did it, and never someone who has left. A failure is
  * logged, not thrown: the meeting has already been saved.
@@ -149,10 +149,7 @@ export class OneOnOneNotifier {
           message.invite,
         );
       } catch (error) {
-        this.logger.error(
-          `One-to-one email to ${person.employeeId} failed`,
-          error,
-        );
+        this.logger.error(`1-on-1 email to ${person.employeeId} failed`, error);
       }
     }
     try {
@@ -170,7 +167,7 @@ export class OneOnOneNotifier {
       });
     } catch (error) {
       this.logger.error(
-        `One-to-one notification to ${person.employeeId} failed`,
+        `1-on-1 notification to ${person.employeeId} failed`,
         error,
       );
     }
@@ -186,7 +183,7 @@ export class OneOnOneNotifier {
     return oneOnOneIcs({
       meetingId: loaded.meeting.id,
       start: new Date(loaded.meeting.scheduledFor),
-      summary: `One-to-one: ${loaded.manager.name} and ${loaded.report.name}`,
+      summary: `1-on-1: ${loaded.manager.name} and ${loaded.report.name}`,
       url: this.url(loaded.meeting.id),
       organizer: { name: organizer.name, email: organizer.email },
       attendee: { name: attendee.name, email: attendee.email },
@@ -209,7 +206,7 @@ export class OneOnOneNotifier {
     try {
       await run();
     } catch (error) {
-      this.logger.error(`One-to-one ${what} notification failed`, error);
+      this.logger.error(`1-on-1 ${what} notification failed`, error);
     }
   }
 
@@ -223,8 +220,8 @@ export class OneOnOneNotifier {
         const other =
           person === loaded.manager ? loaded.report : loaded.manager;
         await this.tell(loaded.meeting.companyId, person, {
-          title: 'New one-to-one',
-          body: `${other.name} booked a one-to-one with you: ${when}.`,
+          title: 'New 1-on-1',
+          body: `${other.name} booked a 1-on-1 with you: ${when}.`,
           email: {
             kind: 'scheduled',
             withName: other.name,
@@ -247,8 +244,8 @@ export class OneOnOneNotifier {
         const other =
           person === loaded.manager ? loaded.report : loaded.manager;
         await this.tell(loaded.meeting.companyId, person, {
-          title: 'One-to-one moved',
-          body: `Your one-to-one with ${other.name} has moved to ${when}.`,
+          title: '1-on-1 moved',
+          body: `Your 1-on-1 with ${other.name} has moved to ${when}.`,
           email: {
             kind: 'rescheduled',
             withName: other.name,
@@ -272,8 +269,8 @@ export class OneOnOneNotifier {
         const other =
           person === loaded.manager ? loaded.report : loaded.manager;
         await this.tell(loaded.meeting.companyId, person, {
-          title: 'One-to-one cancelled',
-          body: `Your one-to-one with ${other.name} on ${when} is cancelled.`,
+          title: '1-on-1 cancelled',
+          body: `Your 1-on-1 with ${other.name} on ${when} is cancelled.`,
           email: { kind: 'cancelled', withName: other.name, when },
           invite: this.invite(loaded, person, other, true),
         });
@@ -301,8 +298,8 @@ export class OneOnOneNotifier {
         const other =
           person === loaded.manager ? loaded.report : loaded.manager;
         await this.tell(loaded.meeting.companyId, person, {
-          title: 'One-to-one notes',
-          body: `Notes from your one-to-one with ${other.name} are ready.`,
+          title: '1-on-1 notes',
+          body: `Notes from your 1-on-1 with ${other.name} are ready.`,
           email: {
             kind: 'completed',
             withName: other.name,
@@ -325,8 +322,8 @@ export class OneOnOneNotifier {
         const other =
           person === loaded.manager ? loaded.report : loaded.manager;
         await this.tell(loaded.meeting.companyId, person, {
-          title: 'Added to your one-to-one',
-          body: `${other.firstName} added "${item}" to your one-to-one agenda.`,
+          title: 'Added to your 1-on-1',
+          body: `${other.firstName} added "${item}" to your 1-on-1 agenda.`,
         });
       }
     });
@@ -364,13 +361,13 @@ export class OneOnOneNotifier {
             person,
             kind === 'soon'
               ? {
-                  title: 'One-to-one in 30 minutes',
-                  body: `Your one-to-one with ${other.name} starts at ${time}.`,
+                  title: '1-on-1 in 30 minutes',
+                  body: `Your 1-on-1 with ${other.name} starts at ${time}.`,
                   email,
                 }
               : {
-                  title: 'One-to-one tomorrow',
-                  body: `Reminder: your one-to-one with ${other.name} is tomorrow at ${time}.`,
+                  title: '1-on-1 tomorrow',
+                  body: `Reminder: your 1-on-1 with ${other.name} is tomorrow at ${time}.`,
                   email,
                 },
           );
@@ -380,16 +377,16 @@ export class OneOnOneNotifier {
     return due.length;
   }
 
-  /** At 8am Lagos time: both people, for one-to-ones tomorrow. */
+  /** At 8am Lagos time: both people, for 1-on-1s tomorrow. */
   @Cron('0 8 * * *', { timeZone: TIME_ZONE })
   async remindTomorrow() {
     const { start, end } = tomorrowInLagos();
     const sent = await this.remind('reminder', start, end);
     if (sent)
-      this.logger.log(`Sent day-before reminders for ${sent} one-to-one(s)`);
+      this.logger.log(`Sent day-before reminders for ${sent} 1-on-1(s)`);
   }
 
-  /** Every five minutes: both people, for one-to-ones starting in 30. */
+  /** Every five minutes: both people, for 1-on-1s starting in 30. */
   @Cron('*/5 * * * *')
   async remindStartingSoonNow() {
     await this.remindStartingSoon(new Date());
@@ -399,8 +396,7 @@ export class OneOnOneNotifier {
   async remindStartingSoon(now: Date) {
     const { start, end } = startingSoonWindow(now);
     const sent = await this.remind('soon', start, end);
-    if (sent)
-      this.logger.log(`Sent 30-minute reminders for ${sent} one-to-one(s)`);
+    if (sent) this.logger.log(`Sent 30-minute reminders for ${sent} 1-on-1(s)`);
     return sent;
   }
 }

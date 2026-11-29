@@ -10,6 +10,7 @@ import {
   SetMetadata,
   Query,
   ForbiddenException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { GoalsService } from './goals.service';
 import { GoalActivityService } from './goal-activity.service';
@@ -85,6 +86,33 @@ export class GoalsController extends BaseController {
   async findAll(@CurrentUser() user: User, @Query('status') status: string) {
     const rows = await this.goalsService.findAll(user.companyId, status);
     return this.visibleTasks(user, rows);
+  }
+
+  /**
+   * Measured tasks (KPIs) in a cycle: `mine`, or `team` for everyone the
+   * user can see apart from themselves. Defaults to the cycle running today.
+   */
+  @Get('kpis')
+  @SetMetadata('permissions', ['performance.goals.read'])
+  async kpis(
+    @CurrentUser() user: User,
+    @Query('scope') scope?: string,
+    @Query('cycleId', new ParseUUIDPipe({ optional: true })) cycleId?: string,
+  ) {
+    const me = await this.scope.employeeIdOf(user);
+    if (scope === 'team') {
+      const visible = await this.scope.visibleEmployeeIds(user, 'performance');
+      const result = await this.goalsService.findKpis(user.companyId, {
+        cycleId,
+        employeeIds: visible ? [...visible] : null,
+        except: me,
+      });
+      return { ...result, tasks: await this.visibleTasks(user, result.tasks) };
+    }
+    return this.goalsService.findKpis(user.companyId, {
+      cycleId,
+      employeeIds: me ? [me] : [],
+    });
   }
 
   @Get('employee/:employeeId')

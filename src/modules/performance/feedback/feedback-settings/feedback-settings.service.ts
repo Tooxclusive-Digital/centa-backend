@@ -91,10 +91,11 @@ export class FeedbackSettingsService {
           departments: [],
         },
       },
+      // Managers giving feedback to their own people is the point of it.
       {
         group: 'manager',
         type: 'manager_to_employee',
-        enabled: false,
+        enabled: true,
         scope: {},
       },
     ] as const;

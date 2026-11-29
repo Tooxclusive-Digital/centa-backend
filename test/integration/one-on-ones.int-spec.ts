@@ -6,7 +6,7 @@ import { addReferenceData, importDemoEmployees } from './fixtures';
 import { startApp, type Harness } from './harness';
 
 /*
- * One-to-ones: the two people in it change it; HR reads every one, and a
+ * 1-on-1s: the two people in it change it; HR reads every one, and a
  * manager reads those held by leads under them. Private notes stay private.
  * Booking one emails the report a calendar invite, and both get a
  * reminder 30 minutes before.
@@ -14,7 +14,7 @@ import { startApp, type Harness } from './harness';
  * In the demo company Chidi manages Sani and reports to Ngozi; Zainab runs
  * another team; Ifeoma is an HR manager.
  */
-describe('one-to-ones', () => {
+describe('1-on-1s', () => {
   let h: Harness;
   let run: string;
   let meetingId: string;
@@ -74,10 +74,10 @@ describe('one-to-ones', () => {
 
   it('emails the report a calendar invite when it is booked', async () => {
     const [email] = await h.emailsTo(emailOf('sani.yusuf'));
-    expect(email?.subject).toMatch(/^One-to-one with Chidi Nwosu/);
+    expect(email?.subject).toMatch(/^1-on-1 with Chidi Nwosu/);
     const attachments =
       (email as { attachments?: { filename: string }[] }).attachments ?? [];
-    expect(attachments.map((a) => a.filename)).toEqual(['one-to-one.ics']);
+    expect(attachments.map((a) => a.filename)).toEqual(['1-on-1.ics']);
   });
 
   it("shows the lead's manager the meeting, to read only, without private notes", async () => {
@@ -103,7 +103,7 @@ describe('one-to-ones', () => {
     expect(add.status).toBe(403);
   });
 
-  it('shows HR every one-to-one', async () => {
+  it('shows HR every 1-on-1', async () => {
     const list = await h.api('GET', '/api/one-on-ones', {
       token: tokens['ifeoma.nnaji'],
     });
@@ -181,9 +181,7 @@ describe('one-to-ones', () => {
       const sent = await reminders(to);
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatch(
-        new RegExp(
-          `^In 30 minutes: one-to-one with ${other} at \\d\\d:\\d\\d$`,
-        ),
+        new RegExp(`^In 30 minutes: 1-on-1 with ${other} at \\d\\d:\\d\\d$`),
       );
     }
   });

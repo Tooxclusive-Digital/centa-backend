@@ -253,6 +253,20 @@
       "when": 1795857038204,
       "tag": "0035_more_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795905751243,
+      "tag": "0036_kpis",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795906765532,
+      "tag": "0037_continuous_feedback",
+      "breakpoints": true
     }
   ]
 }

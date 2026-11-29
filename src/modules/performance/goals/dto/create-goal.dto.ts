@@ -7,6 +7,12 @@ import {
   IsBoolean,
   IsIn,
 } from 'class-validator';
+import {
+  KPI_DIRECTIONS,
+  KPI_UNITS,
+  type KpiDirection,
+  type KpiUnit,
+} from '../kpi';
 
 export class CreateGoalDto {
   @IsOptional()
@@ -62,4 +68,25 @@ export class CreateGoalDto {
   @IsOptional()
   @IsBoolean()
   isRecurring?: boolean;
+
+  /**
+   * A measured task (a KPI): its unit, starting value, target, and whether
+   * higher or lower is better. Leave the unit out, or send null, for a
+   * milestone task tracked by its percentage.
+   */
+  @IsOptional()
+  @IsIn([...KPI_UNITS, null])
+  kpiUnit?: KpiUnit | null;
+
+  @IsOptional()
+  @IsNumber()
+  kpiStart?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  kpiTarget?: number | null;
+
+  @IsOptional()
+  @IsIn([...KPI_DIRECTIONS, null])
+  kpiDirection?: KpiDirection | null;
 }

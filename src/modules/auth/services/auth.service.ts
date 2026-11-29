@@ -52,6 +52,42 @@ export class AuthService {
       .where(eq(users.id, user.id))
       .execute();
 
+    // Log login event
+    await this.auditService.logAction({
+      action: 'Login',
+      entity: 'Authentication',
+      userId: user.id,
+      details: 'User logged in',
+      ipAddress: ip,
+    });
+
+    // Generate tokens
+    const { accessToken, refreshToken } =
+      await this.tokenGeneratorService.generateToken(user);
+
+    return this.sessionFor(
+      user.id,
+      { accessToken, refreshToken, expiresIn: this.accessTokenLifetime() },
+      hasBothGates,
+    );
+  }
+
+  /**
+   * What a client needs for a session: the user, the tokens, their
+   * permissions with plan tags, and the setup checklist. Shared by signing
+   * in and by a CentaHR support session, which must see exactly what the
+   * account holder sees.
+   */
+  async sessionFor(
+    userId: string,
+    backendTokens: {
+      accessToken: string;
+      refreshToken: string | null;
+      expiresIn: number;
+    },
+    hasBothGates?: boolean,
+  ) {
+    const user = { id: userId };
     const [updatedUser] = await this.db
       .select({
         id: users.id,
@@ -70,19 +106,6 @@ export class AuthService {
       .innerJoin(companies, eq(users.companyId, companies.id))
       .where(eq(users.id, user.id))
       .execute();
-
-    // Log login event
-    await this.auditService.logAction({
-      action: 'Login',
-      entity: 'Authentication',
-      userId: user.id,
-      details: 'User logged in',
-      ipAddress: ip,
-    });
-
-    // Generate tokens
-    const { accessToken, refreshToken } =
-      await this.tokenGeneratorService.generateToken(user);
 
     // Fetch permissions for the employee
     const permissionKeys =
@@ -134,11 +157,7 @@ export class AuthService {
 
     const baseResponse = {
       user: { ...updatedUser, employeeId },
-      backendTokens: {
-        accessToken,
-        refreshToken,
-        expiresIn: this.accessTokenLifetime(),
-      },
+      backendTokens,
       permissions, // <-- includes plan.* and trial.* tags
       checklist: checklistStatus,
     };
@@ -325,6 +344,10 @@ export class AuthService {
     const payload = await this.jwtService.verifyAsync(tempToken, {
       secret: this.configService.get<string>('JWT_SECRET'),
     });
+    // A support session can never be turned into a full sign-in.
+    if (payload.act) {
+      throw new BadRequestException('Invalid verification code');
+    }
 
     const [user] = await this.db
       .select()

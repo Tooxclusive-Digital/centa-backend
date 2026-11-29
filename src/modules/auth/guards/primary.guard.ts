@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
   Inject,
@@ -12,6 +13,7 @@ import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { companyRoles, users } from '../schema';
 import { employees } from 'src/drizzle/schema';
+import { supportAccessGrants } from 'src/modules/support-access/schema/support-access-grant.schema';
 import { isLeaver } from 'src/modules/core/employees/employment-status';
 import { PermissionsService } from '../permissions/permissions.service';
 
@@ -35,12 +37,61 @@ export class PrimaryGuard implements CanActivate {
 
       const user = await this.validate(payload);
 
-      request['user'] = user;
-    } catch {
+      // `act` is only on a CentaHR support token, minted after the company
+      // approved. The token shows a grant existed then; this checks it's
+      // still live now, so ending access ends the session at once.
+      if (payload.act) {
+        await this.assertGrantLive(payload.gid, payload.act, user.id);
+        request['user'] = {
+          ...user,
+          impersonatedBy: payload.act as string,
+          supportGrantId: payload.gid as string,
+        };
+      } else {
+        request['user'] = user;
+      }
+    } catch (error) {
+      // An ended support session isn't an expired token: a refresh can't
+      // revive it, and the client refreshes on 401, so it stays a 403.
+      if (error instanceof ForbiddenException) throw error;
       throw new UnauthorizedException();
     }
 
     return true;
+  }
+
+  private async assertGrantLive(
+    grantId: string | undefined,
+    actingAdminId: string,
+    userId: string,
+  ) {
+    const [grant] = grantId
+      ? await this.db
+          .select({
+            accountUserId: supportAccessGrants.accountUserId,
+            requestedBy: supportAccessGrants.requestedByAdminId,
+            consentedAt: supportAccessGrants.consentedAt,
+            sessionExpiresAt: supportAccessGrants.sessionExpiresAt,
+            revokedAt: supportAccessGrants.revokedAt,
+            deniedAt: supportAccessGrants.deniedAt,
+          })
+          .from(supportAccessGrants)
+          .where(eq(supportAccessGrants.id, grantId))
+          .limit(1)
+          .execute()
+      : [];
+    const live =
+      grant &&
+      !grant.revokedAt &&
+      !grant.deniedAt &&
+      grant.consentedAt &&
+      grant.sessionExpiresAt &&
+      grant.sessionExpiresAt > new Date() &&
+      grant.requestedBy === actingAdminId &&
+      grant.accountUserId === userId;
+    if (!live) {
+      throw new ForbiddenException('This support session has ended.');
+    }
   }
 
   private extractTokenFromHeader(request: any): string | undefined {

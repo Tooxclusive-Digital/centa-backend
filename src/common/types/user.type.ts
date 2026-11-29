@@ -8,4 +8,9 @@ export type User = {
   permissions: string[];
   firstName: string;
   lastName: string;
+  /**
+   * Set during a CentaHR support session: the platform admin acting as
+   * this user, with the company's consent.
+   */
+  impersonatedBy?: string;
 };

@@ -22,6 +22,7 @@ import { NotificationEngineService } from './notification-engine.service';
 import { NotificationPlannerCron } from './cron/notification-planner.cron';
 import { ResendProvider } from './resend.provider';
 import { OfferEmailService } from './services/offer-email.service';
+import { SupportAccessEmailService } from './services/support-access-email.service';
 import { BirthdayCron } from './cron/birthday.cron';
 import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays.service';
 
@@ -33,6 +34,7 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
   ],
   controllers: [NotificationController],
   providers: [
+    SupportAccessEmailService,
     // Transport stays internal — consumers send through the named services.
     ResendProvider,
     EmailQueueProcessor,
@@ -59,6 +61,7 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
     NotificationEngineService,
   ],
   exports: [
+    SupportAccessEmailService,
     PasswordResetEmailService,
     InvitationService,
     EmailVerificationService,

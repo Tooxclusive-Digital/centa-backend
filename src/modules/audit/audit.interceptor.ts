@@ -36,10 +36,8 @@ export class AuditInterceptor implements NestInterceptor {
     const req = context.switchToHttp().getRequest();
     const userId = req.user?.id as string;
     const entityId = meta.getEntityId ? meta.getEntityId(req) : undefined;
-    const forwarded = req.headers['x-forwarded-for'];
-    const ip = Array.isArray(forwarded)
-      ? forwarded[0]
-      : forwarded || req.socket?.remoteAddress || req.connection?.remoteAddress;
+    // The visitor's address, set for every request by useClientIp.
+    const ipAddress: string | undefined = req.ip;
 
     return next.handle().pipe(
       tap({
@@ -49,7 +47,7 @@ export class AuditInterceptor implements NestInterceptor {
             entity: meta.entity,
             userId,
             entityId,
-            ipAddress: req.ip,
+            ipAddress,
           });
         },
         error: (err) => {
@@ -61,7 +59,7 @@ export class AuditInterceptor implements NestInterceptor {
             userId,
             entityId,
             details: safeMessage,
-            ipAddress: ip,
+            ipAddress,
           });
         },
       }),

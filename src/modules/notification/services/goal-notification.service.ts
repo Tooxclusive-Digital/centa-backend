@@ -8,7 +8,7 @@ import {
   goalUpdateHtml,
   goalApprovalRequestHtml,
 } from '../templates/goal.html';
-import { fromHeader } from '../templates/_layout';
+import { fromHeader } from '../email/email-layout';
 import {
   managerDigestHtml,
   type ManagerDigest,

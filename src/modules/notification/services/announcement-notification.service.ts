@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { ResendProvider } from '../resend.provider';
 import { announcementHtml } from '../templates/announcement.html';
 import { assessmentReminderHtml } from '../templates/assessment-reminder.html';
-import { fromHeader } from '../templates/_layout';
+import { fromHeader } from '../email/email-layout';
 
 export interface AnnouncementPayload {
   toEmail: string;

@@ -1,4 +1,4 @@
-import { button, esc, layout, panel, theme } from './_layout';
+import { PLATFORM_BRAND, esc, renderEmail } from '../email/email-layout';
 
 export type ManagerDigest = {
   firstName: string;
@@ -11,31 +11,43 @@ export type ManagerDigest = {
   comingUp: string[];
 };
 
-const row = (label: string, value: number) =>
-  value
-    ? `<tr><td style="padding: 6px 16px; color: ${theme.text}">${esc(label)}</td>
-       <td style="padding: 6px 16px; text-align: right; font-weight: 700">${value}</td></tr>`
-    : '';
+const count = (label: string, value: number) =>
+  value ? { label, value: String(value), strong: true } : null;
 
-const list = (title: string, items: string[]) =>
-  items.length
-    ? `<p style="margin: 18px 0 6px 0; font-weight: 700">${esc(title)}</p>
-       <p style="margin: 0">${items.map(esc).join('<br />')}</p>`
-    : '';
+export const managerDigestHtml = (digest: ManagerDigest): string => {
+  const rows = [
+    count('Waiting for your approval', digest.approvals),
+    count('Overdue tasks on your team', digest.overdueTasks),
+    count('Reviews to start', digest.reviewsToStart),
+    count('Onboarding and offboarding items', digest.checklistItems),
+  ];
+  const anything = rows.some(Boolean);
 
-export const managerDigestHtml = (digest: ManagerDigest): string =>
-  layout({
+  return renderEmail({
+    brand: PLATFORM_BRAND,
     title: 'Your week ahead',
     preheader: 'What needs you this week, and what’s coming up for your team.',
-    heading: 'Your week ahead',
-    subheading: `Hi <strong>${esc(digest.firstName)}</strong>, here’s where your team stands.`,
-    body: `${panel(`
-        ${row('Waiting for your approval', digest.approvals)}
-        ${row('Overdue tasks on your team', digest.overdueTasks)}
-        ${row('Reviews to start', digest.reviewsToStart)}
-        ${row('Onboarding and offboarding items', digest.checklistItems)}
-      `)}
-      ${list('Off this week', digest.offThisWeek)}
-      ${list('Coming up', digest.comingUp)}
-      <div style="margin-top: 22px">${button(digest.url, 'Open My team')}</div>`,
+    headline: 'Your week ahead',
+    intro: `Hi ${esc(digest.firstName)}, here's where your team stands.`,
+    blocks: [
+      anything
+        ? { type: 'facts', rows }
+        : { type: 'text', html: 'Nothing is waiting on you this week.' },
+      digest.offThisWeek.length > 0 && {
+        type: 'heading',
+        text: 'Off this week',
+      },
+      digest.offThisWeek.length > 0 && {
+        type: 'list',
+        items: digest.offThisWeek.map(esc),
+      },
+      digest.comingUp.length > 0 && { type: 'heading', text: 'Coming up' },
+      digest.comingUp.length > 0 && {
+        type: 'list',
+        items: digest.comingUp.map(esc),
+      },
+      { type: 'button', label: 'Open My team', href: digest.url },
+    ],
+    footerNote: "You're getting this because people report to you in CentaHR.",
   });
+};

@@ -1,12 +1,10 @@
 import {
-  button,
-  detailRow,
+  PLATFORM_BRAND,
   esc,
-  layout,
-  linkFallback,
-  panel,
-  theme,
-} from './_layout';
+  mailto,
+  renderEmail,
+  strong,
+} from '../email/email-layout';
 
 export interface SubscriptionRenewalHtmlProps {
   contactName: string | null;
@@ -30,10 +28,6 @@ export interface SubscriptionRenewalHtmlProps {
   replyTo: string;
 }
 
-/**
- * The one billing email: the subscription is due, here's how to pay by
- * transfer. Sent to the company's billing email before the due date.
- */
 /** "in 3 days", "tomorrow", "today", or "on …, and is now overdue". */
 export function whenDue(daysLeft: number, dueOn: string): string {
   if (daysLeft > 1) return `in ${daysLeft} days, on ${dueOn}`;
@@ -42,61 +36,85 @@ export function whenDue(daysLeft: number, dueOn: string): string {
   return `on ${dueOn}, and is now overdue`;
 }
 
+/**
+ * The one billing email: the subscription is due, here's how to pay by
+ * transfer. Sent to the company's billing email before the due date.
+ */
 export const subscriptionRenewalHtml = (
   p: SubscriptionRenewalHtmlProps,
 ): string => {
-  const greeting = p.contactName ? `Hi ${esc(p.contactName)},` : 'Hello,';
-  const when = esc(whenDue(p.daysLeft, p.dueOn));
+  const greeting = p.contactName ? `Hi ${esc(p.contactName)}, the` : 'The';
+  const when = strong(whenDue(p.daysLeft, p.dueOn));
   const what = p.trial
-    ? `The CentaHR trial for <strong>${esc(p.companyName)}</strong> ${p.daysLeft < 0 ? 'ended' : 'ends'} <strong>${when}</strong>.`
-    : `The CentaHR <strong>${esc(p.planName)}</strong> plan for <strong>${esc(p.companyName)}</strong> ${p.daysLeft < 0 ? 'was due' : 'is due for renewal'} <strong>${when}</strong>.`;
+    ? `${greeting} CentaHR trial for ${strong(p.companyName)} ${p.daysLeft < 0 ? 'ended' : 'ends'} ${when}.`
+    : `${greeting} CentaHR ${strong(p.planName)} plan for ${strong(p.companyName)} ${p.daysLeft < 0 ? 'was due' : 'is due for renewal'} ${when}.`;
 
-  const details = [
-    detailRow('Plan', p.planName),
-    detailRow('Billing', p.cycleLabel),
-    ...(p.amount ? [detailRow('Amount due', p.amount)] : []),
-    ...(p.amount && p.amountBasis
-      ? [detailRow('Worked out as', p.amountBasis)]
-      : []),
-    detailRow('Due', p.dueOn),
-  ].join('');
-
-  const bank = [
-    detailRow('Bank', p.bank.bankName),
-    detailRow('Account name', p.bank.accountName),
-    detailRow('Account number', p.bank.accountNumber),
-    detailRow('Narration', p.companyName),
-  ].join('');
-
-  return layout({
+  return renderEmail({
+    brand: PLATFORM_BRAND,
     title: p.trial
       ? 'Your CentaHR trial is ending'
       : 'Your CentaHR subscription is due',
     preheader: `Pay by bank transfer by ${p.dueOn} to keep using CentaHR.`,
-    heading: p.trial ? 'Your trial is ending' : 'Your subscription is due',
-    subheading: `<span style="color: ${theme.text}">${greeting}</span>`,
-    body: `<p style="margin: 0 0 14px 0">${what}</p>
-                ${panel(details)}
-                <p style="margin: 20px 0 10px 0">
-                  Pay by bank transfer to the account below, using your company name as the narration${
-                    p.amount
-                      ? ''
-                      : '. Reply to this email if you need the amount confirmed'
-                  }.
-                </p>
-                ${panel(bank)}
-                <p style="margin: 20px 0 0 0">
-                  Then reply to this email with your receipt or transfer reference, and we'll confirm it.
-                  If it isn't paid by ${esc(p.dueOn)}, your account becomes read-only after a short grace period:
-                  your data stays, but nobody can make changes until it's paid.
-                </p>`,
-    cta: p.billingUrl
-      ? `${button(p.billingUrl, 'View billing')}
-                ${linkFallback(p.billingUrl)}`
-      : undefined,
-    footer: `<p style="margin: 0">
-                  You're getting this because this address is the billing email for ${esc(p.companyName)} on CentaHR.
-                  To change it, update the billing details in your company settings, or write to ${esc(p.replyTo)}.
-                </p>`,
+    eyebrow: p.companyName,
+    headline: p.trial ? 'Your trial is ending' : 'Your subscription is due',
+    intro: what,
+    blocks: [
+      {
+        type: 'facts',
+        rows: [
+          { label: 'Plan', value: esc(p.planName) },
+          { label: 'Billing', value: esc(p.cycleLabel) },
+          p.amount && {
+            label: 'Amount due',
+            value: esc(p.amount),
+            strong: true,
+          },
+          p.amount &&
+            p.amountBasis && {
+              label: 'Worked out as',
+              value: esc(p.amountBasis),
+            },
+          { label: 'Due', value: esc(p.dueOn) },
+        ],
+      },
+      { type: 'heading', text: 'Pay by bank transfer' },
+      {
+        type: 'text',
+        html: `Use your company name as the narration${
+          p.amount
+            ? ''
+            : ', and reply to this email if you need the amount confirmed'
+        }.`,
+      },
+      {
+        type: 'facts',
+        rows: [
+          { label: 'Bank', value: esc(p.bank.bankName) },
+          { label: 'Account name', value: esc(p.bank.accountName) },
+          {
+            label: 'Account number',
+            value: esc(p.bank.accountNumber),
+            strong: true,
+          },
+          { label: 'Narration', value: esc(p.companyName) },
+        ],
+      },
+      {
+        type: 'text',
+        html: "Then reply to this email with your receipt or transfer reference, and we'll confirm it.",
+      },
+      {
+        type: 'callout',
+        tone: 'warning',
+        html: `If it isn't paid by ${esc(p.dueOn)}, the account becomes read-only after a short grace period. Your data stays, but nobody can make changes until it's paid.`,
+      },
+      p.billingUrl && {
+        type: 'button',
+        label: 'View billing',
+        href: p.billingUrl,
+        showLink: true,
+      },
+    ],
+    footerNote: `You're getting this because this address is the billing email for ${esc(p.companyName)} on CentaHR. To change it, update the billing details in your company settings, or write to ${mailto(p.replyTo)}.`,
   });
 };

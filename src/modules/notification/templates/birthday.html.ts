@@ -1,4 +1,9 @@
-import { layout, esc, theme } from './_layout';
+import {
+  PLATFORM_BRAND,
+  esc,
+  renderEmail,
+  strong,
+} from '../email/email-layout';
 
 // ---------------------------------------------------------------------------
 // To the birthday person
@@ -13,28 +18,20 @@ export const birthdayHtml = ({
   firstName,
   companyName,
 }: BirthdayHtmlProps): string =>
-  layout({
-    title: 'Happy Birthday',
+  renderEmail({
+    brand: PLATFORM_BRAND,
+    title: 'Happy birthday',
     preheader: `Happy birthday, ${firstName}! Everyone at ${companyName} is celebrating you today.`,
-    heading: `Happy Birthday, ${firstName}! 🎂`,
-    subheading: `Wishing you a wonderful day from all of us.`,
-    logoAlt: companyName,
-    body: `<p style="margin: 0 0 14px 0">
-                  Everyone at <strong>${esc(companyName)}</strong> wants to wish
-                  you a very happy birthday.
-                </p>
-
-                <p style="margin: 0 0 14px 0">
-                  Thank you for everything you bring to the team. We hope your
-                  day is a great one — enjoy every moment of it.
-                </p>
-
-                <p style="margin: 0; font-size: 32px; line-height: 1.2">🎉 🎂 🎈</p>`,
-    footer: `<p style="margin: 0">
-                  Warmest wishes,<br />
-                  <strong>${esc(companyName)}</strong><br />
-                  HR &amp; Payroll Team
-                </p>`,
+    eyebrow: companyName,
+    headline: `Happy birthday, ${firstName}! 🎂`,
+    intro: `Everyone at ${strong(companyName)} wishes you a very happy birthday.`,
+    blocks: [
+      {
+        type: 'text',
+        html: 'Thank you for everything you bring to the team. We hope you have a wonderful day.',
+      },
+      { type: 'highlight', value: '🎉 🎂 🎈' },
+    ],
   });
 
 // ---------------------------------------------------------------------------
@@ -56,25 +53,16 @@ export const birthdayTeamHtml = ({
   celebrantDepartment,
   companyName,
 }: BirthdayTeamHtmlProps): string =>
-  layout({
-    title: 'Team Birthday',
+  renderEmail({
+    brand: PLATFORM_BRAND,
+    title: 'Team birthday',
     preheader: `It's ${celebrantName}'s birthday today.`,
-    heading: `It's ${celebrantName}'s birthday! 🎂`,
-    subheading: `Hi <strong style="color: ${theme.text}">${esc(firstName)}</strong>,`,
-    logoAlt: companyName,
-    body: `<p style="margin: 0 0 14px 0">
-                  <strong>${esc(celebrantName)}</strong>${
-                    celebrantDepartment
-                      ? ` from ${esc(celebrantDepartment)}`
-                      : ''
-                  } is celebrating a birthday today.
-                </p>
-
-                <p style="margin: 0">
-                  Take a moment to send them your best wishes.
-                </p>`,
-    footer: `<p style="margin: 0">
-                  <strong>${esc(companyName)}</strong><br />
-                  HR &amp; Payroll Team
-                </p>`,
+    eyebrow: companyName,
+    headline: `It's ${celebrantName}'s birthday 🎂`,
+    intro: `Hi ${esc(firstName)}, ${strong(celebrantName)}${
+      celebrantDepartment ? ` from ${esc(celebrantDepartment)}` : ''
+    } is celebrating a birthday today.`,
+    blocks: [
+      { type: 'text', html: 'Take a moment to send them your best wishes.' },
+    ],
   });

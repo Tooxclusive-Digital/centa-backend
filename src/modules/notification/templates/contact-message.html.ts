@@ -1,4 +1,10 @@
-import { layout, panel, detailRow, esc, theme } from './_layout';
+import {
+  PLATFORM_BRAND,
+  esc,
+  link,
+  mailto,
+  renderEmail,
+} from '../email/email-layout';
 
 export interface ContactMessageHtmlProps {
   name: string;
@@ -8,6 +14,7 @@ export interface ContactMessageHtmlProps {
   website?: string;
 }
 
+/** To CentaHR: someone used the contact form on the website. */
 export const contactMessageHtml = ({
   name,
   email,
@@ -15,33 +22,29 @@ export const contactMessageHtml = ({
   phone,
   website,
 }: ContactMessageHtmlProps): string =>
-  layout({
-    title: 'Contact Message',
+  renderEmail({
+    brand: PLATFORM_BRAND,
+    title: 'New contact message',
     preheader: `New contact message from ${name}.`,
-    heading: 'New contact message',
-    subheading: `Submitted through the CentaHR website contact form.`,
-    body: `${panel(`
-                  <tr>
-                    <td style="padding: 16px">
-                      <div style="font-size: 13px; color: ${theme.muted}">From</div>
-                      <div style="font-size: 16px; font-weight: 700">${esc(name)}</div>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style="padding: 0 16px 16px 16px">
-                      <table width="100%">
-                        ${detailRow('Email', email)}
-                        ${detailRow('Phone', phone || 'N/A')}
-                        ${detailRow('Website', website || 'N/A')}
-                      </table>
-                    </td>
-                  </tr>`)}
-
-                <p style="margin: 16px 0 6px 0; font-size: 13px; color: ${theme.muted}">
-                  Message
-                </p>
-                <p style="margin: 0; white-space: pre-wrap">${esc(message)}</p>`,
-    footer: `<p style="margin: 0">
-                  Reply directly to <strong>${esc(email)}</strong> to respond.
-                </p>`,
+    headline: `Message from ${name}`,
+    intro: 'Sent through the contact form on the CentaHR website.',
+    blocks: [
+      {
+        type: 'facts',
+        rows: [
+          { label: 'Name', value: esc(name) },
+          { label: 'Email', value: mailto(email) },
+          phone && { label: 'Phone', value: esc(phone) },
+          website && {
+            label: 'Website',
+            value: /^https?:\/\//i.test(website)
+              ? link(website, website)
+              : esc(website),
+          },
+        ],
+      },
+      { type: 'heading', text: 'Message' },
+      { type: 'quote', html: esc(message) },
+    ],
+    footerNote: `Reply to ${esc(email)} to answer them.`,
   });

@@ -72,7 +72,7 @@ export type ComingUp = {
   /** Negative when a probation end date has already passed. */
   inDays: number;
   years: number | null;
-  /** A one-to-one: which, and when exactly. */
+  /** A 1-on-1: which, and when exactly. */
   meetingId?: string;
   at?: string;
 };
@@ -134,7 +134,7 @@ export class TeamService {
   ) {}
 
   /**
-   * `oneOnOnes`: include upcoming one-to-ones in Coming up. Only clients
+   * `oneOnOnes`: include upcoming 1-on-1s in Coming up. Only clients
    * that know how to show them ask (the web; the app from 2.1). The 2.0
    * app would show them as a name with a blank line.
    */
@@ -198,7 +198,7 @@ export class TeamService {
     const [probationState, managerTasks, meetings] = await Promise.all([
       this.probation.latestFor(ids),
       this.teamTasks.list(user),
-      // Your one-to-ones with people under you, still to come.
+      // Your 1-on-1s with people under you, still to come.
       me && opts.oneOnOnes
         ? this.db
             .select({

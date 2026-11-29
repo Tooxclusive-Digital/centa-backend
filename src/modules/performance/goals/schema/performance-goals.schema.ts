@@ -7,6 +7,8 @@ import {
   boolean,
   index,
   date,
+  numeric,
+  varchar,
   // sql,         // uncomment if you want a CHECK constraint (see below)
 } from 'drizzle-orm/pg-core';
 import {
@@ -58,6 +60,14 @@ export const performanceGoals = pgTable(
     type: text('type').default('OKR'),
     status: text('status').default('draft'),
     weight: integer('weight'),
+
+    // A measured task (a KPI): its unit ('currency', 'percent' or 'number'),
+    // where it started, its target, and whether higher or lower is better
+    // ('increase' or 'decrease'). Null for a milestone task.
+    kpiUnit: varchar('kpi_unit', { length: 16 }),
+    kpiStart: numeric('kpi_start', { precision: 18, scale: 2 }),
+    kpiTarget: numeric('kpi_target', { precision: 18, scale: 2 }),
+    kpiDirection: varchar('kpi_direction', { length: 10 }),
 
     parentGoalId: uuid('parent_goal_id').references(() => performanceGoals.id, {
       onDelete: 'set null',

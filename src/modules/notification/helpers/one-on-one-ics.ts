@@ -14,7 +14,7 @@ const stamp = (date: Date) =>
     .replace(/\.\d{3}/, '');
 
 /**
- * A calendar invite for a one-to-one, so it lands in Google Calendar or
+ * A calendar invite for a 1-on-1, so it lands in Google Calendar or
  * Outlook. The same UID every time, with a rising SEQUENCE, so a move or a
  * cancellation updates the event already there rather than adding another.
  */
@@ -33,7 +33,7 @@ export function oneOnOneIcs(p: {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//CentaHR//One-to-ones//EN',
+    'PRODID:-//CentaHR//1-on-1s//EN',
     'CALSCALE:GREGORIAN',
     `METHOD:${p.cancelled ? 'CANCEL' : 'REQUEST'}`,
     'BEGIN:VEVENT',

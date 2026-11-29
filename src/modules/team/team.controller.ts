@@ -43,7 +43,7 @@ export class TeamController extends BaseController {
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['employees.read_self'])
   overview(@CurrentUser() user: User, @Query('include') include?: string) {
-    // ?include=one_on_ones adds one-to-ones to Coming up.
+    // ?include=one_on_ones adds 1-on-1s to Coming up.
     const extras = (include ?? '').split(',');
     return this.team.overview(user, {
       oneOnOnes: extras.includes('one_on_ones'),

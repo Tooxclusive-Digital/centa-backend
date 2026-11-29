@@ -26,6 +26,7 @@ import { feedbackQuestions } from './schema/performance-feedback-questions.schem
 import { CacheService } from 'src/common/cache/cache.service';
 import { feedbackSettings } from './schema/performance-feedback-settings.schema';
 import { feedbackRules } from './schema/performance-feedback-rules.schema';
+import { performanceGoals } from '../goals/schema/performance-goals.schema';
 
 /** Roles that can send every kind of feedback, whatever the settings. */
 const FEEDBACK_ADMIN_ROLES = ['super_admin', 'admin', 'hr_manager', 'hr'];
@@ -54,7 +55,10 @@ export class FeedbackService {
    * sender's group, the kind allowed, any same-office or same-department
    * limit met, and anonymity allowed when it's asked for.
    */
-  private async assertAllowed(dto: CreateFeedbackDto, user: User) {
+  async assertAllowed(
+    dto: Pick<CreateFeedbackDto, 'recipientId' | 'type' | 'isAnonymous'>,
+    user: Pick<User, 'id' | 'companyId' | 'role'>,
+  ) {
     const [recipient] = await this.db
       .select({
         id: employees.id,
@@ -224,7 +228,7 @@ export class FeedbackService {
     return newFeedback;
   }
 
-  private async resolveViewerIds(
+  async resolveViewerIds(
     scope: 'private' | 'managers' | 'person_managers' | 'team',
     recipientId: string,
   ): Promise<string[]> {
@@ -347,7 +351,7 @@ export class FeedbackService {
       [
         'feedback',
         'list',
-        'v2',
+        'v3',
         filters?.type ?? 'all',
         filters?.departmentId ?? 'any',
       ],
@@ -378,6 +382,8 @@ export class FeedbackService {
             createdAt: performanceFeedback.createdAt,
             isAnonymous: performanceFeedback.isAnonymous,
             isArchived: performanceFeedback.isArchived,
+            kind: performanceFeedback.kind,
+            goalTitle: performanceGoals.title,
             employeeName: sql<string>`concat(${employees.firstName}, ' ', ${employees.lastName})`,
             senderFirstName: users.firstName,
             senderLastName: users.lastName,
@@ -394,6 +400,10 @@ export class FeedbackService {
           .leftJoin(departments, eq(departments.id, employees.departmentId))
           .leftJoin(jobRoles, eq(jobRoles.id, employees.jobRoleId))
           .leftJoin(users, eq(users.id, performanceFeedback.senderId))
+          .leftJoin(
+            performanceGoals,
+            eq(performanceGoals.id, performanceFeedback.goalId),
+          )
           .execute();
 
         const feedbackIds = feedbacks.map((f) => f.id);
@@ -409,6 +419,9 @@ export class FeedbackService {
             ? 'Anonymous'
             : `${f.senderFirstName ?? ''} ${f.senderLastName ?? ''}`.trim(),
           questionsCount: responses.filter((r) => r.feedbackId === f.id).length,
+          // Quick feedback: praise or something to work on, and its task.
+          kind: f.kind,
+          goalTitle: f.goalTitle,
           departmentName: f.departmentName,
           jobRoleName: f.jobRoleName,
           departmentId: f.departmentId,
@@ -532,7 +545,7 @@ export class FeedbackService {
   ) {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['feedback', 'by-employee', employeeId, filters?.type ?? 'all'],
+      ['feedback', 'by-employee', 'v2', employeeId, filters?.type ?? 'all'],
       async () => {
         if (!employeeId) return [];
 
@@ -575,6 +588,8 @@ export class FeedbackService {
             createdAt: performanceFeedback.createdAt,
             isAnonymous: performanceFeedback.isAnonymous,
             isArchived: performanceFeedback.isArchived,
+            kind: performanceFeedback.kind,
+            goalTitle: performanceGoals.title,
             employeeName: sql<string>`concat(${employees.firstName}, ' ', ${employees.lastName})`,
             senderFirstName: users.firstName,
             senderLastName: users.lastName,
@@ -591,6 +606,10 @@ export class FeedbackService {
           .leftJoin(departments, eq(departments.id, employees.departmentId))
           .leftJoin(jobRoles, eq(jobRoles.id, employees.jobRoleId))
           .leftJoin(users, eq(users.id, performanceFeedback.senderId))
+          .leftJoin(
+            performanceGoals,
+            eq(performanceGoals.id, performanceFeedback.goalId),
+          )
           .execute();
 
         const feedbackIds = feedbacks.map((f) => f.id);
@@ -605,6 +624,9 @@ export class FeedbackService {
             ? 'Anonymous'
             : `${f.senderFirstName ?? ''} ${f.senderLastName ?? ''}`.trim(),
           questionsCount: responses.filter((r) => r.feedbackId === f.id).length,
+          // Quick feedback: praise or something to work on, and its task.
+          kind: f.kind,
+          goalTitle: f.goalTitle,
           departmentName: f.departmentName,
           jobRoleName: f.jobRoleName,
           departmentId: f.departmentId,
@@ -624,6 +646,11 @@ export class FeedbackService {
         type: performanceFeedback.type,
         createdAt: performanceFeedback.createdAt,
         isAnonymous: performanceFeedback.isAnonymous,
+        body: performanceFeedback.body,
+        kind: performanceFeedback.kind,
+        goalId: performanceFeedback.goalId,
+        senderId: performanceFeedback.senderId,
+        goalTitle: performanceGoals.title,
         employeeName: sql<string>`concat(${employees.firstName}, ' ', ${employees.lastName})`,
         senderFirstName: users.firstName,
         senderLastName: users.lastName,
@@ -632,6 +659,10 @@ export class FeedbackService {
       .where(eq(performanceFeedback.id, id))
       .leftJoin(employees, eq(employees.id, performanceFeedback.recipientId))
       .leftJoin(users, eq(users.id, performanceFeedback.senderId))
+      .leftJoin(
+        performanceGoals,
+        eq(performanceGoals.id, performanceFeedback.goalId),
+      )
       .execute();
 
     if (!item) {
@@ -652,7 +683,8 @@ export class FeedbackService {
     const allowedRoles = ['admin', 'super_admin'];
     const isPrivileged = allowedRoles.includes((user as any).role);
 
-    if (!viewerAccess && !isPrivileged) {
+    // Whoever wrote it can read it back.
+    if (!viewerAccess && !isPrivileged && item.senderId !== user.id) {
       // preserve your current behaviour; alternatively throw ForbiddenException
       return 'You do not have permission to view this feedback';
     }
@@ -660,7 +692,7 @@ export class FeedbackService {
     // 🔒 After permission passes, cache the heavy data block by feedback id.
     const payload = await this.cache.getOrSetVersioned(
       item.companyId,
-      ['feedback', 'one', id],
+      ['feedback', 'one', 'v2', id],
       async () => {
         const responses = await this.db
           .select({
@@ -688,6 +720,10 @@ export class FeedbackService {
           employeeName: item.employeeName,
           senderName,
           responses,
+          body: item.body,
+          kind: item.kind,
+          goalId: item.goalId,
+          goalTitle: item.goalTitle,
         };
       },
       { tags: this.tags(item.companyId) },

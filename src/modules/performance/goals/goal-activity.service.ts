@@ -17,6 +17,8 @@ import { UploadGoalAttachmentDto } from './dto/upload-goal-attachment.dto';
 import { UpdateGoalAttachmentDto } from './dto/update-goal-attachment.dto';
 import { GoalNotificationService } from 'src/modules/notification/services/goal-notification.service';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { kpiOf, progressFor, valueAtProgress } from './kpi';
+import { ContinuousFeedbackService } from '../feedback/continuous-feedback.service';
 
 @Injectable()
 export class GoalActivityService {
@@ -26,15 +28,12 @@ export class GoalActivityService {
     private readonly s3Service: S3StorageService,
     private readonly goalNotification: GoalNotificationService,
     private readonly scope: TeamScopeService,
+    private readonly feedback: ContinuousFeedbackService,
   ) {}
 
   async addProgressUpdate(goalId: string, dto: AddGoalProgressDto, user: User) {
     const { id: userId, companyId } = user;
-    const { progress, note } = dto;
-
-    if (progress < 0 || progress > 100) {
-      throw new BadRequestException('Progress must be between 0 and 100');
-    }
+    const { note } = dto;
 
     // 1. Ensure the goal exists
     const [goal] = await this.db
@@ -64,21 +63,54 @@ export class GoalActivityService {
 
     await this.assertOnTask(goal, user);
 
-    // 3. Prevent downgrade or duplicate 100% updates
-    if (lastProgress >= 100) {
-      throw new BadRequestException('Goal has already been completed');
-    }
+    // 3. Work out the new progress. A measured task logs an actual value,
+    // which can go down as well as up; its progress follows from the value.
+    // Clients that only send a percentage log the value it stands for.
+    const kpi = kpiOf(goal);
+    let progress: number;
+    let value: string | null = null;
+    if (kpi) {
+      const hasValue = dto.value !== undefined && dto.value !== null;
+      if (!hasValue && (dto.progress === undefined || dto.progress === null)) {
+        throw new BadRequestException('Enter the figure so far.');
+      }
+      const actual = hasValue
+        ? Number(dto.value)
+        : valueAtProgress(kpi, Number(dto.progress));
+      progress = progressFor(kpi, actual);
+      value = String(actual);
+      // Once the target is met the task is done; a better figure can still
+      // be logged, to show by how much, but not a worse one.
+      if (lastProgress >= 100 && progress < 100) {
+        throw new BadRequestException(
+          'This KPI has met its target. You can log a better figure, not a lower one.',
+        );
+      }
+    } else {
+      if (dto.progress === undefined || dto.progress === null) {
+        throw new BadRequestException('Progress must be between 0 and 100');
+      }
+      progress = dto.progress;
+      if (progress < 0 || progress > 100) {
+        throw new BadRequestException('Progress must be between 0 and 100');
+      }
 
-    if (progress < lastProgress) {
-      throw new BadRequestException(
-        `Cannot set progress to a lower value (${progress} < ${lastProgress})`,
-      );
-    }
+      // Prevent downgrade or duplicate 100% updates
+      if (lastProgress >= 100) {
+        throw new BadRequestException('Goal has already been completed');
+      }
 
-    if (progress === lastProgress) {
-      throw new BadRequestException(
-        'This progress value has already been recorded',
-      );
+      if (progress < lastProgress) {
+        throw new BadRequestException(
+          `Cannot set progress to a lower value (${progress} < ${lastProgress})`,
+        );
+      }
+
+      if (progress === lastProgress) {
+        throw new BadRequestException(
+          'This progress value has already been recorded',
+        );
+      }
     }
 
     // 4. Insert new progress update
@@ -87,6 +119,7 @@ export class GoalActivityService {
       .values({
         goalId,
         progress,
+        value,
         note,
         createdAt: new Date(),
         createdBy: userId,
@@ -96,7 +129,10 @@ export class GoalActivityService {
     // A team task has one progress record, so everyone's copy moves together.
     const copies = goal.sharedTaskId
       ? await this.db
-          .select({ id: performanceGoals.id })
+          .select({
+            id: performanceGoals.id,
+            employeeId: performanceGoals.employeeId,
+          })
           .from(performanceGoals)
           .where(
             and(
@@ -112,6 +148,7 @@ export class GoalActivityService {
         copies.map((copy) => ({
           goalId: copy.id,
           progress,
+          value,
           note,
           createdAt: new Date(),
           createdBy: userId,
@@ -119,7 +156,7 @@ export class GoalActivityService {
       );
     }
 
-    if (dto.progress === 100) {
+    if (progress === 100 && goal.status !== 'completed') {
       await this.db
         .update(performanceGoals)
         .set({ status: 'completed', updatedAt: new Date() })
@@ -130,6 +167,19 @@ export class GoalActivityService {
           ]),
         )
         .returning();
+
+      // Their manager gets a nudge to give feedback on it.
+      await this.feedback.taskCompleted(
+        { id: goal.id, title: goal.title, companyId },
+        [
+          { goalId: goal.id, employeeId: goal.employeeId },
+          ...copies.map((copy) => ({
+            goalId: copy.id,
+            employeeId: copy.employeeId,
+          })),
+        ],
+        user,
+      );
     }
 
     return update;

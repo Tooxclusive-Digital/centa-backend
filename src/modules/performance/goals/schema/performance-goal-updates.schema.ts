@@ -1,6 +1,7 @@
 import {
   index,
   integer,
+  numeric,
   pgTable,
   text,
   timestamp,
@@ -21,6 +22,8 @@ export const performanceGoalUpdates = pgTable(
       }),
 
     progress: integer('progress').notNull().default(0),
+    // For a measured task, the actual value logged; progress follows from it.
+    value: numeric('value', { precision: 18, scale: 2 }),
     note: text('note'),
     createdBy: uuid('created_by')
       .notNull()

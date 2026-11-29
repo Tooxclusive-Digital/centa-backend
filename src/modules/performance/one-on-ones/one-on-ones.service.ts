@@ -31,7 +31,7 @@ type Meeting = typeof oneOnOnes.$inferSelect;
 
 /**
  * Meetings between a manager and someone under them. Only those two can
- * change one. HR and admins can read every one-to-one, and a manager can
+ * change one. HR and admins can read every 1-on-1, and a manager can
  * read those held by leads anywhere under them; private notes stay with
  * whoever wrote them.
  */
@@ -50,7 +50,7 @@ export class OneOnOnesService {
     return id;
   }
 
-  /** HR and admins see every one-to-one in the company. */
+  /** HR and admins see every 1-on-1 in the company. */
   private seesAll(user: User) {
     return this.scope.seesEveryone(user, 'performance');
   }
@@ -66,7 +66,7 @@ export class OneOnOnesService {
       .where(and(eq(oneOnOnes.id, id), eq(oneOnOnes.companyId, user.companyId)))
       .limit(1)
       .execute();
-    if (!meeting) throw new NotFoundException('One-to-one not found.');
+    if (!meeting) throw new NotFoundException('1-on-1 not found.');
     const me = await this.scope.employeeIdOf(user);
     if (me && (meeting.managerId === me || meeting.reportId === me)) {
       return {
@@ -85,7 +85,7 @@ export class OneOnOnesService {
     }
     throw new ForbiddenException(
       mode === 'read'
-        ? 'You can only see one-to-ones in your part of the company.'
+        ? 'You can only see 1-on-1s in your part of the company.'
         : 'Only the two people in it can change this.',
     );
   }
@@ -116,7 +116,7 @@ export class OneOnOnesService {
   }
 
   /**
-   * Your one-to-ones, and those you oversee: every one for HR, otherwise
+   * Your 1-on-1s, and those you oversee: every one for HR, otherwise
    * those held by leads under you.
    */
   async list(user: User) {

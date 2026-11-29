@@ -33,6 +33,7 @@ import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
 import { performanceObjectives } from '../objectives/schema/performance-objectives.schema';
 import { anyOf } from 'src/common/sql-any-of';
+import { kpiColumns, kpiOf, kpiView, progressFor } from './kpi';
 
 @Injectable()
 export class GoalsService {
@@ -137,6 +138,7 @@ export class GoalsService {
     } = dto as any;
 
     await this.assertObjective(objectiveId, user.companyId);
+    const kpi = kpiColumns(dto) ?? {};
 
     if (!!employeeId === !!groupId) {
       throw new BadRequestException(
@@ -390,6 +392,7 @@ export class GoalsService {
           sharedTaskId,
           objectiveId: objectiveId ?? null,
           visibility,
+          ...kpi,
         }));
 
       const created = await tx
@@ -562,6 +565,10 @@ export class GoalsService {
         startDate: performanceGoals.startDate,
         cycleId: performanceGoals.cycleId,
         weight: performanceGoals.weight,
+        kpiUnit: performanceGoals.kpiUnit,
+        kpiStart: performanceGoals.kpiStart,
+        kpiTarget: performanceGoals.kpiTarget,
+        kpiDirection: performanceGoals.kpiDirection,
         status: performanceGoals.status,
         isArchived: performanceGoals.isArchived,
         visibility: performanceGoals.visibility,
@@ -580,35 +587,7 @@ export class GoalsService {
       .orderBy(desc(performanceGoals.assignedAt))
       .execute();
 
-    const latestProgress = await this.db
-      .select({
-        goalId: performanceGoalUpdates.goalId,
-        progress: performanceGoalUpdates.progress,
-      })
-      .from(performanceGoalUpdates)
-      .where(
-        anyOf(
-          performanceGoalUpdates.goalId,
-          goals.map((g) => g.id),
-        ),
-      )
-      .orderBy(desc(performanceGoalUpdates.createdAt))
-      .execute();
-
-    // Reduce to map of goalId => progress
-    const progressMap = new Map<string, number>();
-    for (const update of latestProgress) {
-      if (!progressMap.has(update.goalId)) {
-        progressMap.set(update.goalId, update.progress);
-      }
-    }
-
-    const enrichedGoals = goals.map((goal) => ({
-      ...goal,
-      progress: progressMap.get(goal.id) ?? 0,
-    }));
-
-    return enrichedGoals;
+    return this.withProgress(goals);
   }
 
   async findAllByEmployeeId(
@@ -658,6 +637,10 @@ export class GoalsService {
         startDate: performanceGoals.startDate,
         cycleId: performanceGoals.cycleId,
         weight: performanceGoals.weight,
+        kpiUnit: performanceGoals.kpiUnit,
+        kpiStart: performanceGoals.kpiStart,
+        kpiTarget: performanceGoals.kpiTarget,
+        kpiDirection: performanceGoals.kpiDirection,
         status: performanceGoals.status,
         isArchived: performanceGoals.isArchived,
         isRecurring: performanceGoals.isRecurring,
@@ -677,35 +660,157 @@ export class GoalsService {
       .orderBy(desc(performanceGoals.assignedAt))
       .execute();
 
-    const latestProgress = await this.db
-      .select({
-        goalId: performanceGoalUpdates.goalId,
-        progress: performanceGoalUpdates.progress,
-      })
-      .from(performanceGoalUpdates)
-      .where(
-        anyOf(
-          performanceGoalUpdates.goalId,
-          goals.map((g) => g.id),
-        ),
-      )
-      .orderBy(desc(performanceGoalUpdates.createdAt))
-      .execute();
+    return this.withProgress(goals);
+  }
 
-    // Reduce to map of goalId => progress
-    const progressMap = new Map<string, number>();
-    for (const update of latestProgress) {
-      if (!progressMap.has(update.goalId)) {
-        progressMap.set(update.goalId, update.progress);
-      }
+  /**
+   * Each task with its latest progress and, for a measured task, its KPI:
+   * the latest actual, how far to target, and whether it's on track.
+   */
+  private async withProgress<
+    T extends {
+      id: string;
+      startDate?: string | null;
+      dueDate?: string | null;
+      kpiUnit?: string | null;
+      kpiStart?: string | null;
+      kpiTarget?: string | null;
+      kpiDirection?: string | null;
+    },
+  >(goals: T[]) {
+    const latest = goals.length
+      ? await this.db
+          .selectDistinctOn([performanceGoalUpdates.goalId], {
+            goalId: performanceGoalUpdates.goalId,
+            progress: performanceGoalUpdates.progress,
+            value: performanceGoalUpdates.value,
+          })
+          .from(performanceGoalUpdates)
+          .where(
+            anyOf(
+              performanceGoalUpdates.goalId,
+              goals.map((g) => g.id),
+            ),
+          )
+          .orderBy(
+            performanceGoalUpdates.goalId,
+            desc(performanceGoalUpdates.createdAt),
+          )
+          .execute()
+      : [];
+    const byGoal = new Map(latest.map((update) => [update.goalId, update]));
+
+    return goals.map((goal) => {
+      const update = byGoal.get(goal.id);
+      const actual =
+        update?.value === null || update?.value === undefined
+          ? null
+          : Number(update.value);
+      const kpi = kpiOf(goal);
+      return {
+        ...goal,
+        // A measured task's progress follows its latest figure, so it stays
+        // right when the target changes.
+        progress:
+          kpi && actual !== null
+            ? progressFor(kpi, actual)
+            : (update?.progress ?? 0),
+        kpi: kpiView(kpi, actual, goal.startDate, goal.dueDate),
+      };
+    });
+  }
+
+  /**
+   * Measured tasks (KPIs) in a cycle, with each one's latest figure and
+   * whether it's on track. For one person, or for a set of people (null for
+   * the whole company), leaving out `except`. Defaults to the cycle running
+   * today; the recent cycles come back too, to choose from.
+   */
+  async findKpis(
+    companyId: string,
+    options: {
+      cycleId?: string;
+      employeeIds: string[] | null;
+      except?: string | null;
+    },
+  ) {
+    const today = new Date().toISOString().slice(0, 10);
+    const cycles = await this.db
+      .select({
+        id: performanceCycles.id,
+        name: performanceCycles.name,
+        startDate: performanceCycles.startDate,
+        endDate: performanceCycles.endDate,
+      })
+      .from(performanceCycles)
+      .where(eq(performanceCycles.companyId, companyId))
+      .orderBy(desc(performanceCycles.startDate))
+      .limit(12)
+      .execute();
+    const cycleId =
+      options.cycleId ??
+      cycles.find((c) => c.startDate <= today && c.endDate >= today)?.id ??
+      cycles.find((c) => c.startDate <= today)?.id ??
+      null;
+    if (!cycleId || (options.employeeIds && !options.employeeIds.length)) {
+      return { cycleId, cycles, tasks: [] };
     }
 
-    const enrichedGoals = goals.map((goal) => ({
-      ...goal,
-      progress: progressMap.get(goal.id) ?? 0,
-    }));
+    const conditions = [
+      eq(performanceGoals.companyId, companyId),
+      eq(performanceGoals.cycleId, cycleId),
+      eq(performanceGoals.isArchived, false),
+      sql`${performanceGoals.kpiUnit} IS NOT NULL`,
+      sql`${performanceGoals.status} <> 'draft'`,
+    ];
+    if (options.employeeIds) {
+      conditions.push(anyOf(performanceGoals.employeeId, options.employeeIds));
+    }
+    if (options.except) {
+      conditions.push(sql`${performanceGoals.employeeId} <> ${options.except}`);
+    }
 
-    return enrichedGoals;
+    const rows = await this.db
+      .select({
+        id: performanceGoals.id,
+        sharedTaskId: performanceGoals.sharedTaskId,
+        title: performanceGoals.title,
+        startDate: performanceGoals.startDate,
+        dueDate: performanceGoals.dueDate,
+        status: performanceGoals.status,
+        weight: performanceGoals.weight,
+        visibility: performanceGoals.visibility,
+        assignedBy: performanceGoals.assignedBy,
+        objectiveId: performanceGoals.objectiveId,
+        objectiveTitle: performanceObjectives.title,
+        kpiUnit: performanceGoals.kpiUnit,
+        kpiStart: performanceGoals.kpiStart,
+        kpiTarget: performanceGoals.kpiTarget,
+        kpiDirection: performanceGoals.kpiDirection,
+        employeeId: employees.id,
+        employee: sql<string>`CONCAT(${employees.firstName}, ' ', ${employees.lastName})`,
+        avatarUrl: users.avatar,
+        jobRoleName: jobRoles.title,
+        departmentName: departments.name,
+      })
+      .from(performanceGoals)
+      .innerJoin(employees, eq(employees.id, performanceGoals.employeeId))
+      .leftJoin(users, eq(users.id, employees.userId))
+      .leftJoin(jobRoles, eq(jobRoles.id, employees.jobRoleId))
+      .leftJoin(departments, eq(departments.id, employees.departmentId))
+      .leftJoin(
+        performanceObjectives,
+        eq(performanceObjectives.id, performanceGoals.objectiveId),
+      )
+      .where(and(...conditions))
+      .orderBy(
+        employees.firstName,
+        employees.lastName,
+        performanceGoals.dueDate,
+      )
+      .execute();
+
+    return { cycleId, cycles, tasks: await this.withProgress(rows) };
   }
 
   /** Private comments are for managers and whoever wrote them. */
@@ -734,6 +839,10 @@ export class GoalsService {
         cycleId: performanceGoals.cycleId,
         cycleName: performanceCycles.name,
         weight: performanceGoals.weight,
+        kpiUnit: performanceGoals.kpiUnit,
+        kpiStart: performanceGoals.kpiStart,
+        kpiTarget: performanceGoals.kpiTarget,
+        kpiDirection: performanceGoals.kpiDirection,
         status: performanceGoals.status,
         isArchived: performanceGoals.isArchived,
         sharedTaskId: performanceGoals.sharedTaskId,
@@ -790,6 +899,7 @@ export class GoalsService {
         .select({
           id: performanceGoalUpdates.id,
           progress: performanceGoalUpdates.progress,
+          value: performanceGoalUpdates.value,
           note: performanceGoalUpdates.note,
           createdAt: performanceGoalUpdates.createdAt,
           createdBy: performanceGoalUpdates.createdBy,
@@ -828,8 +938,19 @@ export class GoalsService {
         .where(inArray(goalAttachments.goalId, threadIds)),
     ]);
 
+    const latestValue = updates[0]?.value;
+    const actual =
+      latestValue === null || latestValue === undefined
+        ? null
+        : Number(latestValue);
+    const kpi = kpiOf(goal);
     return {
       ...goal,
+      progress:
+        kpi && actual !== null
+          ? progressFor(kpi, actual)
+          : (updates[0]?.progress ?? 0),
+      kpi: kpiView(kpi, actual, goal.startDate, goal.dueDate),
       team: await this.teamOf(goal.sharedTaskId, goal.employeeGroupId, members),
       updates,
       comments:
@@ -1014,6 +1135,17 @@ export class GoalsService {
     }
     delete changes.groupId; // not a column; group tasks are set on create
     delete changes.sharing;
+    // The measure is what the task is judged by, so once it's agreed only
+    // the manager changes it. Before then, the owner can still fix it.
+    for (const key of ['kpiUnit', 'kpiStart', 'kpiTarget', 'kpiDirection']) {
+      delete changes[key];
+    }
+    const settled = !['draft', 'pending_approval'].includes(
+      existing.status ?? '',
+    );
+    if (manages || !settled) {
+      Object.assign(changes, kpiColumns(dto, existing) ?? {});
+    }
     await this.assertObjective(
       changes.objectiveId as string | undefined,
       user.companyId,
@@ -1053,6 +1185,10 @@ export class GoalsService {
           'weight',
           'isRecurring',
           'objectiveId',
+          'kpiUnit',
+          'kpiStart',
+          'kpiTarget',
+          'kpiDirection',
           'updatedAt',
         ]
           .filter((key) => patch[key] !== undefined)

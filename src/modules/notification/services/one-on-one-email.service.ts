@@ -7,7 +7,7 @@ import {
   type OneOnOneEmailProps,
 } from '../templates/one-on-one.html';
 
-/** Emails about one-to-ones, with a calendar invite when there's one to send. */
+/** Emails about 1-on-1s, with a calendar invite when there's one to send. */
 @Injectable()
 export class OneOnOneEmailService {
   private readonly logger = new Logger(OneOnOneEmailService.name);
@@ -24,7 +24,7 @@ export class OneOnOneEmailService {
         ? {
             attachments: [
               {
-                filename: 'one-to-one.ics',
+                filename: '1-on-1.ics',
                 content: Buffer.from(invite, 'utf8'),
                 contentType: 'text/calendar; charset=utf-8; method=REQUEST',
               },
@@ -33,7 +33,7 @@ export class OneOnOneEmailService {
         : {}),
     });
     if (error) {
-      this.logger.error('One-to-one email failed', error);
+      this.logger.error('1-on-1 email failed', error);
       throw new Error(error.message);
     }
   }

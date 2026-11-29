@@ -5,6 +5,7 @@ import { FeedbackSettingsController } from './feedback-settings/feedback-setting
 import { FeedbackSettingsService } from './feedback-settings/feedback-settings.service';
 import { FeedbackQuestionsController } from './feedback-questions/feedback-question.controller';
 import { FeedbackQuestionService } from './feedback-questions/feedback-question.service';
+import { ContinuousFeedbackService } from './continuous-feedback.service';
 
 @Module({
   controllers: [
@@ -16,7 +17,13 @@ import { FeedbackQuestionService } from './feedback-questions/feedback-question.
     FeedbackService,
     FeedbackSettingsService,
     FeedbackQuestionService,
+    ContinuousFeedbackService,
   ],
-  exports: [FeedbackService, FeedbackSettingsService, FeedbackQuestionService],
+  exports: [
+    FeedbackService,
+    FeedbackSettingsService,
+    FeedbackQuestionService,
+    ContinuousFeedbackService,
+  ],
 })
 export class FeedbackModule {}

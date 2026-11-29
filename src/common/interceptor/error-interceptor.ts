@@ -108,7 +108,7 @@ export class ResponseInterceptor implements NestInterceptor {
           host: req.headers?.host,
           origin: req.headers?.origin,
         },
-        remoteAddress: req.socket?.remoteAddress,
+        remoteAddress: req.ip, // the visitor, not Railway's proxy (useClientIp)
       },
       user: req.cookies?.Authentication ? 'User With Auth Token' : 'Anonymous',
       error:

@@ -6,17 +6,22 @@ import { ValidationPipe } from '@nestjs/common';
 import fastifyCompress from '@fastify/compress';
 import fastifyCookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
+import { useClientIp } from './common/http/client-ip';
 
 /**
  * The HTTP server. Invite links put a ~300-character token in the path;
  * Fastify's default 100-character limit answered those with 404.
+ * `request.ip` is the visitor's address (see useClientIp).
  */
-export const createAdapter = () =>
-  new FastifyAdapter({
+export const createAdapter = () => {
+  const adapter = new FastifyAdapter({
     logger: false,
     bodyLimit: 10 * 1024 * 1024,
     maxParamLength: 2048,
   });
+  useClientIp(adapter.getInstance());
+  return adapter;
+};
 
 /** Everything main.ts does to the app before listening. Tests use it too. */
 export async function configureApp(app: NestFastifyApplication) {

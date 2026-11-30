@@ -51,6 +51,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   google_calendar: 'Google Calendar',
   microsoft_calendar: 'Outlook Calendar',
   slack: 'Slack',
+  salescenta: 'SalesCenta',
 };
 
 /** Refresh a minute early, so a token never expires mid-request. */

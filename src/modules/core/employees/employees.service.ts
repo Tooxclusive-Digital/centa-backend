@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import * as jwt from 'jsonwebtoken';
+import { SalesCentaService } from 'src/modules/integrations/salescenta/salescenta.service';
 import { AuditService } from 'src/modules/audit/audit.service';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -151,6 +152,7 @@ export class EmployeesService {
     private readonly employeeShiftsService: EmployeeShiftsService,
     private readonly payslipService: PayslipService,
     private readonly onboardingService: OnboardingService,
+    private readonly salescenta: SalesCentaService,
   ) {
     this.logger.setContext(EmployeesService.name);
   }
@@ -1302,10 +1304,47 @@ export class EmployeesService {
       'employees:summary',
     ]);
 
+    // SalesCenta: leaving ends their access; a new job or office may ask.
+    await this.salescenta.employeeChanged(
+      employee.companyId,
+      {
+        id: employee.id,
+        employmentStatus: employee.employmentStatus,
+        jobRoleId: employee.jobRoleId,
+        locationId: employee.locationId,
+      },
+      {
+        employmentStatus: dto.employmentStatus,
+        jobRoleId: dto.jobRoleId,
+        locationId: dto.locationId,
+      },
+    );
+
     return updated;
   }
 
   async remove(employeeId: string, companyId: string) {
+    const [emp] = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(
+        and(eq(employees.id, employeeId), eq(employees.companyId, companyId)),
+      )
+      .limit(1)
+      .execute();
+
+    // Their SalesCenta access ends too; worked out now, while their
+    // reporting line (who takes over their deals) is still here.
+    if (emp) {
+      await this.salescenta
+        .queueLeaveBeforeDelete(companyId, employeeId)
+        .catch((error) =>
+          this.logger.warn(
+            `SalesCenta switch-off before delete failed: ${(error as Error).message}`,
+          ),
+        );
+    }
+
     const result = await this.db
       .delete(this.table)
       .where(

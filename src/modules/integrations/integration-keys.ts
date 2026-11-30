@@ -8,6 +8,7 @@ export const CONNECTION_PROVIDERS = [
   'google_calendar',
   'microsoft_calendar',
   'slack',
+  'salescenta',
 ] as const;
 export type ConnectionProvider = (typeof CONNECTION_PROVIDERS)[number];
 
@@ -27,17 +28,20 @@ export type IntegrationKey =
   | 'microsoft_calendar'
   | 'slack'
   | 'calendar_feeds'
-  | 'google_workspace';
+  | 'google_workspace'
+  | 'salescenta';
 
 /**
  * Shown as "Coming soon" and switched off, even when configured, until
  * INTEGRATIONS_COMING_SOON says otherwise: Google while its app review is
- * pending, Outlook until its Microsoft app is set up.
+ * pending, Outlook until its Microsoft app is set up, SalesCenta until its
+ * side of the Phase 2 API ships.
  */
 export const COMING_SOON_BY_DEFAULT: IntegrationKey[] = [
   'google_calendar',
   'microsoft_calendar',
   'google_workspace',
+  'salescenta',
 ];
 
 /** Company-level settings, one row each in company_integrations. */

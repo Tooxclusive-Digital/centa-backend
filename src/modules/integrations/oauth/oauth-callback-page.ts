@@ -10,9 +10,10 @@ const htmlText = (value: string) =>
     .replace(/"/g, '&quot;');
 
 /**
- * The last page of a connection. Opened as a popup, it tells the CentaHR
- * tab that opened it (only CentaHR's own sites) and closes; opened in a
- * normal tab, it goes back to where the person started.
+ * The last page of a connection. In the tab CentaHR opened for signing in,
+ * it tells the CentaHR tab that opened it (only CentaHR's own sites) and
+ * closes; with no CentaHR tab behind it, it goes back to where the person
+ * started.
  */
 export function oauthCallbackPage(p: {
   ok: boolean;

@@ -27,6 +27,7 @@ import { RecruiterPermissions } from './role-permissions/recruiter';
 import { SuperAdminPermissions } from './role-permissions/super-admin';
 import { PerformancePermissions } from './permission-keys/performance';
 import { BillingPermissions } from './permission-keys/billing';
+import { IntegrationPermissions } from './permission-keys/integrations';
 
 export const PermissionKeys = [
   'ess.login',
@@ -38,6 +39,7 @@ export const PermissionKeys = [
   ...BenefitPermissions,
   ...CompanyPermissions,
   ...BillingPermissions,
+  ...IntegrationPermissions,
   ...DepartmentPermissions,
   ...EmployeePermissions,
   ...ExpensePermissions,

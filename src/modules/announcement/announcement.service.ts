@@ -26,6 +26,7 @@ import {
   users,
 } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
+import { SlackNotificationsService } from 'src/modules/integrations/slack/slack-notifications.service';
 import { PushNotificationService } from '../notification/services/push-notification.service';
 import { format } from 'date-fns';
 import { stripHtml } from 'string-strip-html'; // or write a quick regex
@@ -42,6 +43,7 @@ export class AnnouncementService {
     private readonly cache: CacheService,
     private readonly push: PushNotificationService,
     @InjectQueue('emailQueue') private readonly emailQueue: Queue,
+    private readonly slack: SlackNotificationsService,
   ) {}
 
   private tags(companyId: string) {
@@ -273,11 +275,17 @@ export class AnnouncementService {
 
     await this.cache.bumpCompanyVersion(input.companyId);
 
+    void this.slack.announcement(input.companyId, {
+      id: created.id,
+      title: created.title,
+      body: created.body,
+    });
+
     return created;
   }
 
   async create(dto: CreateAnnouncementDto, user: User) {
-    return this.db.transaction(async (tx) => {
+    const created = await this.db.transaction(async (tx) => {
       const [existingAnnouncement] = await tx
         .select()
         .from(announcements)
@@ -366,6 +374,16 @@ export class AnnouncementService {
 
       return newAnnouncement;
     });
+
+    // Also in the company's Slack channel, once it's saved and live.
+    if (!created.publishedAt || created.publishedAt <= new Date()) {
+      void this.slack.announcement(user.companyId, {
+        id: created.id,
+        title: created.title,
+        body: created.body,
+      });
+    }
+    return created;
   }
 
   /** Newest first, a page at a time. Defaults to the first 20. */

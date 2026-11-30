@@ -25,6 +25,7 @@ import {
   oneOnOnePrivateNotes,
   oneOnOnes,
 } from './schema/one-on-ones.schema';
+import { CalendarSyncService } from 'src/modules/integrations/calendar/calendar-sync.service';
 import { OneOnOneNotifier } from './one-on-one-notifier.service';
 
 type Meeting = typeof oneOnOnes.$inferSelect;
@@ -41,6 +42,7 @@ export class OneOnOnesService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly scope: TeamScopeService,
     private readonly notifier: OneOnOneNotifier,
+    private readonly calendar: CalendarSyncService,
   ) {}
 
   private async me(user: User) {
@@ -191,6 +193,7 @@ export class OneOnOnesService {
           managerId: me,
           reportId: dto.reportEmployeeId,
           scheduledFor: new Date(dto.scheduledFor),
+          durationMins: dto.durationMins ?? 30,
           createdBy: user.id,
         })
         .returning();
@@ -276,10 +279,15 @@ export class OneOnOnesService {
       this.tasksOf(meeting),
     ]);
     const titles = new Map(tasks.map((task) => [task.id, task.title]));
+    // On the manager's connected calendar: its video link, for both people.
+    const [link] = await this.calendar.linksFor('one_on_one', id);
 
     return {
       id: meeting.id,
       scheduledFor: meeting.scheduledFor,
+      durationMins: meeting.durationMins,
+      meetingLink: link?.meetingLink ?? null,
+      onCalendar: Boolean(link),
       status: meeting.status,
       sharedNotes: meeting.sharedNotes ?? '',
       myRole: role,
@@ -303,7 +311,9 @@ export class OneOnOnesService {
   async update(user: User, id: string, dto: UpdateOneOnOneDto) {
     const { meeting, me } = await this.open(user, id);
     if (
-      (dto.scheduledFor !== undefined || dto.status !== undefined) &&
+      (dto.scheduledFor !== undefined ||
+        dto.status !== undefined ||
+        dto.durationMins !== undefined) &&
       meeting.managerId !== me
     ) {
       throw new ForbiddenException('Only the manager can change the meeting.');
@@ -314,6 +324,7 @@ export class OneOnOnesService {
         ...(dto.scheduledFor
           ? { scheduledFor: new Date(dto.scheduledFor) }
           : {}),
+        ...(dto.durationMins ? { durationMins: dto.durationMins } : {}),
         ...(dto.status
           ? {
               status: dto.status,
@@ -343,6 +354,13 @@ export class OneOnOnesService {
         new Date(meeting.scheduledFor),
         user.id,
       );
+    } else if (
+      dto.durationMins &&
+      dto.durationMins !== meeting.durationMins &&
+      meeting.status === 'scheduled'
+    ) {
+      // Only the length changed: the calendar event follows quietly.
+      void this.notifier.lengthChanged(id);
     }
     return this.get(user, id);
   }

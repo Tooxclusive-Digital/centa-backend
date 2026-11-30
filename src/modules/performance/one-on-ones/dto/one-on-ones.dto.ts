@@ -2,7 +2,10 @@ import {
   IsBoolean,
   IsDateString,
   IsIn,
+  IsInt,
   IsNotEmpty,
+  Max,
+  Min,
   IsOptional,
   IsString,
   IsUUID,
@@ -15,12 +18,25 @@ export class CreateOneOnOneDto {
 
   @IsDateString()
   scheduledFor: string;
+
+  /** Minutes; 30 when not given. */
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  @Max(480)
+  durationMins?: number;
 }
 
 export class UpdateOneOnOneDto {
   @IsOptional()
   @IsDateString()
   scheduledFor?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  @Max(480)
+  durationMins?: number;
 
   @IsOptional()
   @IsIn(['scheduled', 'completed', 'cancelled'])

@@ -12,6 +12,7 @@ import { OneOnOneEmailService } from 'src/modules/notification/services/one-on-o
 import { PushNotificationService } from 'src/modules/notification/services/push-notification.service';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
 import type { OneOnOneEmailProps } from 'src/modules/notification/templates/one-on-one.html';
+import { CalendarSyncService } from 'src/modules/integrations/calendar/calendar-sync.service';
 
 import { oneOnOneAgendaItems, oneOnOnes } from './schema/one-on-ones.schema';
 
@@ -86,7 +87,28 @@ export class OneOnOneNotifier {
     private readonly email: OneOnOneEmailService,
     private readonly push: PushNotificationService,
     private readonly pusher: PusherService,
+    private readonly calendar: CalendarSyncService,
   ) {}
+
+  /**
+   * Puts the change on the organiser's connected calendar. True when the
+   * calendar now carries it (and so invites the report itself), so no
+   * separate .ics goes out; false means the .ics invite is still needed.
+   */
+  private async onCalendar(id: string) {
+    const result = await this.calendar.syncSoon('one_on_one', id);
+    return (
+      result.outcomes.some((o) => o.result === 'synced') ||
+      result.removed.length > 0
+    );
+  }
+
+  /** The length changed: only the calendar event needs to follow. */
+  lengthChanged(id: string) {
+    return this.safely('length', async () => {
+      await this.calendar.syncSoon('one_on_one', id);
+    });
+  }
 
   private url(id: string) {
     const base = this.config.get<string>('EMPLOYEE_PORTAL_URL') || '';
@@ -183,6 +205,7 @@ export class OneOnOneNotifier {
     return oneOnOneIcs({
       meetingId: loaded.meeting.id,
       start: new Date(loaded.meeting.scheduledFor),
+      minutes: loaded.meeting.durationMins,
       summary: `1-on-1: ${loaded.manager.name} and ${loaded.report.name}`,
       url: this.url(loaded.meeting.id),
       organizer: { name: organizer.name, email: organizer.email },
@@ -213,6 +236,7 @@ export class OneOnOneNotifier {
   /** Booked: the report hears, with a calendar invite. */
   scheduled(id: string, actorUserId?: string | null) {
     return this.safely('scheduled', async () => {
+      const onCalendar = await this.onCalendar(id);
       const loaded = await this.load(id);
       if (!loaded) return;
       const when = formatWhen(new Date(loaded.meeting.scheduledFor));
@@ -228,15 +252,24 @@ export class OneOnOneNotifier {
             when,
             url: this.url(id),
           },
-          invite: this.invite(loaded, person, other),
+          invite: onCalendar ? undefined : this.invite(loaded, person, other),
         });
       }
     });
   }
 
-  /** Moved: the other person hears, and their calendar updates. */
-  rescheduled(id: string, previous: Date, actorUserId?: string | null) {
+  /**
+   * Moved: the other person hears, and their calendar updates. `viaCalendar`
+   * when it was moved in the organiser's calendar, which already told them.
+   */
+  rescheduled(
+    id: string,
+    previous: Date,
+    actorUserId?: string | null,
+    opts: { viaCalendar?: boolean } = {},
+  ) {
     return this.safely('rescheduled', async () => {
+      const onCalendar = opts.viaCalendar || (await this.onCalendar(id));
       const loaded = await this.load(id);
       if (!loaded) return;
       const when = formatWhen(new Date(loaded.meeting.scheduledFor));
@@ -253,15 +286,20 @@ export class OneOnOneNotifier {
             previousWhen: formatWhen(previous),
             url: this.url(id),
           },
-          invite: this.invite(loaded, person, other),
+          invite: onCalendar ? undefined : this.invite(loaded, person, other),
         });
       }
     });
   }
 
   /** Cancelled: the other person hears, and it leaves their calendar. */
-  cancelled(id: string, actorUserId?: string | null) {
+  cancelled(
+    id: string,
+    actorUserId?: string | null,
+    opts: { viaCalendar?: boolean } = {},
+  ) {
     return this.safely('cancelled', async () => {
+      const onCalendar = opts.viaCalendar || (await this.onCalendar(id));
       const loaded = await this.load(id);
       if (!loaded) return;
       const when = formatWhen(new Date(loaded.meeting.scheduledFor));
@@ -272,7 +310,9 @@ export class OneOnOneNotifier {
           title: '1-on-1 cancelled',
           body: `Your 1-on-1 with ${other.name} on ${when} is cancelled.`,
           email: { kind: 'cancelled', withName: other.name, when },
-          invite: this.invite(loaded, person, other, true),
+          invite: onCalendar
+            ? undefined
+            : this.invite(loaded, person, other, true),
         });
       }
     });

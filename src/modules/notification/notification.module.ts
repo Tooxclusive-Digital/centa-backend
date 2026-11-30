@@ -1,3 +1,5 @@
+import { CandidateEmailService } from './services/candidate-email.service';
+import { NotificationMirrorService } from './services/notification-mirror.service';
 import { Module } from '@nestjs/common';
 import { NotificationController } from './notifications.controller';
 import { BullModule } from '@nestjs/bullmq';
@@ -49,12 +51,14 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
     OneOnOneEmailService,
     GoalNotificationService,
     PushNotificationService,
+    NotificationMirrorService,
     ContactEmailService,
     NewsletterEmailService,
     AnnouncementNotificationService,
     LeaveNotificationService,
     AssetNotificationService,
     OfferEmailService,
+    CandidateEmailService,
     BirthdaysService,
     BirthdayCron,
     NotificationDeliveryService,
@@ -72,9 +76,11 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
     OneOnOneEmailService,
     GoalNotificationService,
     PushNotificationService,
+    NotificationMirrorService,
     LeaveNotificationService,
     AssetNotificationService,
     OfferEmailService,
+    CandidateEmailService,
     BirthdaysService,
   ],
 })

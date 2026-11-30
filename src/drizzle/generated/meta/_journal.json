@@ -274,6 +274,20 @@
       "when": 1795943135822,
       "tag": "0038_support_access",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796037321444,
+      "tag": "0039_integrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796037335299,
+      "tag": "0040_drop_legacy_google_accounts",
+      "breakpoints": true
     }
   ]
 }

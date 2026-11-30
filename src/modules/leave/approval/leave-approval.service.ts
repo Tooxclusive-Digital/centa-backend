@@ -21,6 +21,7 @@ import { PushNotificationService } from 'src/modules/notification/services/push-
 import { LeaveNotificationService } from 'src/modules/notification/services/leave-notification.service';
 import { companies, employees } from 'src/drizzle/schema';
 import { leaveTypes } from '../schema/leave-types.schema';
+import { CalendarSyncService } from 'src/modules/integrations/calendar/calendar-sync.service';
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
 
 @Injectable()
@@ -37,6 +38,7 @@ export class LeaveApprovalService {
     private readonly push: PushNotificationService,
     private readonly leaveNotificationService: LeaveNotificationService,
     private readonly routing: ApprovalRoutingService,
+    private readonly calendar: CalendarSyncService,
   ) {}
 
   /** cache tags used for this domain (lets CacheService pick TTL centrally) */
@@ -390,6 +392,9 @@ export class LeaveApprovalService {
 
     await this.cache.bumpCompanyVersion(user.companyId);
 
+    // Fully approved leave goes on the employee's calendar as out of office.
+    void this.calendar.syncSoon('leave', leaveRequestId);
+
     return updatedLeaveRequest;
   }
 
@@ -527,6 +532,7 @@ export class LeaveApprovalService {
     } catch (error) {
       this.logger.warn(`Leave ${request.id} approved; notice failed: ${error}`);
     }
+    void this.calendar.syncSoon('leave', request.id);
     return true;
   }
 

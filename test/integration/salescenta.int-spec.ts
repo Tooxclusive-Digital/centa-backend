@@ -596,6 +596,7 @@ describe('SalesCenta connection', () => {
   it('asks once when a promotion means different access', async () => {
     await employeesService().update(
       ids['emeka.udo'],
+      companyId,
       { jobRoleId: await jobRole('Sales Supervisor') } as any,
       hrUserId,
       '127.0.0.1',
@@ -687,6 +688,7 @@ describe('SalesCenta connection', () => {
   it('does the same when HR marks someone as left on their profile', async () => {
     await employeesService().update(
       ids['tola.ade'],
+      companyId,
       { employmentStatus: 'resigned' } as any,
       hrUserId,
       '127.0.0.1',
@@ -706,6 +708,7 @@ describe('SalesCenta connection', () => {
     const before = scId('tola.ade');
     await employeesService().update(
       ids['tola.ade'],
+      companyId,
       { employmentStatus: 'active' } as any,
       hrUserId,
       '127.0.0.1',
@@ -784,7 +787,7 @@ describe('SalesCenta connection', () => {
     await settled('staff.create', ids['musa.danjuma']);
     const musaUserId = scId('musa.danjuma');
 
-    await employeesService().remove(ids['musa.danjuma']);
+    await employeesService().remove(ids['musa.danjuma'], companyId);
     const row = await until(async () => {
       const [r] = await h.sql<OutboxRow>(
         `select id, status, payload from integration_outbox
@@ -827,6 +830,7 @@ describe('SalesCenta connection', () => {
     const calls = offboard.mock.calls.length;
     await employeesService().update(
       ids['kemi.adeyemi'],
+      companyId,
       { employmentStatus: 'terminated' } as any,
       hrUserId,
       '127.0.0.1',

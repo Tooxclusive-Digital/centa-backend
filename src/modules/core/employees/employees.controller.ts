@@ -340,7 +340,7 @@ export class EmployeesController extends BaseController {
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
-    return this.employeesService.update(id, dto, user.id, ip);
+    return this.employeesService.update(id, user.companyId, dto, user.id, ip);
   }
 
   @Delete(':id')
@@ -351,8 +351,8 @@ export class EmployeesController extends BaseController {
     entity: 'Employee',
     getEntityId: (req) => req.params.id,
   })
-  remove(@Param('id') id: string) {
-    return this.employeesService.remove(id);
+  remove(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.employeesService.remove(id, user.companyId);
   }
 
   @Get('company-managers/all')
@@ -386,8 +386,8 @@ export class EmployeesController extends BaseController {
     entity: 'Employee',
     getEntityId: (req) => req.params.id,
   })
-  removeManagerId(@Param('id') id: string) {
-    return this.employeesService.removeManager(id);
+  removeManagerId(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.employeesService.removeManager(id, user.companyId);
   }
 
   @Get('fallback-managers')

@@ -205,13 +205,19 @@ export async function startApp() {
     };
   }
 
-  /** Emails sent to an address, waiting a moment for queued ones. */
-  async function emailsTo(address: string) {
+  /**
+   * Emails sent to an address, waiting a moment for queued ones. Pass a
+   * subject to wait for that email: other queued emails (such as the
+   * invitation sent on import) can arrive first, in any order.
+   */
+  async function emailsTo(address: string, subject?: RegExp) {
     for (let i = 0; i < 40; i++) {
-      const found = emails.filter((e) =>
-        [e.to]
-          .flat()
-          .some((to) => String(to).toLowerCase() === address.toLowerCase()),
+      const found = emails.filter(
+        (e) =>
+          [e.to]
+            .flat()
+            .some((to) => String(to).toLowerCase() === address.toLowerCase()) &&
+          (!subject || subject.test(String(e.subject ?? ''))),
       );
       if (found.length) return found;
       await new Promise((resolve) => setTimeout(resolve, 250));

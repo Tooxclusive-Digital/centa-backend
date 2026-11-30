@@ -73,7 +73,7 @@ describe('1-on-1s', () => {
   afterAll(() => h?.stop());
 
   it('emails the report a calendar invite when it is booked', async () => {
-    const [email] = await h.emailsTo(emailOf('sani.yusuf'));
+    const [email] = await h.emailsTo(emailOf('sani.yusuf'), /^1-on-1 with/);
     expect(email?.subject).toMatch(/^1-on-1 with Chidi Nwosu/);
     const attachments =
       (email as { attachments?: { filename: string }[] }).attachments ?? [];

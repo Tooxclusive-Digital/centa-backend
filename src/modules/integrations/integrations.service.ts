@@ -54,6 +54,7 @@ export const PROVIDER_LABELS: Record<string, string> = {
   google_calendar: 'Google Calendar',
   microsoft_calendar: 'Outlook Calendar',
   slack: 'Slack',
+  salescenta: 'SalesCenta',
 };
 
 /** What the callback page shows and tells the tab that opened it. */
@@ -97,6 +98,7 @@ export class IntegrationsService {
       google_calendar: ready && Boolean(this.config.google),
       microsoft_calendar: ready && Boolean(this.config.microsoft),
       slack: ready && Boolean(this.config.slack),
+      salescenta: ready && Boolean(this.config.salescenta),
       google_workspace: Boolean(this.config.workspaceServiceAccount),
       calendar_feeds:
         !soon.has('calendar_feeds') &&
@@ -107,10 +109,11 @@ export class IntegrationsService {
 
   /** The company's integrations page. */
   async catalog(user: User) {
-    const [settings, counts, slack] = await Promise.all([
+    const [settings, counts, slack, salescenta] = await Promise.all([
       this.settings.all(user.companyId),
       this.connections.countByProvider(user.companyId),
       this.connections.company(user.companyId, 'slack'),
+      this.connections.company(user.companyId, 'salescenta'),
     ]);
     const account = this.config.workspaceServiceAccount;
     return {
@@ -131,6 +134,7 @@ export class IntegrationsService {
         },
       },
       slack: slack ? summarise(slack) : null,
+      salescenta: salescenta ? summarise(salescenta) : null,
       workspace: account
         ? {
             clientId: account.clientId,

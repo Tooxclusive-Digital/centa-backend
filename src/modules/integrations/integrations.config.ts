@@ -74,6 +74,23 @@ export class IntegrationsConfig {
     return this.app('SLACK', 'SLACK_REDIRECT_URI');
   }
 
+  /**
+   * CentaHR as a client of SalesCenta's Phase 2 API (phase-2-api.md):
+   * where to send the owner to approve, and where to call afterwards.
+   */
+  get salescenta() {
+    if (this.comingSoon.has('salescenta')) return null;
+    const app = this.app('SALESCENTA', 'SALESCENTA_REDIRECT_URI');
+    const apiUrl = this.get('SALESCENTA_API_URL');
+    const appUrl = this.get('SALESCENTA_APP_URL');
+    if (!app || !apiUrl || !appUrl) return null;
+    return {
+      ...app,
+      apiUrl: apiUrl.replace(/\/$/, ''),
+      appUrl: appUrl.replace(/\/$/, ''),
+    };
+  }
+
   calendarApp(provider: CalendarProvider) {
     return provider === 'google_calendar' ? this.google : this.microsoft;
   }

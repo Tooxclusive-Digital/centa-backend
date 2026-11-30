@@ -21,6 +21,7 @@ describe('IntegrationsConfig: coming soon', () => {
       'google_calendar',
       'microsoft_calendar',
       'google_workspace',
+      'salescenta',
     ]);
     expect(config.google).toBeNull();
     expect(config.calendarApp('google_calendar')).toBeNull();
@@ -32,6 +33,35 @@ describe('IntegrationsConfig: coming soon', () => {
     const config = configWith({ ...google, INTEGRATIONS_COMING_SOON: 'none' });
     expect(config.comingSoon.size).toBe(0);
     expect(config.google).toMatchObject({ clientId: 'id' });
+  });
+
+  it('holds SalesCenta back until it is listed as live, then trims its addresses', () => {
+    const salescenta = {
+      SALESCENTA_CLIENT_ID: 'centahr',
+      SALESCENTA_CLIENT_SECRET: 'secret',
+      SALESCENTA_REDIRECT_URI:
+        'https://api.centahr.com/api/integrations/salescenta/callback',
+      SALESCENTA_API_URL: 'https://api.salescenta.com/',
+      SALESCENTA_APP_URL: 'https://admin.salescenta.com',
+    };
+    expect(configWith(salescenta).salescenta).toBeNull();
+    const live = configWith({
+      ...salescenta,
+      INTEGRATIONS_COMING_SOON: 'google_calendar,microsoft_calendar',
+    });
+    expect(live.salescenta).toMatchObject({
+      clientId: 'centahr',
+      apiUrl: 'https://api.salescenta.com',
+      appUrl: 'https://admin.salescenta.com',
+    });
+    // Both addresses are needed.
+    expect(
+      configWith({
+        ...salescenta,
+        SALESCENTA_APP_URL: '',
+        INTEGRATIONS_COMING_SOON: 'none',
+      }).salescenta,
+    ).toBeNull();
   });
 
   it('works with only Slack set up: feed links use its public host', () => {

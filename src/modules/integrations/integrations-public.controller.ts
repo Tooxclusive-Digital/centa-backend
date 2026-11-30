@@ -22,11 +22,12 @@ import {
   type CallbackResult,
 } from './integrations.service';
 import { oauthCallbackPage } from './oauth/oauth-callback-page';
+import { SalesCentaService } from './salescenta/salescenta.service';
 
 type CallbackQuery = { code?: string; state?: string; error?: string };
 
 /**
- * The addresses Google, Microsoft and Slack send people (and change
+ * The addresses Google, Microsoft, Slack and SalesCenta send people (and change
  * notifications) back to, and the calendar feed links. No CentaHR session:
  * each is checked by its own signed state or token.
  */
@@ -38,6 +39,7 @@ export class IntegrationsPublicController {
     private readonly calendar: CalendarSyncService,
     private readonly watch: CalendarWatchService,
     private readonly feeds: CalendarFeedsService,
+    private readonly salescenta: SalesCentaService,
   ) {}
 
   private page(reply: FastifyReply, result: CallbackResult) {
@@ -85,6 +87,15 @@ export class IntegrationsPublicController {
     @Res() reply: FastifyReply,
   ) {
     return this.page(reply, await this.integrations.slackCallback(query, ip));
+  }
+
+  @Get('integrations/salescenta/callback')
+  async salescentaCallback(
+    @Query() query: CallbackQuery,
+    @Ip() ip: string,
+    @Res() reply: FastifyReply,
+  ) {
+    return this.page(reply, await this.salescenta.callback(query, ip));
   }
 
   /** Google push notifications: headers only. */

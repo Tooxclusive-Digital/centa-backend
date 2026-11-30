@@ -31,6 +31,7 @@ import {
 import type { db } from 'src/drizzle/types/drizzle';
 import { assets } from 'src/modules/assets/schema/assets.schema';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { SalesCentaService } from 'src/modules/integrations/salescenta/salescenta.service';
 import {
   CURRENT_EMPLOYMENT_STATUSES,
   type EmploymentStatus,
@@ -92,6 +93,7 @@ export class OffboardingService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly auditService: AuditService,
     private readonly cache: CacheService,
+    private readonly salescenta: SalesCentaService,
   ) {}
 
   // ---------------------------------------------------------------- starting
@@ -180,6 +182,14 @@ export class OffboardingService {
     });
 
     await this.applyIfDue(session.id, user.id);
+    if (dateOnly(session.terminationDate) >= companyToday()) {
+      // Their manager hears what SalesCenta work is coming their way.
+      void this.salescenta.headsUp(
+        user.companyId,
+        dto.employeeId,
+        `${dateOnly(session.terminationDate)}T12:00:00Z`,
+      );
+    }
     return session;
   }
 
@@ -1004,9 +1014,18 @@ export class OffboardingService {
         .update(termination_sessions)
         .set({ appliedAt: new Date() })
         .where(eq(termination_sessions.id, sessionId));
-      return { ...session, status };
+      // SalesCenta access ends with it: queued in this transaction, so the
+      // change can't be lost if the backend stops before sending it.
+      const outboxId = await this.salescenta.queueLeave(
+        tx as unknown as db,
+        session.companyId,
+        session.employeeId,
+      );
+      return { ...session, status, outboxId };
     });
     if (!result) return false;
+
+    if (result.outboxId) await this.salescenta.dispatch(result.outboxId);
 
     await this.forgetEmployee(result.companyId, result.employeeId);
     await this.auditService.logAction({

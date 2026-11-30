@@ -16,6 +16,7 @@ configured shows as unavailable and the rest keep working.
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_CALENDAR_REDIRECT_URI`, `MICROSOFT_TENANT` | Outlook Calendar | Redirect URI: `…/api/integrations/microsoft-calendar/callback`. Tenant defaults to `common` (work and personal accounts). |
 | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_REDIRECT_URI` | Slack | Redirect URI: `…/api/integrations/slack/callback`. |
 | `GOOGLE_WORKSPACE_SERVICE_ACCOUNT` | Workspace-wide out of office | The service account's JSON key, as JSON or base64. |
+| `INTEGRATIONS_COMING_SOON` | holding integrations back | A comma list shown as "Coming soon" and switched off even when configured, e.g. `slack,calendar_feeds`. When unset, Google Calendar and Google Workspace are held back (while Google's app review is pending). Set it to `none` to put Google live. |
 
 ## Google Calendar
 

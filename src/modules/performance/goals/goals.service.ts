@@ -4,7 +4,9 @@ import {
   BadRequestException,
   NotFoundException,
 } from '@nestjs/common';
-import { Inject } from '@nestjs/common';
+import { Inject, Logger } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
 import { CreateGoalDto } from './dto/create-goal.dto';
 import { UpdateGoalDto } from './dto/update-goal.dto';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -35,16 +37,57 @@ import { performanceObjectives } from '../objectives/schema/performance-objectiv
 import { anyOf } from 'src/common/sql-any-of';
 import { kpiColumns, kpiOf, kpiView, progressFor } from './kpi';
 
+/** An email a new goal sends: the email queue's job name and its data. */
+type GoalEmail =
+  | {
+      job: 'sendGoalAssignment';
+      data: Parameters<GoalNotificationService['sendGoalAssignment']>[0];
+    }
+  | {
+      job: 'sendGoalApprovalRequest';
+      data: Parameters<GoalNotificationService['sendGoalApprovalRequest']>[0];
+    };
+
 @Injectable()
 export class GoalsService {
+  private readonly logger = new Logger(GoalsService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly auditService: AuditService,
     private readonly policy: PolicyService,
-    private readonly goalNotification: GoalNotificationService,
     private readonly scope: TeamScopeService,
     private readonly routing: ApprovalRoutingService,
+    @InjectQueue('emailQueue') private readonly emailQueue: Queue,
   ) {}
+
+  /**
+   * A new goal's emails go through the email queue once the goal is saved,
+   * so a failed or slow send can't undo the goal, and the queue retries.
+   * If the queue itself is down the goal still stands; the email is lost
+   * and logged.
+   */
+  private async queueGoalEmails(emails: GoalEmail[]) {
+    for (const { job, data } of emails) {
+      try {
+        await this.emailQueue.add(job, data, {
+          attempts: 5,
+          backoff: { type: 'exponential', delay: 10_000 },
+          removeOnComplete: true,
+          removeOnFail: false,
+        });
+      } catch (error) {
+        this.logger.error(
+          {
+            op: 'goal.email.enqueue_failed',
+            job,
+            goalId: data.meta?.goalId ?? null,
+          },
+          (error as Error)?.stack,
+        );
+      }
+    }
+  }
 
   /** HR and admins manage every task. */
   private isHr(user: User) {
@@ -162,7 +205,7 @@ export class GoalsService {
     // New tasks take the company's default visibility from the task policy.
     const { visibility } = await this.policy.getEffectivePolicy(user.companyId);
 
-    return this.db.transaction(async (tx) => {
+    const { created, emails } = await this.db.transaction(async (tx) => {
       /**
        * ---------------------------------------------------
        * 1) Resolve cycle
@@ -458,24 +501,23 @@ export class GoalsService {
 
       if (computedStatus !== 'pending_approval') {
         // Nobody needs an email telling them about a goal they set themselves.
-        await Promise.all(
-          employeesInfo
-            .filter((emp) => emp.userId !== user.id)
-            .map((emp) =>
-              this.goalNotification.sendGoalAssignment({
-                toEmail: emp.email,
-                subject: `New Goal Assigned: ${title}`,
-                assignedBy: assignedByName,
-                assignedTo: emp.firstName ?? '',
-                title,
-                dueDate: goalDueDate,
-                description: description ?? '',
-                progress: computedStatus,
-                meta: { goalId: goalIdByEmployee.get(emp.id) ?? null },
-              }),
-            ),
-        );
-        return created;
+        const emails: GoalEmail[] = employeesInfo
+          .filter((emp) => emp.userId !== user.id)
+          .map((emp) => ({
+            job: 'sendGoalAssignment',
+            data: {
+              toEmail: emp.email,
+              subject: `New Goal Assigned: ${title}`,
+              assignedBy: assignedByName,
+              assignedTo: emp.firstName ?? '',
+              title,
+              dueDate: goalDueDate,
+              description: description ?? '',
+              progress: computedStatus,
+              meta: { goalId: goalIdByEmployee.get(emp.id) ?? null },
+            },
+          }));
+        return { created, emails };
       }
 
       // pending_approval path (single employee)
@@ -512,19 +554,26 @@ export class GoalsService {
       const employeeFullName =
         `${emp.firstName ?? ''} ${emp.lastName ?? ''}`.trim();
 
-      await this.goalNotification.sendGoalApprovalRequest({
-        toEmail: manager.email,
-        subject: `Goal approval required: ${title}`,
-        employeeName: employeeFullName,
-        managerName: manager.firstName ?? '',
-        title,
-        dueDate: goalDueDate,
-        description: description ?? '',
-        meta: { goalId },
-      });
-
-      return created;
+      const emails: GoalEmail[] = [
+        {
+          job: 'sendGoalApprovalRequest',
+          data: {
+            toEmail: manager.email,
+            subject: `Goal approval required: ${title}`,
+            employeeName: employeeFullName,
+            managerName: manager.firstName ?? '',
+            title,
+            dueDate: goalDueDate,
+            description: description ?? '',
+            meta: { goalId },
+          },
+        },
+      ];
+      return { created, emails };
     });
+
+    await this.queueGoalEmails(emails);
+    return created;
   }
 
   async findAll(companyId: string, status?: string) {

@@ -8,6 +8,8 @@ export type MirroredNotification = {
   type: string;
   /** A web link to what it's about, when there is one. */
   url?: string | null;
+  /** The mobile app screen it opens, e.g. /screens/dashboard/leave/... */
+  route?: string | null;
 };
 
 type Listener = (notification: MirroredNotification) => Promise<void> | void;

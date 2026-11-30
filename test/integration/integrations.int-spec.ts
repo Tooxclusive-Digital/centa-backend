@@ -956,6 +956,18 @@ describe('Integrations', () => {
         }),
       );
 
+      // A notification naming only an app screen still gets its page.
+      await slack.directMessage({
+        employeeId: ids['sani.yusuf'],
+        title: 'Leave request approved',
+        body: 'Enjoy your time off.',
+        type: 'message',
+        route: '/screens/dashboard/leave/leave-history',
+      });
+      const blocks = slackPost.mock.calls[slackPost.mock.calls.length - 1][2]
+        .blocks as { elements?: { url?: string }[] }[];
+      expect(blocks[1].elements?.[0].url).toBe('http://portal.test/ess/leave');
+
       const off = await h.api('PATCH', '/api/integrations/me/preferences', {
         token: tokens['sani.yusuf'],
         body: { slackDirectMessages: false },

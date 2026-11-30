@@ -153,7 +153,7 @@ export class PushNotificationService {
     const notifId = created.id;
 
     // Copies to other channels the company uses (Slack direct messages).
-    this.mirror.emit({ employeeId, title, body: body ?? '', type, url });
+    this.mirror.emit({ employeeId, title, body: body ?? '', type, url, route });
 
     // 2) Compute unread count for badge (includes this newly created row)
     const unread = await this.getEmployeeUnreadCount(employeeId);

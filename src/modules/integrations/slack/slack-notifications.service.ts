@@ -80,6 +80,37 @@ export function slackMessage(p: {
   return { text: p.body ? `${p.title}: ${p.body}` : p.title, blocks };
 }
 
+/** App screens (the `route` on a notification) and their portal pages. */
+const ROUTE_PAGES: [string, string][] = [
+  ['/screens/dashboard/leave', '/ess/leave'],
+  ['/screens/dashboard/reimbursement', '/ess/reimbursements'],
+  ['/screens/dashboard/assets', '/ess/assets'],
+  ['/screens/dashboard/performance/appraisals', '/ess/performance/reviews'],
+  ['/screens/dashboard/performance/goal', '/ess/performance/goals'],
+  ['/screens/dashboard/payroll', '/ess/profile?tab=payroll'],
+  ['/screens/dashboard/loans', '/ess/loans'],
+  ['/approvals', '/ess/approvals'],
+];
+
+const TYPE_PAGES: Record<string, string> = {
+  one_on_one: '/ess/performance/one-on-ones',
+  feedback: '/ess/performance/feedback',
+  leave: '/ess/leave',
+  approval: '/ess/approvals',
+};
+
+/**
+ * The portal page for a notification that has no web link of its own,
+ * from the app screen it opens or its type; the portal home otherwise.
+ */
+export function portalPathFor(route?: string | null, type?: string | null) {
+  const match = route
+    ? ROUTE_PAGES.find(([prefix]) => route.startsWith(prefix))
+    : null;
+  if (match) return match[1];
+  return (type && TYPE_PAGES[type]) || '/ess';
+}
+
 const todayIn = (timeZone: string, now = new Date()) =>
   new Intl.DateTimeFormat('en-CA', { timeZone }).format(now);
 
@@ -188,10 +219,15 @@ export class SlackNotificationsService
       ),
     );
     if (!slackUserId) return;
+    // Every DM gets a way into CentaHR, even when the notification only
+    // named an app screen.
+    const portal = this.config.portalUrl;
+    const url =
+      n.url ?? (portal ? `${portal}${portalPathFor(n.route, n.type)}` : null);
     await this.send(
       connection,
       slackUserId,
-      slackMessage({ title: n.title, body: n.body, url: n.url ?? null }),
+      slackMessage({ title: n.title, body: n.body, url }),
     ).catch(() => undefined);
   }
 

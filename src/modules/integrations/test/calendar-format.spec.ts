@@ -13,6 +13,7 @@ import { DEFAULT_SETTINGS } from '../integration-keys';
 import {
   namesList,
   plainText,
+  portalPathFor,
   slackMessage,
   slackText,
 } from '../slack/slack-notifications.service';
@@ -275,6 +276,20 @@ describe('Slack text', () => {
       'Hello all\nOffice & party',
     );
     expect(plainText(`<p>${'a'.repeat(700)}</p>`, 50)).toHaveLength(50);
+  });
+
+  it('finds the portal page for an app screen or a type', () => {
+    expect(
+      portalPathFor('/screens/dashboard/leave/leave-history', 'message'),
+    ).toBe('/ess/leave');
+    expect(portalPathFor('/approvals', 'message')).toBe('/ess/approvals');
+    expect(
+      portalPathFor('/screens/dashboard/performance/goal-details', null),
+    ).toBe('/ess/performance/goals');
+    expect(portalPathFor(null, 'one_on_one')).toBe(
+      '/ess/performance/one-on-ones',
+    );
+    expect(portalPathFor('/(tabs)', 'message')).toBe('/ess');
   });
 
   it('adds an Open in CentaHR button only when there is a link', () => {

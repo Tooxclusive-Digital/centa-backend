@@ -1,0 +1,51 @@
+# Railway deploys from the Dockerfile. When anything that goes into the
+# image changes, build it here and check Chromium can render a PDF in it.
+name: Docker image
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - package.json
+      - package-lock.json
+      - railway.json
+      - .github/workflows/docker.yml
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build the image and render a PDF
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t centa-backend .
+
+      - name: Render a PDF with Chromium, as pdf.service does
+        run: |
+          docker run --rm centa-backend node -e "
+            const { chromium } = require('playwright-chromium');
+            (async () => {
+              const browser = await chromium.launch({
+                headless: true,
+                args: ['--no-sandbox', '--disable-setuid-sandbox'],
+              });
+              const page = await (await browser.newContext()).newPage();
+              await page.setContent('<h1>CentaHR</h1><p>Text renders.</p>');
+              const pdf = await page.pdf({ format: 'A4', printBackground: true });
+              await browser.close();
+              if (pdf.length < 1000) throw new Error('PDF is only ' + pdf.length + ' bytes');
+              console.log('PDF rendered:', pdf.length, 'bytes');
+            })().catch((e) => { console.error(e); process.exit(1); });
+          "

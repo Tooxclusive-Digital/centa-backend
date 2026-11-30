@@ -339,7 +339,7 @@ export class IntegrationsService {
         ok: true,
         provider,
         returnTo,
-        message: `${name} is connected${account.email ? ` as ${account.email}` : ''}. You can close this window.`,
+        message: `${name} is connected${account.email ? ` as ${account.email}` : ''}. You can close this tab.`,
       };
     } catch (error) {
       return this.failed(provider, returnTo, error);

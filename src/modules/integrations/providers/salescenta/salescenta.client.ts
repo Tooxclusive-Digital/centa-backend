@@ -56,6 +56,8 @@ export const FINAL_CODES: ReadonlySet<string> = new Set([
   'already_elsewhere',
   'owner_protected',
   'not_found',
+  // A role or store that doesn't exist, or another bad field.
+  'invalid_value',
 ]);
 
 export const isFinal = (error: unknown) =>
@@ -68,13 +70,13 @@ function salesCentaError(error: unknown, what: string): ProviderError {
     const body = error.response?.data as
       | { error?: { code?: string; message?: string } }
       | undefined;
+    const fallback: Record<number, string> = {
+      401: 'connection_revoked',
+      404: 'not_found',
+      422: 'invalid_value',
+    };
     const code =
-      body?.error?.code ??
-      (status === 401
-        ? 'connection_revoked'
-        : status === 404
-          ? 'not_found'
-          : null);
+      body?.error?.code ?? (status ? fallback[status] : null) ?? null;
     return new ProviderError(
       `${what}: ${body?.error?.message ?? error.message}`,
       status,

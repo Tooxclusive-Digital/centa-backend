@@ -381,7 +381,7 @@ export class SalesCentaService {
         ok: true,
         provider: PROVIDER,
         returnTo,
-        message: `Connected to ${result.company.name} on SalesCenta. You can close this window.`,
+        message: `Connected to ${result.company.name} on SalesCenta. You can close this tab.`,
       };
     } catch (error) {
       this.logger.warn(
@@ -1546,6 +1546,11 @@ export class SalesCentaService {
             ? fullName(person)
             : ((payload.name as string | null) ?? 'Someone');
           const work = this.work(done);
+          const many = done.openDeals + done.openFollowUps > 1;
+          // No handover means SalesCenta had no one to give the work to.
+          const moved = done.handedTo
+            ? `${name} left. Their ${work} now ${many ? 'belong' : 'belongs'} to ${done.handedTo.name}.`
+            : `${name} left. Their ${work} ${many ? 'are' : 'is'} still assigned to them in SalesCenta: there was no one to hand ${many ? 'them' : 'it'} to.`;
           await this.tell(
             row.companyId,
             [
@@ -1557,7 +1562,7 @@ export class SalesCentaService {
             {
               title: `${name}'s SalesCenta access ended`,
               body: work
-                ? `${name} left. Their ${work} now belong to ${done.handedTo?.name ?? 'the account owner'}.`
+                ? moved
                 : `${name} left, so their SalesCenta access has ended.`,
             },
           );
@@ -1583,8 +1588,11 @@ export class SalesCentaService {
       }
       if (isFinal(error)) {
         const code = (error as ProviderError).code;
-        if (code === 'not_found' && row.kind !== 'staff.create') {
-          // The SalesCenta user is gone: nothing left to change.
+        const forOneUser =
+          row.kind === 'staff.update' || row.kind === 'staff.offboard';
+        if (code === 'not_found' && forOneUser) {
+          // The SalesCenta user is gone: nothing left to change. (A batch
+          // of links names no one user, so it is only marked failed.)
           await this.db
             .update(salescentaLinks)
             .set({ endedAt: new Date() })

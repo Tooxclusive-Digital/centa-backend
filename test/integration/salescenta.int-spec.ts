@@ -848,6 +848,85 @@ describe('SalesCenta connection', () => {
     });
   });
 
+  /** A change sent straight to delivery, outside the queue. */
+  const deliverNow = async (
+    kind: string,
+    payload: Record<string, unknown>,
+    employeeId: string | null = null,
+  ) => {
+    const [row] = await h.sql<{ id: string }>(
+      `insert into integration_outbox (company_id, provider, kind, employee_id, payload)
+       values ($1, 'salescenta', $2, $3, $4) returning id`,
+      [companyId, kind, employeeId, JSON.stringify(payload)],
+    );
+    await h.get(SalesCentaService).deliver(row.id);
+    const [after] = await h.sql<OutboxRow>(
+      'select id, status, attempts, payload, result, last_error from integration_outbox where id = $1',
+      [row.id],
+    );
+    return after;
+  };
+
+  it('gives up on a role or store SalesCenta says is wrong, and keeps the link', async () => {
+    expect((await link('ada.obi'))!.ended_at).toBeNull();
+    updateStaff.mockRejectedValueOnce(
+      new ProviderError(
+        'SalesCenta change staff: no such store',
+        422,
+        'invalid_value',
+      ),
+    );
+    const row = await deliverNow(
+      'staff.update',
+      { userId: scId('ada.obi'), changes: { storeIds: [randomUUID()] } },
+      ids['ada.obi'],
+    );
+    expect(row).toMatchObject({
+      status: 'failed',
+      attempts: 1,
+      result: { code: 'invalid_value' },
+    });
+    expect((await link('ada.obi'))!.ended_at).toBeNull();
+  });
+
+  it('marks links as failed when SalesCenta answers 404, without unlinking anyone', async () => {
+    expect((await link('ada.obi'))!.ended_at).toBeNull();
+    links.mockRejectedValueOnce(
+      new ProviderError('SalesCenta links: not found', 404, 'not_found'),
+    );
+    const row = await deliverNow('links', {
+      links: [{ userId: scId('ada.obi'), externalId: ids['ada.obi'] }],
+    });
+    expect(row).toMatchObject({
+      status: 'failed',
+      attempts: 1,
+      result: { code: 'not_found' },
+    });
+    expect((await link('ada.obi'))!.ended_at).toBeNull();
+  });
+
+  it('says so when SalesCenta had no one to hand the work to', async () => {
+    tell.mockClear();
+    offboard.mockResolvedValueOnce({
+      openDeals: 1,
+      openFollowUps: 0,
+      handedTo: null,
+    });
+    const row = await deliverNow('staff.offboard', {
+      userId: randomUUID(),
+      handoverToUserId: null,
+      managerEmployeeId: null,
+      name: 'Bola Ade',
+    });
+    expect(row.status).toBe('sent');
+    const [, , notice] = tell.mock.calls.find((c) =>
+      /access ended/.test(c[2].title),
+    )!;
+    expect(notice.body).toBe(
+      'Bola Ade left. Their 1 open deal is still assigned to them in SalesCenta: there was no one to hand it to.',
+    );
+  });
+
   // ---------------------------------------------------------- every night
 
   it('each night, asks about leavers it was never told about and unlinks removed users', async () => {

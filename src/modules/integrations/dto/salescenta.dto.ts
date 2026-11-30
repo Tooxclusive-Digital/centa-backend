@@ -55,11 +55,16 @@ export class SalesCentaGrantDto {
   @MaxLength(100)
   roleName!: string;
 
-  /** SalesCenta store IDs. */
+  /** SalesCenta store IDs. Ignored with `allStores`. */
   @IsArray()
   @ArrayMaxSize(100)
   @IsUUID('all', { each: true })
   storeIds!: string[];
+
+  /** Every store, including ones SalesCenta gains later. */
+  @IsOptional()
+  @IsBoolean()
+  allStores?: boolean;
 }
 
 export class GrantAccessDto {

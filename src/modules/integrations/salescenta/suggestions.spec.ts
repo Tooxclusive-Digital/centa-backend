@@ -322,4 +322,43 @@ describe('suggestFor', () => {
     );
     expect(s.strength).not.toBe('strong');
   });
+
+  it('suggests every store when colleagues in the same job have every store', () => {
+    const hr = person({
+      jobRoleId: 'job-hr',
+      jobRoleTitle: 'HR Manager',
+      departmentName: 'People',
+    });
+    const all = { jobRoleId: 'job-hr', roleName: 'manager', allStores: true };
+    const s = suggestFor(
+      hr,
+      ctx([
+        known({ ...all, storeIds: ['store-lekki', 'store-ikeja'] }),
+        known({ ...all, storeIds: ['store-lekki', 'store-ikeja'] }),
+      ]),
+    );
+    expect(s).toMatchObject({
+      preTick: true,
+      roleName: 'manager',
+      allStores: true,
+      storeIds: ['store-lekki', 'store-ikeja'],
+    });
+  });
+
+  it("doesn't take a store from colleagues who have every store", () => {
+    // Everyone else at their office (in another job) has every store, which
+    // says nothing about theirs: counted, it would pick the first store.
+    const everyStore = {
+      jobRoleId: 'job-hr',
+      locationId: 'office-ikeja',
+      storeIds: ['store-lekki', 'store-ikeja'],
+      allStores: true,
+    };
+    const s = suggestFor(
+      person({ locationId: 'office-ikeja', locationName: 'Ikeja Office' }),
+      ctx([known(everyStore), known(everyStore)]),
+    );
+    // Found by the office's name instead.
+    expect(s).toMatchObject({ allStores: false, storeIds: ['store-ikeja'] });
+  });
 });

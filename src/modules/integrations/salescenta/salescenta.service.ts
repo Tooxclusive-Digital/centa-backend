@@ -293,21 +293,25 @@ export class SalesCentaService {
       employeeId: string,
       roleName: string | null,
       storeIds: string[],
-    ) => {
+      allStores = false,
+    ): KnownOutcome | null => {
       const p = byId.get(employeeId);
       return p
-        ? ({
+        ? {
             employeeId,
             jobRoleId: p.jobRoleId,
             locationId: p.locationId,
             managerId: p.managerId,
             roleName,
             storeIds,
-          } satisfies KnownOutcome)
+            allStores,
+          }
         : null;
     };
     const known = [
-      ...links.map((l) => outcome(l.employeeId, l.roleName, l.storeIds)),
+      ...links.map((l) =>
+        outcome(l.employeeId, l.roleName, l.storeIds, l.allStores),
+      ),
       ...choices
         .filter((c) => c.roleName === null && !linked.has(c.employeeId))
         .map((c) => outcome(c.employeeId, null, [])),
@@ -681,7 +685,12 @@ export class SalesCentaService {
   async grantAccess(
     user: User,
     p: {
-      grants: { employeeId: string; roleName: string; storeIds: string[] }[];
+      grants: {
+        employeeId: string;
+        roleName: string;
+        storeIds: string[];
+        allStores?: boolean;
+      }[];
       declined?: string[];
     },
   ) {
@@ -710,7 +719,7 @@ export class SalesCentaService {
           `"${grant.roleName}" isn't a SalesCenta role here.`,
         );
       }
-      if (grant.storeIds.some((id) => !storeIds.has(id))) {
+      if (!grant.allStores && grant.storeIds.some((id) => !storeIds.has(id))) {
         throw new BadRequestException(
           'Choose stores from this SalesCenta account.',
         );
@@ -741,7 +750,11 @@ export class SalesCentaService {
               firstName: person.firstName,
               lastName: person.lastName,
               role: grant.roleName,
-              storeIds: grant.storeIds,
+              // Every store SalesCenta has now; the nightly check adds new ones.
+              storeIds: grant.allStores
+                ? stores.map((s) => s.id)
+                : grant.storeIds,
+              allStores: grant.allStores === true,
             },
           }),
         );
@@ -822,6 +835,7 @@ export class SalesCentaService {
             active: !link.endedAt,
             roleName: link.roleName,
             storeIds: link.storeIds,
+            allStores: link.allStores,
             linkedAt: link.linkedAt,
             endedAt: link.endedAt,
           }
@@ -1200,6 +1214,8 @@ export class SalesCentaService {
       .limit(1)
       .execute();
     if (!link) return;
+    // Someone with every store keeps them wherever their office is.
+    if (kind === 'store' && link.allStores) return;
     const everyone = await this.people(companyId);
     const person = everyone.find((p) => p.employeeId === employeeId);
     if (!person) return;
@@ -1216,6 +1232,8 @@ export class SalesCentaService {
       roles,
     });
     if (s.strength !== 'strong' || !s.roleName) return;
+    // Widening someone to every store is HR's call, never a prompt.
+    if (kind === 'store' && s.allStores) return;
 
     const differs =
       kind === 'role'
@@ -1458,6 +1476,7 @@ export class SalesCentaService {
               salescentaUserId: created.userId,
               roleName: given ? payload.role : null,
               storeIds: given ? (payload.storeIds ?? []) : [],
+              allStores: given && payload.allStores === true,
               source: 'granted',
             })
             .onConflictDoUpdate({
@@ -1470,6 +1489,7 @@ export class SalesCentaService {
                 source: 'granted',
                 roleName: given ? payload.role : null,
                 storeIds: given ? (payload.storeIds ?? []) : [],
+                allStores: given && payload.allStores === true,
                 roleSetByHandAt: null,
               },
             })
@@ -1646,7 +1666,9 @@ export class SalesCentaService {
   async reconcile(companyId: string) {
     const connection = await this.activeConnection(companyId);
     const app = this.config.salescenta;
-    if (!connection || !app) return { switchedOff: 0, unlinked: 0, asked: 0 };
+    if (!connection || !app) {
+      return { switchedOff: 0, unlinked: 0, asked: 0, storesAdded: 0 };
+    }
     const key = await this.connections.accessToken(connection);
     const staff: SalesCentaUser[] = await this.guard(connection, () =>
       this.client.staff(app, key),
@@ -1656,10 +1678,15 @@ export class SalesCentaService {
     const people = new Map(
       (await this.people(companyId)).map((p) => [p.employeeId, p]),
     );
+    // Only needed when someone has every store.
+    const stores = links.some((l) => l.allStores)
+      ? await this.guard(connection, () => this.client.stores(app, key))
+      : [];
 
     let switchedOff = 0;
     let unlinked = 0;
     let asked = 0;
+    let storesAdded = 0;
     const toDispatch: string[] = [];
     for (const link of links) {
       const user = byUser.get(link.salescentaUserId);
@@ -1672,19 +1699,45 @@ export class SalesCentaService {
         unlinked++;
         continue;
       }
+      const setByHand = user.roleSetByHandAt
+        ? new Date(user.roleSetByHandAt)
+        : null;
+      // Changed by hand in SalesCenta since: their access is SalesCenta's now.
+      const allStores =
+        link.allStores && !(setByHand && setByHand > link.linkedAt);
       await this.db
         .update(salescentaLinks)
         .set({
           roleName: user.role?.name ?? link.roleName,
           storeIds: user.storeIds,
-          roleSetByHandAt: user.roleSetByHandAt
-            ? new Date(user.roleSetByHandAt)
-            : null,
+          roleSetByHandAt: setByHand,
+          allStores,
         })
         .where(eq(salescentaLinks.id, link.id))
         .execute();
 
       const person = people.get(link.employeeId);
+
+      // Every store: give them any store SalesCenta has gained since.
+      if (allStores && person?.current && user.isActive && !user.isOwner) {
+        const missing = stores.some((x) => !user.storeIds.includes(x.id));
+        if (missing && !(await this.updateOnItsWay(link.employeeId))) {
+          toDispatch.push(
+            await this.outbox.add(this.db, {
+              companyId,
+              provider: PROVIDER,
+              kind: 'staff.update',
+              employeeId: link.employeeId,
+              payload: {
+                userId: link.salescentaUserId,
+                changes: { storeIds: stores.map((x) => x.id) },
+              },
+            }),
+          );
+          storesAdded++;
+        }
+      }
+
       if (!person || person.current || !user.isActive || user.isOwner) continue;
 
       // Left, but can still get in. What happened to the last switch-off?
@@ -1729,7 +1782,25 @@ export class SalesCentaService {
     }
     await this.outbox.dispatch(...toDispatch);
     await this.connections.markSynced(connection.id);
-    return { switchedOff, unlinked, asked };
+    return { switchedOff, unlinked, asked, storesAdded };
+  }
+
+  /** A change to this person's SalesCenta access is already waiting to go. */
+  private async updateOnItsWay(employeeId: string) {
+    const [row] = await this.db
+      .select({ id: integrationOutbox.id })
+      .from(integrationOutbox)
+      .where(
+        and(
+          eq(integrationOutbox.employeeId, employeeId),
+          eq(integrationOutbox.provider, PROVIDER),
+          eq(integrationOutbox.kind, 'staff.update'),
+          eq(integrationOutbox.status, 'pending'),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return Boolean(row);
   }
 
   private async leftThroughOffboarding(employeeId: string) {

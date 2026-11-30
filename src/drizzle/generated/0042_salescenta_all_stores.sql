@@ -1,0 +1,1 @@
+ALTER TABLE "salescenta_links" ADD COLUMN "all_stores" boolean DEFAULT false NOT NULL;

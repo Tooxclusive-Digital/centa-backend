@@ -36,6 +36,8 @@ export type KnownOutcome = {
   managerId: string | null;
   roleName: string | null;
   storeIds: string[];
+  /** Given every store (an HR manager, say), not one in particular. */
+  allStores?: boolean;
 };
 
 export type Pattern = { jobRoleId: string; roleName: string | null };
@@ -51,6 +53,8 @@ export type Suggestion = {
   /** A SalesCenta role name, or null for "no access". */
   roleName: string | null;
   storeIds: string[];
+  /** Every store, like most colleagues in their job: storeIds lists them all. */
+  allStores: boolean;
   reason: string | null;
 };
 
@@ -159,10 +163,11 @@ function majority(votes: Vote[]) {
   return { roleName: top.vote.roleName, n: top.n, total: votes.length };
 }
 
-/** The store most of these colleagues work at. */
-function topStore(outcomes: { storeIds: string[] }[]) {
+/** The store most of these colleagues work at (those with every store don't say which). */
+function topStore(outcomes: { storeIds: string[]; allStores?: boolean }[]) {
   const counts = new Map<string, number>();
   for (const o of outcomes) {
+    if (o.allStores) continue;
     for (const id of o.storeIds) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
@@ -217,6 +222,16 @@ function storeFor(
   return { storeIds: [], why: null };
 }
 
+/** Most colleagues in the same job who use SalesCenta have every store. */
+function everyStoreLikeColleagues(person: HrPerson, known: KnownOutcome[]) {
+  if (!person.jobRoleId) return false;
+  const sameJob = known.filter(
+    (k) => k.jobRoleId === person.jobRoleId && k.roleName !== null,
+  );
+  const withAll = sameJob.filter((k) => k.allStores).length;
+  return withAll > 0 && withAll / sameJob.length >= AGREEMENT;
+}
+
 const titleOf = (person: HrPerson) =>
   person.jobRoleTitle?.trim() || 'their job';
 
@@ -243,6 +258,7 @@ export function suggestFor(
     strength: 'none',
     roleName: null,
     storeIds: [],
+    allStores: false,
     reason: null,
   };
 
@@ -254,13 +270,18 @@ export function suggestFor(
     if (roleName === null) {
       return { ...none, strength: strong ? 'strong' : 'hint', reason };
     }
-    const store = storeFor(person, others, ctx.stores);
+    const allStores =
+      ctx.stores.length > 1 && everyStoreLikeColleagues(person, others);
+    const store = allStores
+      ? { storeIds: ctx.stores.map((s) => s.id) }
+      : storeFor(person, others, ctx.stores);
     return {
       employeeId: person.employeeId,
       preTick: strong && (store.storeIds.length > 0 || ctx.stores.length === 0),
       strength: strong ? 'strong' : 'hint',
       roleName,
       storeIds: store.storeIds,
+      allStores,
       reason,
     };
   };

@@ -22,22 +22,33 @@ import { GoogleOAuth } from './providers/google/google-oauth';
 import { GoogleWorkspaceDelegation } from './providers/google/google-workspace';
 import { MicrosoftCalendarClient } from './providers/microsoft/microsoft-calendar.client';
 import { MicrosoftOAuth } from './providers/microsoft/microsoft-oauth';
+import { SalesCentaClient } from './providers/salescenta/salescenta.client';
 import { SlackClient } from './providers/slack/slack.client';
+import { IntegrationOutboxProcessor } from './salescenta/outbox.processor';
+import { IntegrationOutbox, OUTBOX_QUEUE } from './salescenta/outbox.service';
+import { SalesCentaController } from './salescenta/salescenta.controller';
+import { SalesCentaService } from './salescenta/salescenta.service';
 import { CompanyIntegrationsService } from './settings/company-integrations.service';
 import { SlackNotificationsService } from './slack/slack-notifications.service';
 
 /**
- * Google and Outlook calendars, Slack, calendar feeds and Google Workspace.
- * Global: features register their calendar sources with CalendarSyncService
- * and post to Slack without importing this module.
+ * Google and Outlook calendars, Slack, calendar feeds, Google Workspace and
+ * SalesCenta. Global: features register their calendar sources with
+ * CalendarSyncService, post to Slack and tell SalesCenta about joiners and
+ * leavers without importing this module.
  */
 @Global()
 @Module({
   imports: [
     NotificationModule,
     BullModule.registerQueue({ name: CALENDAR_SYNC_QUEUE }),
+    BullModule.registerQueue({ name: OUTBOX_QUEUE }),
   ],
-  controllers: [IntegrationsController, IntegrationsPublicController],
+  controllers: [
+    IntegrationsController,
+    IntegrationsPublicController,
+    SalesCentaController,
+  ],
   providers: [
     IntegrationsConfig,
     IntegrationsCipher,
@@ -57,12 +68,17 @@ import { SlackNotificationsService } from './slack/slack-notifications.service';
     CalendarFeedsService,
     SlackNotificationsService,
     IntegrationsService,
+    SalesCentaClient,
+    IntegrationOutbox,
+    IntegrationOutboxProcessor,
+    SalesCentaService,
   ],
   exports: [
     CalendarSyncService,
     SlackNotificationsService,
     CompanyIntegrationsService,
     IntegrationsConfig,
+    SalesCentaService,
   ],
 })
 export class IntegrationsModule {}

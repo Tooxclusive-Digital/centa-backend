@@ -35,6 +35,7 @@ import { employeeCompensations } from './schema/compensation.schema';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
+import { SalesCentaService } from 'src/modules/integrations/salescenta/salescenta.service';
 
 type Row = Record<string, any>;
 
@@ -68,6 +69,7 @@ export class EmployeesBulkImportWriteService {
     private readonly cacheService: CacheService,
     @InjectQueue('emailQueue') private readonly emailQueue: Queue, // ✅ add
     private readonly config: ConfigService, // if you don't already have it here
+    private readonly salescenta: SalesCentaService,
   ) {}
 
   private generateToken(payload: any): string {
@@ -192,6 +194,10 @@ export class EmployeesBulkImportWriteService {
             email: employees.email,
             employeeNumber: employees.employeeNumber,
             userId: employees.userId,
+            // As they were, for SalesCenta's follow-up questions.
+            employmentStatus: employees.employmentStatus,
+            jobRoleId: employees.jobRoleId,
+            locationId: employees.locationId,
           })
           .from(employees)
           .where(
@@ -756,6 +762,30 @@ export class EmployeesBulkImportWriteService {
       ]);
     } catch {}
 
+    // Existing staff the upload changed: a new job or office, or marked as
+    // left, is asked about in SalesCenta (never switched off from a CSV).
+    const linked =
+      importsToUpdateEmp.length > 0 &&
+      (await this.salescenta.inUse(companyId).catch(() => false));
+    for (const i of linked ? importsToUpdateEmp : []) {
+      const before = existingEmpByEmail.get(i.email)!;
+      await this.salescenta.employeeChanged(
+        companyId,
+        {
+          id: before.id,
+          employmentStatus: before.employmentStatus,
+          jobRoleId: before.jobRoleId,
+          locationId: before.locationId,
+        },
+        {
+          employmentStatus: i.empDto.employmentStatus,
+          jobRoleId: i.empDto.jobRoleId,
+          locationId: i.empDto.locationId,
+        },
+        'bulk',
+      );
+    }
+
     const [{ name: companyName }] = await this.db
       .select({ name: companies.name })
       .from(companies)
@@ -819,6 +849,8 @@ export class EmployeesBulkImportWriteService {
 
     return {
       successCount: result.createdEmps.length,
+      // For the step after an upload ("Who will use SalesCenta?").
+      createdEmployeeIds: result.createdEmps.map((e) => e.id),
       failedCount: failedRows.length,
       failedRows,
       warnings,

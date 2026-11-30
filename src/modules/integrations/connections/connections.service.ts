@@ -335,7 +335,8 @@ export class ConnectionsService {
       // A personal calendar is reconnected from the portal profile, which
       // everyone with an employee record has; Slack from dashboard settings.
       const url = connection.userId
-        ? this.config.portalUrl && `${this.config.portalUrl}/ess/profile`
+        ? this.config.portalUrl &&
+          `${this.config.portalUrl}/ess/profile?tab=connections`
         : this.config.dashboardUrl &&
           `${this.config.dashboardUrl}/dashboard/settings/integrations`;
       for (const person of people) {

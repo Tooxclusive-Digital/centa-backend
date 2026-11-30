@@ -376,10 +376,16 @@ export class IntegrationsService {
 
   checkAvailability(
     user: User,
-    p: { userIds: string[]; start: string; end: string },
+    p: {
+      userIds?: string[];
+      employeeIds?: string[];
+      start: string;
+      end: string;
+    },
   ) {
     return this.availability.check(user, {
-      userIds: p.userIds,
+      userIds: p.userIds ?? [],
+      employeeIds: p.employeeIds ?? [],
       start: new Date(p.start),
       end: new Date(p.end),
     });

@@ -395,6 +395,15 @@ describe('Integrations', () => {
       );
       expect(links).toHaveLength(1);
 
+      const detail = await h.api('GET', `/api/one-on-ones/${meetingId}`, {
+        token: tokens['sani.yusuf'],
+      });
+      expect(detail.data).toMatchObject({
+        durationMins: 45,
+        onCalendar: true,
+        meetingLink: expect.stringMatching(/^https:\/\/meet\.google\.com\//),
+      });
+
       const emails = await h.emailsTo(
         emailOf('sani.yusuf'),
         /^1-on-1 with Chidi/,
@@ -815,6 +824,26 @@ describe('Integrations', () => {
         [userIds['sani.yusuf']]: 'free',
         [userIds.hr]: 'unknown',
       });
+
+      // From an employee picker: by employee record.
+      const byEmployee = await h.api(
+        'POST',
+        '/api/integrations/calendar/availability',
+        {
+          token: tokens['chidi.nwosu'],
+          body: {
+            employeeIds: [ids['sani.yusuf']],
+            start: start.toISOString(),
+            end: end.toISOString(),
+          },
+        },
+      );
+      expect(byEmployee.data).toEqual([
+        expect.objectContaining({
+          employeeId: ids['sani.yusuf'],
+          status: 'free',
+        }),
+      ]);
     });
   });
 

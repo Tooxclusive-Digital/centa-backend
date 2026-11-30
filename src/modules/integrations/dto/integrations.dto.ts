@@ -9,10 +9,18 @@ import {
 } from 'class-validator';
 
 export class AvailabilityDto {
+  @IsOptional()
   @IsArray()
   @ArrayMaxSize(12)
   @IsUUID('all', { each: true })
-  userIds!: string[];
+  userIds?: string[];
+
+  /** People by employee record, e.g. from an employee picker. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @IsUUID('all', { each: true })
+  employeeIds?: string[];
 
   @IsDateString()
   start!: string;

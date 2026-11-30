@@ -25,6 +25,7 @@ import {
   oneOnOnePrivateNotes,
   oneOnOnes,
 } from './schema/one-on-ones.schema';
+import { CalendarSyncService } from 'src/modules/integrations/calendar/calendar-sync.service';
 import { OneOnOneNotifier } from './one-on-one-notifier.service';
 
 type Meeting = typeof oneOnOnes.$inferSelect;
@@ -41,6 +42,7 @@ export class OneOnOnesService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly scope: TeamScopeService,
     private readonly notifier: OneOnOneNotifier,
+    private readonly calendar: CalendarSyncService,
   ) {}
 
   private async me(user: User) {
@@ -277,10 +279,15 @@ export class OneOnOnesService {
       this.tasksOf(meeting),
     ]);
     const titles = new Map(tasks.map((task) => [task.id, task.title]));
+    // On the manager's connected calendar: its video link, for both people.
+    const [link] = await this.calendar.linksFor('one_on_one', id);
 
     return {
       id: meeting.id,
       scheduledFor: meeting.scheduledFor,
+      durationMins: meeting.durationMins,
+      meetingLink: link?.meetingLink ?? null,
+      onCalendar: Boolean(link),
       status: meeting.status,
       sharedNotes: meeting.sharedNotes ?? '',
       myRole: role,

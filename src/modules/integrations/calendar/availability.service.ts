@@ -3,7 +3,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 
 import type { User } from 'src/common/types/user.type';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
-import { users } from 'src/drizzle/schema';
+import { employees, users } from 'src/drizzle/schema';
 import type { db } from 'src/drizzle/types/drizzle';
 
 import { ConnectionsService } from '../connections/connections.service';
@@ -15,6 +15,7 @@ import { CalendarSyncService } from './calendar-sync.service';
 
 export type Availability = {
   userId: string;
+  employeeId: string | null;
   name: string;
   /** unknown: no connected calendar, or it couldn't be read. */
   status: 'free' | 'busy' | 'unknown';
@@ -40,9 +41,29 @@ export class AvailabilityService {
 
   async check(
     requester: User,
-    p: { userIds: string[]; start: Date; end: Date },
+    p: { userIds: string[]; employeeIds?: string[]; start: Date; end: Date },
   ): Promise<Availability[]> {
-    const ids = [...new Set([...p.userIds])].slice(0, MAX_PEOPLE);
+    const byEmployee = p.employeeIds?.length
+      ? await this.db
+          .select({ id: employees.id, userId: employees.userId })
+          .from(employees)
+          .where(
+            and(
+              inArray(employees.id, p.employeeIds),
+              eq(employees.companyId, requester.companyId),
+            ),
+          )
+          .execute()
+      : [];
+    const employeeOf = new Map(
+      byEmployee
+        .filter((e): e is { id: string; userId: string } => Boolean(e.userId))
+        .map((e) => [e.userId, e.id]),
+    );
+    const ids = [...new Set([...p.userIds, ...employeeOf.keys()])].slice(
+      0,
+      MAX_PEOPLE,
+    );
     if (!ids.length) return [];
     if (
       !(p.end > p.start) ||
@@ -79,7 +100,13 @@ export class AvailabilityService {
           allowed,
         );
         if (!connection)
-          return { userId: person.id, name, status: 'unknown', busy: [] };
+          return {
+            userId: person.id,
+            employeeId: employeeOf.get(person.id) ?? null,
+            name,
+            status: 'unknown',
+            busy: [],
+          };
         try {
           const token = await this.connections.accessToken(connection);
           const busy = await this.calendar
@@ -90,12 +117,19 @@ export class AvailabilityService {
           );
           return {
             userId: person.id,
+            employeeId: employeeOf.get(person.id) ?? null,
             name,
             status: overlapping.length ? 'busy' : 'free',
             busy: overlapping,
           };
         } catch {
-          return { userId: person.id, name, status: 'unknown', busy: [] };
+          return {
+            userId: person.id,
+            employeeId: employeeOf.get(person.id) ?? null,
+            name,
+            status: 'unknown',
+            busy: [],
+          };
         }
       }),
     );

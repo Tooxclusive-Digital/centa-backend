@@ -92,12 +92,16 @@ export class IntegrationsService {
   /** Which integrations this server can offer at all. */
   private available() {
     const ready = Boolean(this.cipher.ready && this.config.stateSecret);
+    const soon = this.config.comingSoon;
     return {
       google_calendar: ready && Boolean(this.config.google),
       microsoft_calendar: ready && Boolean(this.config.microsoft),
       slack: ready && Boolean(this.config.slack),
       google_workspace: Boolean(this.config.workspaceServiceAccount),
-      calendar_feeds: this.cipher.ready && Boolean(this.config.publicApiUrl),
+      calendar_feeds:
+        !soon.has('calendar_feeds') &&
+        this.cipher.ready &&
+        Boolean(this.config.publicApiUrl),
     };
   }
 
@@ -115,6 +119,7 @@ export class IntegrationsService {
       // gets the right controls.
       canManage: (user.permissions ?? []).includes('integrations.manage'),
       available: this.available(),
+      comingSoon: [...this.config.comingSoon],
       people: {
         google_calendar: counts.google_calendar ?? {
           connected: 0,
@@ -157,6 +162,7 @@ export class IntegrationsService {
             available[provider] &&
             calendar.enabled &&
             calendar.providers[provider],
+          comingSoon: this.config.comingSoon.has(provider),
           connection: connection ? summarise(connection) : null,
         };
       }),
@@ -240,6 +246,11 @@ export class IntegrationsService {
     }
     const calendarProvider = provider as CalendarProvider;
     const app = this.config.calendarApp(calendarProvider);
+    if (this.config.comingSoon.has(calendarProvider)) {
+      throw new BadRequestException(
+        `${PROVIDER_LABELS[provider]} is coming soon.`,
+      );
+    }
     if (!app || !this.available()[calendarProvider]) {
       throw new BadRequestException(
         `${PROVIDER_LABELS[provider]} isn't set up on this server yet.`,

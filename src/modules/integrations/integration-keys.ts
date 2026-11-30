@@ -21,6 +21,24 @@ export type CalendarProvider = (typeof CALENDAR_PROVIDERS)[number];
 export const isCalendarProvider = (value: string): value is CalendarProvider =>
   (CALENDAR_PROVIDERS as readonly string[]).includes(value);
 
+/** Everything that shows on Settings > Integrations. */
+export type IntegrationKey =
+  | 'google_calendar'
+  | 'microsoft_calendar'
+  | 'slack'
+  | 'calendar_feeds'
+  | 'google_workspace';
+
+/**
+ * Shown as "Coming soon" and switched off, even when configured, until
+ * INTEGRATIONS_COMING_SOON says otherwise. Google stays here while its app
+ * verification is pending.
+ */
+export const COMING_SOON_BY_DEFAULT: IntegrationKey[] = [
+  'google_calendar',
+  'google_workspace',
+];
+
 /** Company-level settings, one row each in company_integrations. */
 export const COMPANY_INTEGRATIONS = [
   'calendar',

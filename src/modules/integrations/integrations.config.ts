@@ -1,7 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import type { CalendarProvider } from './integration-keys';
+import {
+  COMING_SOON_BY_DEFAULT,
+  type CalendarProvider,
+  type IntegrationKey,
+} from './integration-keys';
 
 type OAuthApp = { clientId: string; clientSecret: string; redirectUri: string };
 
@@ -35,11 +39,30 @@ export class IntegrationsConfig {
     return { clientId, clientSecret, redirectUri };
   }
 
+  /**
+   * Integrations held back as "Coming soon": INTEGRATIONS_COMING_SOON as a
+   * comma list ("none" for nothing held back), else COMING_SOON_BY_DEFAULT.
+   */
+  get comingSoon(): Set<IntegrationKey> {
+    const raw = this.get('INTEGRATIONS_COMING_SOON');
+    if (raw === null) return new Set(COMING_SOON_BY_DEFAULT);
+    if (raw.toLowerCase() === 'none') return new Set();
+    return new Set(
+      raw
+        .split(',')
+        .map((key) => key.trim())
+        .filter(Boolean) as IntegrationKey[],
+    );
+  }
+
+  /** Google's sign-in app, unless Google is held back as coming soon. */
   get google() {
+    if (this.comingSoon.has('google_calendar')) return null;
     return this.app('GOOGLE', 'GOOGLE_CALENDAR_REDIRECT_URI');
   }
 
   get microsoft() {
+    if (this.comingSoon.has('microsoft_calendar')) return null;
     const app = this.app('MICROSOFT', 'MICROSOFT_CALENDAR_REDIRECT_URI');
     return app
       ? { ...app, tenant: this.get('MICROSOFT_TENANT') ?? 'common' }
@@ -47,6 +70,7 @@ export class IntegrationsConfig {
   }
 
   get slack() {
+    if (this.comingSoon.has('slack')) return null;
     return this.app('SLACK', 'SLACK_REDIRECT_URI');
   }
 
@@ -65,6 +89,7 @@ export class IntegrationsConfig {
   }
 
   get workspaceServiceAccount(): WorkspaceServiceAccount | null {
+    if (this.comingSoon.has('google_workspace')) return null;
     const raw = this.get('GOOGLE_WORKSPACE_SERVICE_ACCOUNT');
     if (!raw) return null;
     try {
@@ -91,7 +116,11 @@ export class IntegrationsConfig {
    */
   get publicApiUrl() {
     const explicit = this.get('API_PUBLIC_URL');
-    const fallback = this.google?.redirectUri ?? this.microsoft?.redirectUri;
+    // The redirect URIs are on the public host, whether or not live yet.
+    const fallback =
+      this.get('GOOGLE_CALENDAR_REDIRECT_URI') ??
+      this.get('MICROSOFT_CALENDAR_REDIRECT_URI') ??
+      this.get('SLACK_REDIRECT_URI');
     const raw = explicit ?? fallback;
     if (!raw) return null;
     try {

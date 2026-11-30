@@ -197,8 +197,8 @@ export class CalendarSyncService {
     }
 
     if (!target) {
-      // No longer allowed (switched off, disconnected): take ours away.
-      if (link) await this.removeLink(tx, link);
+      // Switched off or disconnected: stop writing, and leave what's already
+      // on the calendar (deleting it would send attendees a cancellation).
       return { ...base, result: 'skipped' };
     }
 

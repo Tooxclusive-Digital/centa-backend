@@ -33,6 +33,8 @@ const INTEGRATION_ENV = {
   SLACK_CLIENT_SECRET: 'slack-secret',
   SLACK_REDIRECT_URI: 'http://api.test/api/integrations/slack/callback',
   API_PUBLIC_URL: 'http://api.test',
+  // Google is "coming soon" by default; these tests exercise it live.
+  INTEGRATIONS_COMING_SOON: 'none',
 };
 
 describe('Integrations', () => {
@@ -216,6 +218,7 @@ describe('Integrations', () => {
       });
       expect(res.data.settings.calendar_feeds.enabled).toBe(false);
       expect(res.data.canManage).toBe(true);
+      expect(res.data.comingSoon).toEqual([]);
     });
 
     it('is not for employees', async () => {
@@ -534,10 +537,31 @@ describe('Integrations', () => {
     });
 
     it('stay off calendars when the company switches 1-on-1s off', async () => {
+      // One already on the calendar before the switch.
+      const earlier = await h.api('POST', '/api/one-on-ones', {
+        token: tokens['chidi.nwosu'],
+        body: {
+          reportEmployeeId: ids['sani.yusuf'],
+          scheduledFor: new Date(Date.now() + 8 * 86_400_000).toISOString(),
+        },
+      });
+      await h.get(CalendarSyncService).sync('one_on_one', earlier.data.id);
       await h.api('PATCH', '/api/integrations/settings/calendar', {
         token: hrToken,
         body: { features: { oneOnOnes: false } },
       });
+      const deletes = deleteEvent.mock.calls.length;
+      const kept = await h
+        .get(CalendarSyncService)
+        .sync('one_on_one', earlier.data.id);
+      expect(kept.outcomes[0].result).toBe('skipped');
+      // Left on the calendar: deleting would tell the report it's cancelled.
+      expect(deleteEvent.mock.calls.length).toBe(deletes);
+      expect(
+        await h.sql('select 1 from calendar_event_links where source_id = $1', [
+          earlier.data.id,
+        ]),
+      ).toHaveLength(1);
       const before = created.length;
       const booked = await h.api('POST', '/api/one-on-ones', {
         token: tokens['chidi.nwosu'],

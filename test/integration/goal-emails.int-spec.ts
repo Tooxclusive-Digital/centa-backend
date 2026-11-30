@@ -1,4 +1,5 @@
 import * as bcrypt from 'bcryptjs';
+import { Queue } from 'bullmq';
 
 import { NotificationPlannerCron } from 'src/modules/notification/cron/notification-planner.cron';
 import { NotificationEngineService } from 'src/modules/notification/notification-engine.service';
@@ -8,8 +9,10 @@ import { addReferenceData, importDemoEmployees } from './fixtures';
 import { startApp, type Harness } from './harness';
 
 /*
- * Goal emails: nobody is told about a goal they set themselves, and a new
- * goal gets no reminders in its first three days.
+ * Goal emails: nobody is told about a goal they set themselves, a new goal
+ * gets no reminders in its first three days, and an email that can't be
+ * sent never stops the goal being created (emails go through the queue
+ * once the goal is saved).
  *
  * In the demo company Chidi manages Sani; Ifeoma is an HR manager.
  */
@@ -35,11 +38,15 @@ describe('Goal emails', () => {
   }
 
   /** Goals in a cycle take the cycle's dates; tests set due_date directly. */
-  async function createGoal(by: string, forName: string) {
+  async function createGoal(
+    by: string,
+    forName: string,
+    title = `Goal ${h.unique()}`,
+  ) {
     const res = await h.api('POST', '/api/performance-goals', {
       token: tokens[by],
       body: {
-        title: `Goal ${h.unique()}`,
+        title,
         status: 'active',
         cycleId,
         employeeId: ids[forName],
@@ -102,24 +109,104 @@ describe('Goal emails', () => {
   });
   afterAll(() => h?.stop());
 
-  describe('new goal email', () => {
-    let spy: jest.SpyInstance;
-    beforeEach(() => {
-      spy = jest
-        .spyOn(h.get(GoalNotificationService), 'sendGoalAssignment')
-        .mockResolvedValue(undefined);
-    });
-    afterEach(() => spy.mockRestore());
+  /** Goal emails queued while `act` runs: job name and recipient. */
+  async function goalEmailsQueuedDuring(act: () => Promise<unknown>) {
+    const add = jest.spyOn(Queue.prototype, 'add');
+    try {
+      await act();
+      return add.mock.calls
+        .filter(([name]) => String(name).startsWith('sendGoal'))
+        .map(([name, data]) => ({
+          name,
+          to: (data as { toEmail?: string }).toEmail,
+        }));
+    } finally {
+      add.mockRestore();
+    }
+  }
 
-    it('tells the person when someone else gives them a goal', async () => {
-      await createGoal('chidi.nwosu', 'sani.yusuf');
-      expect(spy).toHaveBeenCalledTimes(1);
-      expect(spy.mock.calls[0][0].toEmail).toBe(emailOf('sani.yusuf'));
+  /** The goal is in the database. */
+  async function saved(goalId: string) {
+    const rows = await h.sql('select id from performance_goals where id = $1', [
+      goalId,
+    ]);
+    return rows.length === 1;
+  }
+
+  describe('new goal email', () => {
+    it('emails the person when someone else gives them a goal', async () => {
+      const title = `Goal ${h.unique()}`;
+      const queued = await goalEmailsQueuedDuring(() =>
+        createGoal('chidi.nwosu', 'sani.yusuf', title),
+      );
+      expect(queued).toEqual([
+        { name: 'sendGoalAssignment', to: emailOf('sani.yusuf') },
+      ]);
+      const sent = await h.emailsTo(
+        emailOf('sani.yusuf'),
+        new RegExp(`^New Goal Assigned: ${title}$`),
+      );
+      expect(sent).toHaveLength(1);
     });
 
     it('sends nothing when someone sets a goal for themselves', async () => {
-      await createGoal('ifeoma.nnaji', 'ifeoma.nnaji');
-      expect(spy).not.toHaveBeenCalled();
+      const queued = await goalEmailsQueuedDuring(() =>
+        createGoal('ifeoma.nnaji', 'ifeoma.nnaji'),
+      );
+      expect(queued).toEqual([]);
+    });
+
+    it('keeps the goal when the email service is down', async () => {
+      const send = jest
+        .spyOn(GoalNotificationService.prototype, 'sendGoalAssignment')
+        .mockRejectedValue(new Error('Resend is down'));
+      try {
+        const goalId = await createGoal('chidi.nwosu', 'sani.yusuf');
+        expect(await saved(goalId)).toBe(true);
+      } finally {
+        send.mockRestore();
+      }
+    });
+
+    it('keeps the goal when the email queue is down', async () => {
+      const add = jest
+        .spyOn(Queue.prototype, 'add')
+        .mockRejectedValue(new Error('Redis is down'));
+      try {
+        const goalId = await createGoal('chidi.nwosu', 'sani.yusuf');
+        expect(await saved(goalId)).toBe(true);
+      } finally {
+        add.mockRestore();
+      }
+    });
+  });
+
+  describe('approval request email', () => {
+    it('emails the manager when someone sets a goal that needs approval', async () => {
+      const title = `Goal ${h.unique()}`;
+      const queued = await goalEmailsQueuedDuring(() =>
+        createGoal('sani.yusuf', 'sani.yusuf', title),
+      );
+      expect(queued).toEqual([
+        { name: 'sendGoalApprovalRequest', to: emailOf('chidi.nwosu') },
+      ]);
+      const sent = await h.emailsTo(
+        emailOf('chidi.nwosu'),
+        new RegExp(`^Goal approval required: ${title}$`),
+      );
+      expect(sent).toHaveLength(1);
+    });
+
+    it('keeps the goal when the email service is down', async () => {
+      const send = jest
+        .spyOn(GoalNotificationService.prototype, 'sendGoalApprovalRequest')
+        .mockRejectedValue(new Error('Resend is down'));
+      try {
+        const goalId = await createGoal('sani.yusuf', 'sani.yusuf');
+        expect(await saved(goalId)).toBe(true);
+      } finally {
+        send.mockRestore();
+      }
     });
   });
 

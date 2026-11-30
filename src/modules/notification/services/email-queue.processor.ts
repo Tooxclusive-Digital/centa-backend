@@ -98,6 +98,15 @@ export class EmailQueueProcessor extends WorkerHost {
           await this.goalNotificationService.sendGoalCheckin(data);
           break;
 
+        // Queued by GoalsService.create once the goal is saved.
+        case 'sendGoalAssignment':
+          await this.goalNotificationService.sendGoalAssignment(data);
+          break;
+
+        case 'sendGoalApprovalRequest':
+          await this.goalNotificationService.sendGoalApprovalRequest(data);
+          break;
+
         case 'sendAnnouncement':
           await this.announcementNotificationService.sendNewAnnouncement(data);
           break;

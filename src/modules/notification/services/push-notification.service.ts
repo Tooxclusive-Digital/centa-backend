@@ -18,13 +18,17 @@ import {
   expoPushDevices,
 } from '../schema/expo.schema';
 import { SendToEmployeeDto } from '../dto/send-to-employee.dto';
+import { NotificationMirrorService } from './notification-mirror.service';
 
 @Injectable()
 export class PushNotificationService {
   private expo: Expo;
   private readonly logger = new Logger(PushNotificationService.name);
 
-  constructor(@Inject(DRIZZLE) private db: db) {
+  constructor(
+    @Inject(DRIZZLE) private db: db,
+    private readonly mirror: NotificationMirrorService,
+  ) {
     // If you have an Expo access token, pass it for higher throughput
     // this.expo = new Expo({ accessToken: process.env.EXPO_ACCESS_TOKEN });
     this.expo = new Expo();
@@ -147,6 +151,9 @@ export class PushNotificationService {
       .execute();
 
     const notifId = created.id;
+
+    // Copies to other channels the company uses (Slack direct messages).
+    this.mirror.emit({ employeeId, title, body: body ?? '', type, url });
 
     // 2) Compute unread count for badge (includes this newly created row)
     const unread = await this.getEmployeeUnreadCount(employeeId);

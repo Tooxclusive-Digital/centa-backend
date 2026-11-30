@@ -16,15 +16,81 @@ import type { User } from 'src/common/types/user.type';
 import { ScheduleInterviewDto } from './dto/schedule-interview.dto';
 import { FeedbackScoreDto } from './dto/feedback-score.dto';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { CalendarSyncService } from 'src/modules/integrations/calendar/calendar-sync.service';
 
 @Injectable()
 export class InterviewsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly auditService: AuditService,
+    private readonly calendar: CalendarSyncService,
   ) {}
 
-  async scheduleInterview(dto: ScheduleInterviewDto) {
+  /** The application must be one of this company's. */
+  private async assertApplication(applicationId: string, companyId: string) {
+    const [row] = await this.db
+      .select({ id: applications.id })
+      .from(applications)
+      .innerJoin(job_postings, eq(job_postings.id, applications.jobId))
+      .where(
+        and(
+          eq(applications.id, applicationId),
+          eq(job_postings.companyId, companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!row) throw new NotFoundException('Application not found');
+  }
+
+  /**
+   * Puts the interview on the scheduler's connected calendar (inviting the
+   * candidate and interviewers, with a video link for virtual interviews)
+   * and keeps the link it made. Without a connected calendar, the link
+   * typed into the form is used as it is.
+   */
+  private async putOnCalendar(interviewId: string) {
+    let result: Awaited<ReturnType<CalendarSyncService['sync']>>;
+    try {
+      result = await this.calendar.sync('interview', interviewId);
+    } catch {
+      await this.calendar.enqueue('interview', interviewId, 30_000);
+      return { result: 'failed' as const, provider: null };
+    }
+    const outcome = result.outcomes[0];
+    if (outcome?.result === 'failed' && !outcome.reconnect) {
+      await this.calendar.enqueue('interview', interviewId, 30_000);
+    }
+    if (outcome?.result === 'synced' && outcome.meetingLink) {
+      const [link] = await this.calendar.linksFor('interview', interviewId);
+      await this.db
+        .update(interviews)
+        .set({
+          meetingLink: outcome.meetingLink,
+          eventId: link?.externalEventId ?? null,
+        })
+        .where(eq(interviews.id, interviewId))
+        .execute();
+    }
+    return {
+      result: outcome?.result ?? ('skipped' as const),
+      provider: outcome?.provider ?? null,
+    };
+  }
+
+  private async withCalendar(interviewId: string) {
+    const calendar = await this.putOnCalendar(interviewId);
+    const [interview] = await this.db
+      .select()
+      .from(interviews)
+      .where(eq(interviews.id, interviewId))
+      .limit(1)
+      .execute();
+    return { ...interview, calendar };
+  }
+
+  async scheduleInterview(dto: ScheduleInterviewDto, user: User) {
+    await this.assertApplication(dto.applicationId, user.companyId);
     const [interview] = await this.db
       .insert(interviews)
       .values({
@@ -32,10 +98,10 @@ export class InterviewsService {
         scheduledFor: new Date(dto.scheduledFor),
         durationMins: dto.durationMins,
         stage: dto.stage,
-        meetingLink: dto.meetingLink,
-        eventId: dto.eventId,
+        meetingLink: dto.meetingLink?.trim() || null,
         mode: dto.mode,
         emailTemplateId: dto.emailTemplateId,
+        scheduledBy: user.id,
       })
       .returning();
 
@@ -47,19 +113,48 @@ export class InterviewsService {
 
     await this.db.insert(interviewInterviewers).values(assignments);
 
-    return interview;
+    return this.withCalendar(interview.id);
   }
 
-  async rescheduleInterview(interviewId: string, dto: ScheduleInterviewDto) {
+  async rescheduleInterview(
+    interviewId: string,
+    dto: ScheduleInterviewDto,
+    user: User,
+  ) {
+    const [existing] = await this.db
+      .select()
+      .from(interviews)
+      .where(eq(interviews.id, interviewId))
+      .limit(1)
+      .execute();
+    if (!existing) throw new NotFoundException('Interview not found');
+    await this.assertApplication(existing.applicationId, user.companyId);
+
+    // A link made by a calendar stays; one typed in replaces the old one.
+    const calendarLinks = new Set(
+      (await this.calendar.linksFor('interview', interviewId))
+        .map((l) => l.meetingLink)
+        .filter(Boolean),
+    );
+    const typed = dto.meetingLink?.trim() || null;
+    const meetingLink =
+      typed && !calendarLinks.has(typed)
+        ? typed
+        : calendarLinks.has(existing.meetingLink ?? '')
+          ? existing.meetingLink
+          : typed;
+
     const [interview] = await this.db
       .update(interviews)
       .set({
         scheduledFor: new Date(dto.scheduledFor),
         durationMins: dto.durationMins,
         stage: dto.stage,
-        meetingLink: dto.meetingLink,
+        meetingLink,
         mode: dto.mode,
-        eventId: dto.eventId,
+        // Stays on the calendar it's on; set for interviews from before.
+        scheduledBy: existing.scheduledBy ?? user.id,
+        updatedAt: new Date(),
       })
       .where(eq(interviews.id, interviewId))
       .returning();
@@ -77,7 +172,7 @@ export class InterviewsService {
 
     await this.db.insert(interviewInterviewers).values(assignments);
 
-    return interview;
+    return this.withCalendar(interview.id);
   }
 
   async findAllInterviews(companyId: string) {

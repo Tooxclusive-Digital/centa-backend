@@ -39,6 +39,11 @@ export const interviews = pgTable(
     status: varchar('status', { length: 20 }).default('scheduled'),
     mode: varchar('mode', { length: 20 }),
 
+    // Whoever scheduled it: the event goes on their connected calendar.
+    scheduledBy: uuid('scheduled_by').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
   },

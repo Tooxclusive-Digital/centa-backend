@@ -37,6 +37,9 @@ export const HrManagerPermissions = [
   ...CompanyPermissions,
   // Sees the plan and billing; admins change the billing details.
   'billing.read',
+  // Connects Slack and sets up calendars for the company.
+  'integrations.read',
+  'integrations.manage',
   ...LocationPermissions,
   ...DepartmentPermissions,
   ...OrgChartPermissions,

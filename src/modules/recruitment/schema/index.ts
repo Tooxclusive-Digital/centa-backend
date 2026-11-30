@@ -10,6 +10,7 @@ export * from '../pipeline/schema/pipeline-history.schema';
 export * from '../pipeline/schema/pipeline-stage-instances.schema';
 export * from '../candidates/schema/candidates.schema';
 export * from '../candidates/schema/skills.schema';
+export * from '../candidates/schema/candidate-messages.schema';
 export * from '../applications/schema/applications.schema';
 export * from '../applications/schema/application-history.schema';
 export * from '../applications/schema/application-field-responses.schema';

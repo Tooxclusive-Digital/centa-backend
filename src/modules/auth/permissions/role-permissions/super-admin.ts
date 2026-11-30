@@ -19,6 +19,7 @@ import { ShiftPermissions } from '../permission-keys/shifts';
 import { TaxPermissions } from '../permission-keys/tax';
 import { PerformancePermissions } from '../permission-keys/performance';
 import { BillingPermissions } from '../permission-keys/billing';
+import { IntegrationPermissions } from '../permission-keys/integrations';
 
 export const SuperAdminPermissions = [
   'dashboard.login',
@@ -34,6 +35,7 @@ export const SuperAdminPermissions = [
   ...LeavePermissions,
   ...CompanyPermissions,
   ...BillingPermissions,
+  ...IntegrationPermissions,
   ...LocationPermissions,
   ...DepartmentPermissions,
   ...OrgChartPermissions,

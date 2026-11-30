@@ -54,7 +54,8 @@ export class ScheduleInterviewDto {
   @IsString()
   mode?: string;
 
+  /** Ignored: the calendar event is made on the server now. */
   @IsOptional()
   @IsString()
-  eventId?: string; // Optional field for Google Calendar integration
+  eventId?: string;
 }

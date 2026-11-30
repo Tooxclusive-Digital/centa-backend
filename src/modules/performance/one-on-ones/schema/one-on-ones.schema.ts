@@ -1,6 +1,7 @@
 import {
   boolean,
   index,
+  integer,
   pgTable,
   text,
   timestamp,
@@ -26,6 +27,8 @@ export const oneOnOnes = pgTable(
       .notNull()
       .references(() => employees.id, { onDelete: 'cascade' }),
     scheduledFor: timestamp('scheduled_for', { withTimezone: true }).notNull(),
+    // How long it runs, for the calendar event and invite.
+    durationMins: integer('duration_mins').notNull().default(30),
     // scheduled | completed | cancelled
     status: varchar('status', { length: 20 }).notNull().default('scheduled'),
     sharedNotes: text('shared_notes'),

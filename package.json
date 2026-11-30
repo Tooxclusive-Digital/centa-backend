@@ -24,7 +24,8 @@
     "seed:platform-admin": "ts-node -r tsconfig-paths/register src/modules/platform-admin/seed-platform-admin.ts",
     "seed:demo-companies": "ts-node --transpile-only -r tsconfig-paths/register src/modules/platform-admin/seed-demo-companies.ts",
     "teardown:demo-companies": "ts-node -r tsconfig-paths/register src/modules/platform-admin/teardown-demo-companies.ts",
-    "seed:filings": "ts-node --transpile-only -r tsconfig-paths/register src/modules/platform-admin/seed-filings.ts"
+    "seed:filings": "ts-node --transpile-only -r tsconfig-paths/register src/modules/platform-admin/seed-filings.ts",
+    "integrations:retire-legacy-google": "ts-node --transpile-only scripts/retire-legacy-google.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.744.0",

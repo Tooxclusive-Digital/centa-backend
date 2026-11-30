@@ -191,6 +191,7 @@ export class OneOnOnesService {
           managerId: me,
           reportId: dto.reportEmployeeId,
           scheduledFor: new Date(dto.scheduledFor),
+          durationMins: dto.durationMins ?? 30,
           createdBy: user.id,
         })
         .returning();
@@ -303,7 +304,9 @@ export class OneOnOnesService {
   async update(user: User, id: string, dto: UpdateOneOnOneDto) {
     const { meeting, me } = await this.open(user, id);
     if (
-      (dto.scheduledFor !== undefined || dto.status !== undefined) &&
+      (dto.scheduledFor !== undefined ||
+        dto.status !== undefined ||
+        dto.durationMins !== undefined) &&
       meeting.managerId !== me
     ) {
       throw new ForbiddenException('Only the manager can change the meeting.');
@@ -314,6 +317,7 @@ export class OneOnOnesService {
         ...(dto.scheduledFor
           ? { scheduledFor: new Date(dto.scheduledFor) }
           : {}),
+        ...(dto.durationMins ? { durationMins: dto.durationMins } : {}),
         ...(dto.status
           ? {
               status: dto.status,
@@ -343,6 +347,13 @@ export class OneOnOnesService {
         new Date(meeting.scheduledFor),
         user.id,
       );
+    } else if (
+      dto.durationMins &&
+      dto.durationMins !== meeting.durationMins &&
+      meeting.status === 'scheduled'
+    ) {
+      // Only the length changed: the calendar event follows quietly.
+      void this.notifier.lengthChanged(id);
     }
     return this.get(user, id);
   }

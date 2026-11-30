@@ -7,7 +7,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
 
 # Dependencies first, so a code-only change reuses these layers.
 # --ignore-scripts skips the browser downloads in our postinstall and in
-# playwright-chromium and puppeteer: Chromium is installed once, below.
+# playwright-chromium: Chromium is installed once, below.
 COPY package*.json ./
 RUN npm ci --ignore-scripts
 

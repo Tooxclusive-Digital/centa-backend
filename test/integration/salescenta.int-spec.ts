@@ -946,6 +946,7 @@ describe('SalesCenta connection', () => {
       switchedOff: 0,
       unlinked: 0,
       asked: 1,
+      storesAdded: 0,
     });
     expect(offboard.mock.calls.length).toBe(calls);
     const [prompt] = await h.sql<{ kind: string }>(
@@ -962,6 +963,69 @@ describe('SalesCenta connection', () => {
   });
 
   // ------------------------------------------------------ disconnecting
+
+  it('gives every store, and each night adds stores SalesCenta gains', async () => {
+    const service = h.get(SalesCentaService);
+    const linkRow = async () => {
+      const [row] = await h.sql<{ all_stores: boolean; store_ids: string[] }>(
+        'select all_stores, store_ids from salescenta_links where employee_id = $1',
+        [ids['ifeoma.nnaji']],
+      );
+      return row;
+    };
+
+    // The HR manager runs things everywhere, not at one store.
+    const res = await h.api('POST', '/api/integrations/salescenta/access', {
+      token: hrToken,
+      body: {
+        grants: [
+          {
+            employeeId: ids['ifeoma.nnaji'],
+            roleName: 'manager',
+            storeIds: [],
+            allStores: true,
+          },
+        ],
+      },
+    });
+    expect(res.status).toBe(200);
+    const created = await settled('staff.create', ids['ifeoma.nnaji']);
+    expect(created.status).toBe('sent');
+    expect(created.payload).toMatchObject({
+      role: 'manager',
+      storeIds: [IKEJA, APAPA],
+      allStores: true,
+    });
+    expect(await linkRow()).toEqual({
+      all_stores: true,
+      store_ids: [IKEJA, APAPA],
+    });
+
+    // SalesCenta opens a store: that night she's given it too, once.
+    const LEKKI = randomUUID();
+    sc.stores.push({ id: LEKKI, name: 'Lekki Store', isDefault: false });
+    try {
+      expect((await service.reconcile(companyId)).storesAdded).toBe(1);
+      const update = await settled('staff.update', ids['ifeoma.nnaji']);
+      expect(update.status).toBe('sent');
+      expect(update.payload.changes).toEqual({
+        storeIds: [IKEJA, APAPA, LEKKI],
+      });
+      expect((await service.reconcile(companyId)).storesAdded).toBe(0);
+
+      // An admin then narrows her stores by hand in SalesCenta: that stands.
+      const user = sc.users.find((u) => u.email === emailOf('ifeoma.nnaji'))!;
+      user.storeIds = [IKEJA];
+      user.roleSetByHandAt = new Date(Date.now() + 60_000).toISOString();
+      expect((await service.reconcile(companyId)).storesAdded).toBe(0);
+      expect(await linkRow()).toEqual({
+        all_stores: false,
+        store_ids: [IKEJA],
+      });
+    } finally {
+      sc.stores = sc.stores.filter((s) => s.id !== LEKKI);
+    }
+  });
 
   it('marks the connection when SalesCenta revokes the key', async () => {
     staff.mockRejectedValueOnce(

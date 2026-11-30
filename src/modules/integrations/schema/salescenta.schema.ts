@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -31,6 +32,12 @@ export const salescentaLinks = pgTable(
     salescentaUserId: uuid('salescenta_user_id').notNull(),
     roleName: varchar('role_name', { length: 64 }),
     storeIds: jsonb('store_ids').$type<string[]>().notNull().default([]),
+    /**
+     * Given every store from CentaHR (an HR manager, say). The nightly check
+     * adds stores SalesCenta gains later, until an admin changes their access
+     * by hand in SalesCenta.
+     */
+    allStores: boolean('all_stores').notNull().default(false),
     /** matched (found in both) | granted (given access from CentaHR) */
     source: varchar('source', { length: 20 }).notNull(),
     /** When an admin last changed their role or stores in SalesCenta itself. */

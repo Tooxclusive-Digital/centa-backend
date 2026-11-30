@@ -1,3 +1,4 @@
+import { SchedulerRegistry } from '@nestjs/schedule';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 
@@ -219,6 +220,8 @@ describe('Integrations', () => {
       expect(res.data.settings.calendar_feeds.enabled).toBe(false);
       expect(res.data.canManage).toBe(true);
       expect(res.data.comingSoon).toEqual([]);
+      // Jobs run by default (RUN_JOBS unset): the crons are registered.
+      expect(h.get(SchedulerRegistry).getCronJobs().size).toBeGreaterThan(0);
     });
 
     it('is not for employees', async () => {

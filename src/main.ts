@@ -4,8 +4,10 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { AppModule } from './app.module';
 import { Logger } from 'nestjs-pino';
 import { configureApp, createAdapter } from './app.setup';
+import { jobsEnabled, useSwitchableWorkers } from './common/jobs/run-jobs';
 
 async function bootstrap() {
+  useSwitchableWorkers();
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     createAdapter(),
@@ -17,6 +19,13 @@ async function bootstrap() {
 
   // must be before other bootstrapping logs
   app.useLogger(app.get(Logger));
+  if (!jobsEnabled()) {
+    app
+      .get(Logger)
+      .warn(
+        'RUN_JOBS=false: crons and queue workers are off on this server. Jobs can still be queued; another backend runs them.',
+      );
+  }
 
   await configureApp(app);
 

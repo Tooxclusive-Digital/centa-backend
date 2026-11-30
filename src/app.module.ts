@@ -1,11 +1,12 @@
 import { HealthController } from './health.controller';
 import { Module } from '@nestjs/common';
 import { LoggerModule } from './common/logger';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ConditionalModule, ConfigModule, ConfigService } from '@nestjs/config';
 import { DrizzleModule } from './drizzle/drizzle.module';
 import * as Joi from 'joi';
 import { BullModule } from '@nestjs/bullmq';
 import { ScheduleModule } from '@nestjs/schedule';
+import { jobsEnabled } from './common/jobs/run-jobs';
 import { ModulesModule } from './modules/modules.module';
 import { CompanySettingsModule } from './company-settings/company-settings.module';
 import { HolidaysModule } from './modules/leave/holidays/holidays.module';
@@ -16,7 +17,10 @@ import { ApprovalRoutingModule } from 'src/common/approvals/approval-routing.mod
 @Module({
   imports: [
     ModulesModule,
-    ScheduleModule.forRoot(),
+    // Crons, intervals and timeouts: off with RUN_JOBS=false (see run-jobs.ts).
+    ConditionalModule.registerWhen(ScheduleModule.forRoot(), (env) =>
+      jobsEnabled(env),
+    ),
     DrizzleModule,
     LoggerModule,
     CacheModule,

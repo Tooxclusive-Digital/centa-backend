@@ -125,6 +125,16 @@ npm run start:dev
 npm run start:prod
 ```
 
+### Background jobs on a development machine
+
+Crons, intervals and queue workers run by default. When a local backend
+points at the shared database and Redis (as production uses), set
+`RUN_JOBS=false` in its `.env`, so it neither repeats production's
+scheduled work (Slack's who's out, reminders, payroll crons) nor takes
+production's queued jobs (emails, calendar syncs, PDFs). Jobs can still
+be queued; production runs them. The server logs a warning at start when
+jobs are off. See `src/common/jobs/run-jobs.ts`.
+
 ### Database
 
 ```bash

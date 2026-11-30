@@ -195,6 +195,9 @@ export class EmployeesService {
 
   async create(dto: CreateEmployeeCoreDto, currentUser: User) {
     const { companyId, id } = currentUser;
+    if (dto.companyRoleId) {
+      await this.assertCompanyRole(companyId, dto.companyRoleId);
+    }
 
     const emp = await this.db.transaction(async (trx) => {
       // sequence
@@ -342,7 +345,20 @@ export class EmployeesService {
   ) {
     let employeeId: string;
     if (employee_id) {
-      employeeId = employee_id;
+      // Adding details to someone already here: only this company's people.
+      const [existing] = await this.db
+        .select({ id: employees.id })
+        .from(employees)
+        .where(
+          and(
+            eq(employees.id, employee_id),
+            eq(employees.companyId, user.companyId),
+          ),
+        )
+        .limit(1)
+        .execute();
+      if (!existing) throw new NotFoundException('Employee not found');
+      employeeId = existing.id;
     } else {
       const employee = await this.create(dto, user);
       employeeId = employee.id;
@@ -1214,6 +1230,7 @@ export class EmployeesService {
 
   async update(
     employeeId: string,
+    companyId: string,
     dto: EmployeeProfileDto,
     userId: string,
     ip: string,
@@ -1221,11 +1238,16 @@ export class EmployeesService {
     const [employee] = await this.db
       .select()
       .from(this.table)
-      .where(eq(this.table.id, employeeId))
+      .where(
+        and(eq(this.table.id, employeeId), eq(this.table.companyId, companyId)),
+      )
       .execute();
 
     if (!employee) {
       throw new NotFoundException('Employee not found');
+    }
+    if (dto.companyRoleId) {
+      await this.assertCompanyRole(companyId, dto.companyRoleId);
     }
 
     const [updated] = await this.db
@@ -1240,7 +1262,9 @@ export class EmployeesService {
         confirmed: dto.confirmed,
         costCenterId: dto.costCenterId || null,
       })
-      .where(eq(this.table.id, employeeId))
+      .where(
+        and(eq(this.table.id, employeeId), eq(this.table.companyId, companyId)),
+      )
       .returning()
       .execute();
 
@@ -1281,17 +1305,12 @@ export class EmployeesService {
     return updated;
   }
 
-  async remove(employeeId: string) {
-    const [emp] = await this.db
-      .select({ companyId: employees.companyId })
-      .from(employees)
-      .where(eq(employees.id, employeeId))
-      .limit(1)
-      .execute();
-
+  async remove(employeeId: string, companyId: string) {
     const result = await this.db
       .delete(this.table)
-      .where(eq(this.table.id, employeeId))
+      .where(
+        and(eq(this.table.id, employeeId), eq(this.table.companyId, companyId)),
+      )
       .returning({ id: this.table.id })
       .execute();
 
@@ -1299,16 +1318,29 @@ export class EmployeesService {
       throw new NotFoundException(`employee ${employeeId} not found`);
     }
 
-    if (emp?.companyId) {
-      await this.cacheService.bumpCompanyVersion(emp.companyId);
-      await this.cacheService.invalidateTags([
-        `employee:${employeeId}`,
-        'employees:list',
-        'employees:summary',
-      ]);
-    }
+    await this.cacheService.bumpCompanyVersion(companyId);
+    await this.cacheService.invalidateTags([
+      `employee:${employeeId}`,
+      'employees:list',
+      'employees:summary',
+    ]);
 
     return { deleted: true, id: result[0].id };
+  }
+
+  /** A permission role from this company, never another company's. */
+  private async assertCompanyRole(companyId: string, roleId: string) {
+    const [role] = await this.db
+      .select({ id: companyRoles.id })
+      .from(companyRoles)
+      .where(
+        and(eq(companyRoles.id, roleId), eq(companyRoles.companyId, companyId)),
+      )
+      .limit(1)
+      .execute();
+    if (!role) {
+      throw new BadRequestException('Choose a role from this company.');
+    }
   }
 
   async buildTemplateWorkbook(companyId: string): Promise<Workbook> {
@@ -1496,11 +1528,13 @@ export class EmployeesService {
     return updated;
   }
 
-  async removeManager(employeeId: string) {
+  async removeManager(employeeId: string, companyId: string) {
     const [employee] = await this.db
       .select({ companyId: employees.companyId })
       .from(this.table)
-      .where(eq(this.table.id, employeeId))
+      .where(
+        and(eq(this.table.id, employeeId), eq(this.table.companyId, companyId)),
+      )
       .execute();
     if (!employee) throw new NotFoundException('Employee not found');
 

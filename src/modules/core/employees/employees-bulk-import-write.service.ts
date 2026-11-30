@@ -787,10 +787,8 @@ export class EmployeesBulkImportWriteService {
         }
 
         const resetLink = `${baseUrl}/reset-password/${token}`;
-        console.log('[bulkCreate] queuing email', {
-          email: u.email,
-          resetLink,
-        });
+        // Never the link: it signs them in, and logs are read by others.
+        console.log('[bulkCreate] queuing email', { userId: u.id });
 
         return this.emailQueue.add(
           'sendPasswordResetEmail',
@@ -822,8 +820,8 @@ export class EmployeesBulkImportWriteService {
       failedCount: failedRows.length,
       failedRows,
       warnings,
-      created: result,
-      inviteTokens: result.inviteTokens,
+      // Never the invite tokens: each one lets whoever holds it set that
+      // person's password. They only travel in the person's own email.
       durationMs: Date.now() - t0,
     };
   }

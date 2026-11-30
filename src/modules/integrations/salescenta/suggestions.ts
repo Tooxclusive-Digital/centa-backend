@@ -59,7 +59,7 @@ export const PLAIN_CHOICES = [
   { label: 'Sell', role: 'sales' },
   { label: 'Lead sales', role: 'sales_lead' },
   { label: 'Run the store', role: 'manager' },
-  { label: 'Just look', role: 'staff' },
+  { label: 'Help in the shop', role: 'staff' },
 ] as const;
 
 // ------------------------------------------------------------ matching

@@ -457,20 +457,23 @@ export class GoalsService {
       );
 
       if (computedStatus !== 'pending_approval') {
+        // Nobody needs an email telling them about a goal they set themselves.
         await Promise.all(
-          employeesInfo.map((emp) =>
-            this.goalNotification.sendGoalAssignment({
-              toEmail: emp.email,
-              subject: `New Goal Assigned: ${title}`,
-              assignedBy: assignedByName,
-              assignedTo: emp.firstName ?? '',
-              title,
-              dueDate: goalDueDate,
-              description: description ?? '',
-              progress: computedStatus,
-              meta: { goalId: goalIdByEmployee.get(emp.id) ?? null },
-            }),
-          ),
+          employeesInfo
+            .filter((emp) => emp.userId !== user.id)
+            .map((emp) =>
+              this.goalNotification.sendGoalAssignment({
+                toEmail: emp.email,
+                subject: `New Goal Assigned: ${title}`,
+                assignedBy: assignedByName,
+                assignedTo: emp.firstName ?? '',
+                title,
+                dueDate: goalDueDate,
+                description: description ?? '',
+                progress: computedStatus,
+                meta: { goalId: goalIdByEmployee.get(emp.id) ?? null },
+              }),
+            ),
         );
         return created;
       }

@@ -14,6 +14,12 @@ import {
 import { NotificationEngineService } from '../notification-engine.service';
 import { buildGoalSubject } from '../helpers/helper';
 
+/**
+ * A goal gets no reminders in its first few days: the person has only just
+ * set it or been given it, and already knows when it is due.
+ */
+const GOAL_REMINDER_GRACE_DAYS = 3;
+
 type DueBucket = 't30' | 't14' | 't7' | 't2' | 'today' | 'overdue';
 type AssessmentType = 'self' | 'manager';
 
@@ -122,6 +128,7 @@ export class NotificationPlannerCron {
           AND g.is_archived = false
           AND g.status IN ('active', 'incomplete') -- adjust to your statuses
           AND g.due_date = (CURRENT_DATE + ${b.daysFromNow} * INTERVAL '1 day')::date
+          AND (g.assigned_at IS NULL OR g.assigned_at::date <= (CURRENT_DATE - ${GOAL_REMINDER_GRACE_DAYS} * INTERVAL '1 day')::date)
       `);
 
       const list = rows.rows as any[];
@@ -185,6 +192,7 @@ export class NotificationPlannerCron {
         AND g.status IN ('active', 'incomplete')
         AND g.due_date < CURRENT_DATE
         AND ((CURRENT_DATE - g.due_date) % 3) = 0
+        AND (g.assigned_at IS NULL OR g.assigned_at::date <= (CURRENT_DATE - ${GOAL_REMINDER_GRACE_DAYS} * INTERVAL '1 day')::date)
     `);
 
     const overdueList = overdue.rows as any[];

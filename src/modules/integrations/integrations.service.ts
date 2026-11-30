@@ -111,6 +111,9 @@ export class IntegrationsService {
     const account = this.config.workspaceServiceAccount;
     return {
       settings,
+      // From live permissions: a session signed in before the grant still
+      // gets the right controls.
+      canManage: (user.permissions ?? []).includes('integrations.manage'),
       available: this.available(),
       people: {
         google_calendar: counts.google_calendar ?? {

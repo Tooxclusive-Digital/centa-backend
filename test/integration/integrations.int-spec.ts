@@ -215,6 +215,7 @@ describe('Integrations', () => {
         features: { oneOnOnes: true, interviews: true, leave: true },
       });
       expect(res.data.settings.calendar_feeds.enabled).toBe(false);
+      expect(res.data.canManage).toBe(true);
     });
 
     it('is not for employees', async () => {

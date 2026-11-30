@@ -31,11 +31,12 @@ export type IntegrationKey =
 
 /**
  * Shown as "Coming soon" and switched off, even when configured, until
- * INTEGRATIONS_COMING_SOON says otherwise. Google stays here while its app
- * verification is pending.
+ * INTEGRATIONS_COMING_SOON says otherwise: Google while its app review is
+ * pending, Outlook until its Microsoft app is set up.
  */
 export const COMING_SOON_BY_DEFAULT: IntegrationKey[] = [
   'google_calendar',
+  'microsoft_calendar',
   'google_workspace',
 ];
 

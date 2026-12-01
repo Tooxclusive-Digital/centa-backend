@@ -1,4 +1,5 @@
-# Checks every push to main and every pull request into it.
+# Checks every pull request into main, and main after each merge. A merge of
+# code its pull request already checked passes at once (see already-checked).
 # Railway deploys main only after this passes ("Wait for CI" in the service settings).
 name: CI
 
@@ -14,10 +15,48 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  # After a merge, main's run passes straight away when its files are exactly
+  # what the pull request's run already checked and passed (the branch had
+  # main's latest). Anything else gets the full checks, so CI runs once per
+  # change and Railway still deploys only after a green run on main.
+  already-checked:
+    name: Checked in its pull request?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Compare with the pull request's run
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          skip=false
+          # A merge commit's second parent is the pull request's last commit.
+          if pr_head=$(git rev-parse -q --verify 'HEAD^2'); then
+            if [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$pr_head^{tree}")" ]; then
+              passed=$(gh run list --commit "$pr_head" --workflow ci.yml --event pull_request \
+                --status success --json databaseId --jq length || echo 0)
+              if [ "${passed:-0}" -gt 0 ]; then skip=true; fi
+            fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          echo "Already checked in its pull request: $skip"
+
   checks:
     name: Lint, typecheck, test and build
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 

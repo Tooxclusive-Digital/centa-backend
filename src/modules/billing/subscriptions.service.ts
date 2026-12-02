@@ -28,6 +28,7 @@ import {
   CYCLE_LABELS,
   CYCLE_MONTHS,
   TRIAL_DAYS,
+  TRIAL_PLAN_KEY,
   amountDue,
   daysUntilDue,
   dueDate,
@@ -142,6 +143,23 @@ export class SubscriptionsService {
     return plan;
   }
 
+  /** The plan a trial has: Pro, or the starting plan where there's no Pro. */
+  private async trialPlan() {
+    const starting = await this.startingPlan();
+    return (
+      (await this.plans()).find((p) => p.key === TRIAL_PLAN_KEY) ?? starting
+    );
+  }
+
+  /** During a trial the company has Pro, whatever plan its row names. */
+  private async withTrialPlan<T extends SubscriptionWithPlan | null>(
+    sub: T,
+  ): Promise<T> {
+    if (!sub || sub.status !== 'trialing') return sub;
+    const plan = (await this.plans()).find((p) => p.key === TRIAL_PLAN_KEY);
+    return plan ? { ...sub, plan } : sub;
+  }
+
   private async planByKey(key: string) {
     const plan = (await this.plans()).find((p) => p.key === key);
     if (!plan) throw new BadRequestException(`There's no plan called ${key}.`);
@@ -180,10 +198,12 @@ export class SubscriptionsService {
   }
 
   async forCompany(companyId: string): Promise<SubscriptionWithPlan | null> {
-    return this.cache.getOrSetVersioned(
-      companyId,
-      ['billing', 'subscription'],
-      () => this.loadRow(companyId),
+    return this.withTrialPlan(
+      await this.cache.getOrSetVersioned(
+        companyId,
+        ['billing', 'subscription'],
+        () => this.loadRow(companyId),
+      ),
     );
   }
 
@@ -234,9 +254,9 @@ export class SubscriptionsService {
     return Number(row?.n ?? 0);
   }
 
-  /** Gives a new company its trial, on the starting plan. */
+  /** Gives a new company its trial, on Pro. */
   async startTrial(companyId: string, trialEndsAt?: Date) {
-    const plan = await this.startingPlan();
+    const plan = await this.trialPlan();
     await this.db
       .insert(companySubscriptions)
       .values({
@@ -536,7 +556,8 @@ export class SubscriptionsService {
    * when there's nothing to send or the bank details aren't set up.
    */
   async sendRenewalNotice(companyId: string, opts?: { force?: boolean }) {
-    const sub = await this.ensureRow(companyId);
+    // A trial's notice offers Pro, the plan they've been using.
+    const sub = await this.withTrialPlan(await this.ensureRow(companyId));
     const due = dueDate(sub);
     if (!due) {
       throw new BadRequestException(

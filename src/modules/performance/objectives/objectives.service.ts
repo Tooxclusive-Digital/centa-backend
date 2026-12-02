@@ -198,24 +198,12 @@ export class ObjectivesService {
     if (!cycle) throw new BadRequestException('Cycle not found.');
 
     if (dto.parentId) {
-      const [parent] = await this.db
-        .select({
-          level: performanceObjectives.level,
-          cycleId: performanceObjectives.cycleId,
-        })
-        .from(performanceObjectives)
-        .where(
-          and(
-            eq(performanceObjectives.id, dto.parentId),
-            eq(performanceObjectives.companyId, user.companyId),
-            eq(performanceObjectives.isArchived, false),
-          ),
-        )
-        .limit(1)
-        .execute();
-      if (!parent || parent.cycleId !== dto.cycleId) {
-        throw new BadRequestException('Link to an objective in this cycle.');
+      if (dto.level !== 'team') {
+        throw new BadRequestException(
+          'Only a team objective supports another.',
+        );
       }
+      await this.assertParent(user.companyId, dto.parentId, dto.cycleId);
     }
 
     const [created] = await this.db
@@ -262,19 +250,84 @@ export class ObjectivesService {
     return objective;
   }
 
+  /** A team objective supports a live company objective in its own cycle. */
+  private async assertParent(
+    companyId: string,
+    parentId: string,
+    cycleId: string,
+  ) {
+    const [parent] = await this.db
+      .select({
+        level: performanceObjectives.level,
+        cycleId: performanceObjectives.cycleId,
+      })
+      .from(performanceObjectives)
+      .where(
+        and(
+          eq(performanceObjectives.id, parentId),
+          eq(performanceObjectives.companyId, companyId),
+          eq(performanceObjectives.isArchived, false),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!parent || parent.level !== 'company' || parent.cycleId !== cycleId) {
+      throw new BadRequestException(
+        'Link to a company objective in this cycle.',
+      );
+    }
+  }
+
+  /**
+   * The title, description and, for a team objective, the company objective
+   * it supports. Its cycle and level stay: its tasks belong to that cycle.
+   */
   async update(user: User, id: string, dto: UpdateObjectiveDto) {
-    await this.editable(user, id);
+    const objective = await this.editable(user, id);
+    const changes: Partial<typeof performanceObjectives.$inferInsert> = {};
+    if (dto.title?.trim()) changes.title = dto.title.trim();
+    if (dto.description !== undefined) {
+      changes.description = dto.description.trim() || null;
+    }
+    if (dto.parentId !== undefined) {
+      if (dto.parentId && objective.level !== 'team') {
+        throw new BadRequestException(
+          'Only a team objective supports another.',
+        );
+      }
+      if (dto.parentId) {
+        await this.assertParent(
+          user.companyId,
+          dto.parentId,
+          objective.cycleId,
+        );
+      }
+      if (objective.level === 'team') changes.parentId = dto.parentId;
+    }
+    if (!Object.keys(changes).length) return objective;
+
     const [updated] = await this.db
       .update(performanceObjectives)
-      .set({
-        ...(dto.title ? { title: dto.title.trim() } : {}),
-        ...(dto.description !== undefined
-          ? { description: dto.description.trim() || null }
-          : {}),
-      })
+      .set(changes)
       .where(eq(performanceObjectives.id, id))
       .returning()
       .execute();
+    await this.audit.logAction({
+      action: 'update',
+      entity: 'performance_objective',
+      entityId: id,
+      userId: user.id,
+      details: `Edited ${objective.level} objective: ${updated.title}`,
+      changes: {
+        before: Object.fromEntries(
+          Object.keys(changes).map((key) => [
+            key,
+            objective[key as keyof typeof objective],
+          ]),
+        ),
+        after: changes,
+      },
+    });
     return updated;
   }
 

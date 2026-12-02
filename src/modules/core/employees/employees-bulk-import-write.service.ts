@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { and, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, notInArray } from 'drizzle-orm';
 import * as jwt from 'jsonwebtoken';
 import { plainToInstance } from 'class-transformer';
 import { validate, ValidationError } from 'class-validator';
@@ -51,6 +51,13 @@ type ImportRow = {
   confirmed: boolean;
 };
 
+/** Statuses of people who no longer work there: never a stand-in manager. */
+const LEFT_STATUSES: Array<'resigned' | 'terminated' | 'inactive'> = [
+  'resigned',
+  'terminated',
+  'inactive',
+];
+
 type FailedRow = {
   rowIndex: number;
   employeeNumber?: string;
@@ -80,11 +87,11 @@ export class EmployeesBulkImportWriteService {
    * Bulk create employees + users (+ finance + compensation) from CSV rows.
    * - Collects failed rows (skips them), imports valid rows in one transaction.
    * - Manager resolution:
-   *    - If Manager Email is blank => default to Managing Director (employee)
-   *    - If provided => resolve to employee created in this import, else existing employee in DB, else Managing Director
-   *
-   * IMPORTANT: "super_admin" can be a SaaS owner and may NOT have an employee record.
-   * So we DO NOT use super_admin for org hierarchy defaults.
+   *    - If Manager Email is blank => no manager
+   *    - If provided => the employee with that email, in this import or
+   *      already in the company. When nobody has it, the Managing Director
+   *      (by job role) or else the company's super admin; failing both, no
+   *      manager. Either way the row gets a warning.
    */
   async bulkCreate(user: User, rows: Row[]) {
     const t0 = Date.now();
@@ -148,14 +155,9 @@ export class EmployeesBulkImportWriteService {
       permissionRoles.map((r) => [this.norm(r.name), r.id]),
     );
 
-    const managingDirectorJobRoleId = jobRoleMap.get(
-      this.norm('Managing Director'),
-    );
-    if (!managingDirectorJobRoleId) {
-      throw new BadRequestException(
-        'Missing Job Role "Managing Director". Create it first before importing employees.',
-      );
-    }
+    // Optional: only used to find who stands in for a manager nobody has.
+    const managingDirectorJobRoleId =
+      jobRoleMap.get(this.norm('Managing Director')) ?? null;
 
     // --- 1) CSV internal duplicates
     this.throwIfCsvInternalDuplicates(rows);
@@ -636,30 +638,6 @@ export class EmployeesBulkImportWriteService {
       }
 
       // manager resolution
-      const mdFromImport = this.resolveManagingDirectorEmployeeIdFromImport(
-        imports,
-        createdEmpIdByEmail,
-        managingDirectorJobRoleId,
-      );
-      const mdFromDb = await this.resolveManagingDirectorEmployeeIdFromDb(
-        trx,
-        companyId,
-        managingDirectorJobRoleId,
-      );
-      const defaultManagerEmployeeId = mdFromImport ?? mdFromDb;
-
-      console.log('[bulkCreate:tx] manager resolution', {
-        mdFromImport,
-        mdFromDb,
-        defaultManagerEmployeeId,
-      });
-
-      if (!defaultManagerEmployeeId) {
-        throw new BadRequestException(
-          'No Managing Director employee found to use as the default manager.',
-        );
-      }
-
       const managerEmailSet = new Set(
         imports.map((i) => i.managerEmail).filter(Boolean) as string[],
       );
@@ -687,16 +665,41 @@ export class EmployeesBulkImportWriteService {
       }
       this.assertNoCircularManagerChains(companyId, managerEmailMap);
 
+      const managerIdFor = (email: string) =>
+        createdEmpIdByEmail.get(email) ?? existingEmpIdByEmail.get(email);
+      // Looked up only when a Manager Email matches nobody.
+      const unknownManager = imports.some(
+        (i) => i.managerEmail && !managerIdFor(i.managerEmail),
+      );
+      const standIn = unknownManager
+        ? await this.standInManager(
+            trx,
+            companyId,
+            imports,
+            createdEmpIdByEmail,
+            managingDirectorJobRoleId,
+            companyRoleMap.get('super_admin') ?? null,
+          )
+        : null;
+
       for (const imp of imports) {
         const empId = createdEmpIdByEmail.get(imp.email.toLowerCase());
         if (!empId) continue;
 
         let managerId: string | null = null;
         if (imp.managerEmail) {
-          managerId =
-            createdEmpIdByEmail.get(imp.managerEmail) ??
-            existingEmpIdByEmail.get(imp.managerEmail) ??
-            defaultManagerEmployeeId;
+          managerId = managerIdFor(imp.managerEmail) ?? null;
+          if (!managerId) {
+            // Never their own manager, if they're the stand-in themselves.
+            managerId = standIn && standIn.id !== empId ? standIn.id : null;
+            warnings.push({
+              rowIndex: imp.rowIndex,
+              field: 'Manager Email',
+              message: managerId
+                ? `Nobody has the email ${imp.managerEmail}, so they report to ${standIn!.name} for now.`
+                : `Nobody has the email ${imp.managerEmail}, so they have no manager for now.`,
+            });
+          }
         }
 
         console.log(`[bulkCreate:tx] setting manager`, {
@@ -1009,45 +1012,81 @@ export class EmployeesBulkImportWriteService {
   }
 
   /**
-   * Find an existing Managing Director employee in DB by jobRoleId.
-   * We intentionally do NOT rely on super_admin users.
+   * Who someone reports to when their Manager Email matches nobody: the
+   * Managing Director (in this import, else already on the staff), else the
+   * company's super admin, whose sign-up gave them a staff record. Null when
+   * there's none of them: the manager is then left blank.
    */
-  private async resolveManagingDirectorEmployeeIdFromDb(
+  private async standInManager(
     trx: db,
     companyId: string,
-    managingDirectorJobRoleId: string,
-  ): Promise<string | null> {
-    const [row] = await trx
-      .select({ id: employees.id })
-      .from(employees)
-      .where(
-        and(
-          eq(employees.companyId, companyId),
-          eq(employees.jobRoleId, managingDirectorJobRoleId),
-        ),
-      )
-      .execute();
-
-    return row?.id ?? null;
-  }
-
-  /**
-   * Find Managing Director employee created during THIS import.
-   * We look through imports -> find the MD jobRoleId, then map that email to created employee id.
-   */
-  private resolveManagingDirectorEmployeeIdFromImport(
     imports: ImportRow[],
     createdEmpIdByEmail: Map<string, string>,
-    managingDirectorJobRoleId: string,
-  ): string | null {
-    const md = imports.find(
-      (i) =>
-        i.empDto.jobRoleId === managingDirectorJobRoleId &&
-        this.norm(i.companyRoleKey) === 'admin',
-    );
+    managingDirectorJobRoleId: string | null,
+    superAdminRoleId: string | null,
+  ): Promise<{ id: string; name: string } | null> {
+    const name = (first?: string | null, last?: string | null) =>
+      [first, last].filter(Boolean).join(' ').trim() || 'the account owner';
 
-    if (!md) return null;
-    return createdEmpIdByEmail.get(md.email.toLowerCase()) ?? null;
+    if (managingDirectorJobRoleId) {
+      const md = imports.find(
+        (i) =>
+          i.empDto.jobRoleId === managingDirectorJobRoleId &&
+          !(LEFT_STATUSES as string[]).includes(i.empDto.employmentStatus),
+      );
+      const id = md && createdEmpIdByEmail.get(md.email.toLowerCase());
+      if (md && id) {
+        return { id, name: name(md.empDto.firstName, md.empDto.lastName) };
+      }
+
+      const [onStaff] = await trx
+        .select({
+          id: employees.id,
+          firstName: employees.firstName,
+          lastName: employees.lastName,
+        })
+        .from(employees)
+        .where(
+          and(
+            eq(employees.companyId, companyId),
+            eq(employees.jobRoleId, managingDirectorJobRoleId),
+            notInArray(employees.employmentStatus, LEFT_STATUSES),
+          ),
+        )
+        .orderBy(asc(employees.createdAt))
+        .limit(1)
+        .execute();
+      if (onStaff) {
+        return {
+          id: onStaff.id,
+          name: name(onStaff.firstName, onStaff.lastName),
+        };
+      }
+    }
+
+    if (!superAdminRoleId) return null;
+    const [owner] = await trx
+      .select({
+        id: employees.id,
+        firstName: employees.firstName,
+        lastName: employees.lastName,
+      })
+      .from(users)
+      .innerJoin(employees, eq(employees.userId, users.id))
+      .where(
+        and(
+          eq(users.companyId, companyId),
+          eq(users.companyRoleId, superAdminRoleId),
+          eq(employees.companyId, companyId),
+          notInArray(employees.employmentStatus, LEFT_STATUSES),
+        ),
+      )
+      .orderBy(asc(users.createdAt))
+      .limit(1)
+      .execute();
+    return owner
+      ? { id: owner.id, name: name(owner.firstName, owner.lastName) }
+      : null;
   }
 
   private mapEmploymentStatus(raw?: string): string {

@@ -17,6 +17,8 @@ export const GRACE_DAYS = 8;
 export const NOTICE_DAYS = [7, 3, 1] as const;
 /** How long a new company's trial lasts. */
 export const TRIAL_DAYS = 21;
+/** The plan every trial has, so a new company can try every module. */
+export const TRIAL_PLAN_KEY = 'pro';
 
 export const CYCLE_MONTHS: Record<BillingCycle, number> = {
   monthly: 1,

@@ -40,4 +40,9 @@ export class UpdateObjectiveDto {
   @IsString()
   @MaxLength(2000)
   description?: string;
+
+  /** For a team objective: the company objective it supports, or null for none. */
+  @IsOptional()
+  @IsUUID()
+  parentId?: string | null;
 }

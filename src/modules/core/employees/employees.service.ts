@@ -65,7 +65,7 @@ import { CreateEmployeeMultiDetailsDto } from './dto/create-employee-multi-detai
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
 import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
 import { LeaveBalanceService } from 'src/modules/leave/balance/leave-balance.service';
-import { eachDayOfInterval, format, isValid, parse, parseISO } from 'date-fns';
+import { eachDayOfInterval, format, parse } from 'date-fns';
 import { AttendanceSettingsService } from 'src/modules/time/settings/attendance-settings.service';
 import { EmployeeShiftsService } from 'src/modules/time/employee-shifts/employee-shifts.service';
 import { PayslipService } from 'src/modules/payroll/payslip/payslip.service';
@@ -1844,124 +1844,6 @@ export class EmployeesService {
     });
 
     return { summaryList };
-  }
-
-  async getEmployeeAttendanceByDate(
-    employeeId: string,
-    companyId: string,
-    date: string,
-    preload?: {
-      settings?: Record<string, any>;
-      shift?: {
-        startTime: string;
-        endTime?: string | null;
-        lateToleranceMinutes?: number | null;
-      } | null;
-    },
-  ): Promise<{
-    date: string;
-    checkInTime: string | null;
-    checkOutTime: string | null;
-    status: 'absent' | 'present' | 'late';
-    workDurationMinutes: number | null;
-    overtimeMinutes: number;
-    isLateArrival: boolean;
-    isEarlyDeparture: boolean;
-    isHalfDay: boolean;
-  }> {
-    const target = new Date(date).toISOString().split('T')[0];
-    const startOfDay = new Date(`${target}T00:00:00.000Z`);
-    const endOfDay = new Date(`${target}T23:59:59.999Z`);
-
-    // 1) fetch attendance for the day (one read)
-    const recs = await this.db
-      .select()
-      .from(attendanceRecords)
-      .where(
-        and(
-          eq(attendanceRecords.employeeId, employeeId),
-          eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, startOfDay),
-          lte(attendanceRecords.clockIn, endOfDay),
-        ),
-      );
-
-    const rec = recs[0] ?? null;
-    if (!rec) {
-      return {
-        date: target,
-        checkInTime: null,
-        checkOutTime: null,
-        status: 'absent',
-        workDurationMinutes: null,
-        overtimeMinutes: 0,
-        isLateArrival: false,
-        isEarlyDeparture: false,
-        isHalfDay: false,
-      };
-    }
-
-    // 2) settings/shift (use preloaded if provided)
-    const s =
-      preload?.settings ??
-      (await this.attendanceSettingsService.getAllAttendanceSettings(
-        companyId,
-      ));
-
-    const useShifts = s['use_shifts'] ?? false;
-    const defaultStartTimeStr = s['default_start_time'] ?? '09:00';
-    const defaultEndTimeStr = s['default_end_time'] ?? '17:00';
-    const lateToleranceMins = Number(s['late_tolerance_minutes'] ?? 10);
-
-    let startTimeStr = defaultStartTimeStr;
-    let endTimeStr = defaultEndTimeStr;
-    let tolerance = lateToleranceMins;
-
-    let shift = preload?.shift ?? null;
-    if (useShifts && !shift) {
-      shift = await this.employeeShiftsService.getActiveShiftForEmployee(
-        employeeId,
-        companyId,
-        target,
-      );
-    }
-    if (shift) {
-      startTimeStr = shift.startTime ?? defaultStartTimeStr;
-      endTimeStr = shift.endTime ?? defaultEndTimeStr;
-      tolerance = shift.lateToleranceMinutes ?? lateToleranceMins;
-    }
-
-    // 3) compute fields
-    const shiftStart = parseISO(`${target}T${startTimeStr}:00`);
-    const shiftEnd = parseISO(`${target}T${endTimeStr}:00`);
-    const checkIn = new Date(rec.clockIn);
-    const checkOut = rec.clockOut ? new Date(rec.clockOut) : null;
-
-    const isLateArrival =
-      isValid(shiftStart) &&
-      checkIn.getTime() > shiftStart.getTime() + tolerance * 60_000;
-
-    const isHalfDay = Boolean(rec.isHalfDay);
-    const isEarlyDeparture =
-      !!checkOut &&
-      !isHalfDay &&
-      isValid(shiftEnd) &&
-      checkOut.getTime() < shiftEnd.getTime();
-
-    const workDurationMinutes = rec.workDurationMinutes ?? null;
-    const overtimeMinutes = rec.overtimeMinutes ?? 0;
-
-    return {
-      date: target,
-      checkInTime: checkIn.toTimeString().slice(0, 8),
-      checkOutTime: checkOut?.toTimeString().slice(0, 8) ?? null,
-      status: checkIn ? (isLateArrival ? 'late' : 'present') : 'absent',
-      workDurationMinutes,
-      overtimeMinutes,
-      isLateArrival,
-      isEarlyDeparture,
-      isHalfDay,
-    };
   }
 
   async findAllLeaveRequestByEmployeeId(employeeId: string, companyId: string) {

@@ -603,13 +603,19 @@ export class ClockInOutService {
     isHalfDay: boolean;
   }> {
     const target = new Date(date).toISOString().split('T')[0];
-    const startOfDay = new Date(`${target}T00:00:00.000Z`);
-    const endOfDay = new Date(`${target}T23:59:59.999Z`);
 
     return this.cache.getOrSetVersioned(
       companyId,
       ['attendance', 'employee', employeeId, 'by-date', target],
       async () => {
+        // The employee's day and times, not the server's (UTC).
+        const tz = await this.attendanceSettingsService.getEmployeeTimeZone(
+          employeeId,
+          companyId,
+        );
+        const startOfDay = fromZonedTime(`${target}T00:00:00.000`, tz);
+        const endOfDay = fromZonedTime(`${target}T23:59:59.999`, tz);
+
         const s = await this.getSettings(companyId);
         const useShifts = s['use_shifts'] ?? false;
         const defaultStartTimeStr = s['default_start_time'] ?? '09:00';
@@ -662,10 +668,6 @@ export class ClockInOutService {
           }
         }
 
-        const tz = await this.attendanceSettingsService.getEmployeeTimeZone(
-          employeeId,
-          companyId,
-        );
         const shiftStart = zonedTimeOn(target, startTimeStr, tz);
         const shiftEnd = zonedTimeOn(target, endTimeStr, tz);
         const checkIn = new Date(rec.clockIn);
@@ -681,8 +683,10 @@ export class ClockInOutService {
 
         return {
           date: target,
-          checkInTime: checkIn.toTimeString().slice(0, 8),
-          checkOutTime: checkOut?.toTimeString().slice(0, 8) ?? null,
+          checkInTime: formatInTimeZone(checkIn, tz, 'HH:mm:ss'),
+          checkOutTime: checkOut
+            ? formatInTimeZone(checkOut, tz, 'HH:mm:ss')
+            : null,
           status: checkIn ? (isLateArrival ? 'late' : 'present') : 'absent',
           workDurationMinutes: rec.workDurationMinutes,
           overtimeMinutes: rec.overtimeMinutes ?? 0,

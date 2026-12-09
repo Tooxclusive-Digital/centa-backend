@@ -5,14 +5,31 @@ import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { GenerateReportsService } from './generate-reports.service';
 import { BaseController } from 'src/common/interceptor/base.controller';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('attendance-report')
 export class ReportController extends BaseController {
   constructor(
     private readonly reportService: ReportService,
     private readonly generateReportsService: GenerateReportsService, // Assuming you have a service to handle report generation
+    private readonly scope: TeamScopeService,
   ) {
     super();
+  }
+
+  /** Who isn't in today and why. HR sees everyone; a manager, their team. */
+  @Get('not-in-today')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['attendance.read'])
+  async getNotInToday(@CurrentUser() user: User) {
+    const data = await this.reportService.getNotInToday(user.companyId);
+    const rows = await this.scope.filter(
+      user,
+      'attendance',
+      data.rows,
+      (row) => row.employeeId,
+    );
+    return { ...data, rows };
   }
 
   @Get('attendance/combined')

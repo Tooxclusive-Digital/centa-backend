@@ -53,7 +53,7 @@ export class ReportService {
     private readonly departmentsService: DepartmentService,
   ) {}
 
-  private companyTz(companyId: string) {
+  companyTz(companyId: string) {
     return this.attendanceSettingsService.getCompanyTimeZone(companyId);
   }
 
@@ -124,11 +124,11 @@ export class ReportService {
   }
 
   /** When someone counts as late on a day: their shift if they have one. */
-  private async lateBoundaryFor(
+  /** When someone is due in on a day: their shift's start, else the default. */
+  private async startFor(
     employeeId: string,
     companyId: string,
     dayKey: string,
-    tz: string,
     settings: Record<string, any>,
     /** Shifts already loaded for this day (getActiveShiftsForRange). */
     shiftsByDay?: Map<
@@ -152,7 +152,27 @@ export class ReportService {
         tolerance = shift.lateToleranceMinutes ?? tolerance;
       }
     }
+    return { startTime, tolerance };
+  }
 
+  private async lateBoundaryFor(
+    employeeId: string,
+    companyId: string,
+    dayKey: string,
+    tz: string,
+    settings: Record<string, any>,
+    shiftsByDay?: Map<
+      string,
+      { startTime: string; lateToleranceMinutes: number | null } | null
+    >,
+  ) {
+    const { startTime, tolerance } = await this.startFor(
+      employeeId,
+      companyId,
+      dayKey,
+      settings,
+      shiftsByDay,
+    );
     return zonedTimeOn(dayKey, startTime, tz).getTime() + tolerance * 60000;
   }
 
@@ -492,6 +512,131 @@ export class ReportService {
         rolling30DayAbsenteeismRate,
       },
     };
+  }
+
+  /**
+   * Who isn't in today, for the dashboard home. Only people who'd otherwise
+   * be at work: active or on probation, not on approved leave, and with no
+   * clock-in today (the company's day).
+   *
+   * - no_shift: the rota has people on today and they aren't on it. Working
+   *   days only; nobody is expected at weekends or on holidays anyway.
+   * - absent: expected today (on the rota or, with no rota today, a working
+   *   day) and their start time plus the late tolerance has passed.
+   */
+  async getNotInToday(companyId: string, now = new Date()) {
+    const tz = await this.companyTz(companyId);
+    const tzByEmployee =
+      await this.attendanceSettingsService.getEmployeeTimeZones(companyId);
+    const dayKey = formatInTimeZone(now, tz, 'yyyy-MM-dd');
+    const startOfDayUtc = fromZonedTime(`${dayKey}T00:00:00.000`, tz);
+    const endOfDayUtc = fromZonedTime(`${dayKey}T23:59:59.999`, tz);
+
+    const s =
+      await this.attendanceSettingsService.getAllAttendanceSettings(companyId);
+
+    const [people, attendance, holidayKeys, leaveDays, rota] =
+      await Promise.all([
+        this.employeesService.findAllEmployees(companyId),
+        this.db
+          .select({ employeeId: attendanceRecords.employeeId })
+          .from(attendanceRecords)
+          .where(
+            and(
+              eq(attendanceRecords.companyId, companyId),
+              gte(attendanceRecords.clockIn, startOfDayUtc),
+              lte(attendanceRecords.clockIn, endOfDayUtc),
+            ),
+          )
+          .execute(),
+        this.loadHolidayKeys(companyId, dayKey, dayKey),
+        this.loadApprovedLeaveDays(companyId),
+        this.loadRosteredByDay(companyId, dayKey, dayKey),
+      ]);
+
+    const workingDay =
+      !isWeekendKey(dayKey, Number(s['default_working_days'] ?? 5)) &&
+      !holidayKeys.has(dayKey);
+    const rostered = rota.get(dayKey);
+    const clockedIn = new Set(attendance.map((r) => r.employeeId));
+
+    // A text column: only a yyyy-MM-dd start date can rule someone out.
+    const notStartedYet = (start: string | null) => {
+      const key = String(start ?? '').slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(key) && key > dayKey;
+    };
+    const notIn = people.filter(
+      (emp) =>
+        atWork(emp.employmentStatus) &&
+        !notStartedYet(emp.employmentStartDate) &&
+        !clockedIn.has(emp.id) &&
+        !leaveDays.get(emp.id)?.has(dayKey),
+    );
+
+    const shiftsByDay =
+      (s['use_shifts'] ?? false)
+        ? await this.employeeShiftsService.getActiveShiftsForRange(
+            companyId,
+            notIn.map((emp) => emp.id),
+            dayKey,
+            dayKey,
+          )
+        : undefined;
+
+    const rows: {
+      employeeId: string;
+      name: string;
+      department: string | null;
+      avatarUrl: string | null;
+      reason: 'absent' | 'no_shift';
+      /** For absent: when they were due in, "HH:mm" in their time zone. */
+      dueAt: string | null;
+    }[] = [];
+
+    for (const emp of notIn) {
+      const person = {
+        employeeId: emp.id,
+        name: `${emp.firstName} ${emp.lastName}`.trim(),
+        department: emp.department ?? null,
+        avatarUrl: emp.avatarUrl ?? null,
+      };
+      const expected = rostered ? rostered.has(emp.id) : workingDay;
+
+      if (!expected) {
+        if (rostered && workingDay) {
+          rows.push({ ...person, reason: 'no_shift', dueAt: null });
+        }
+        continue;
+      }
+
+      const { startTime, tolerance } = await this.startFor(
+        emp.id,
+        companyId,
+        dayKey,
+        s,
+        shiftsByDay,
+      );
+      const start = zonedTimeOn(
+        dayKey,
+        startTime,
+        tzByEmployee.get(emp.id) ?? tz,
+      );
+      if (now.getTime() > start.getTime() + tolerance * 60000) {
+        rows.push({
+          ...person,
+          reason: 'absent',
+          dueAt: startTime.slice(0, 5),
+        });
+      }
+    }
+
+    // Absent first, then no shift; each by name.
+    rows.sort(
+      (a, b) =>
+        (a.reason === 'absent' ? 0 : 1) - (b.reason === 'absent' ? 0 : 1) ||
+        a.name.localeCompare(b.name),
+    );
+    return { date: dayKey, rows };
   }
 
   async getDailySummaryList(companyId: string, date: string) {

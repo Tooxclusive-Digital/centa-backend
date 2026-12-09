@@ -46,6 +46,8 @@ import {
 } from 'src/drizzle/schema';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
 import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
+import { endOfWeek, format, parseISO } from 'date-fns';
+import { formatInTimeZone } from 'date-fns-tz';
 
 @Injectable()
 export class CompanyService {
@@ -236,8 +238,14 @@ export class CompanyService {
           1,
         );
         const prevEndDate = new Date(now.getFullYear(), now.getMonth(), 0);
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
+
+        // Leave from today to Sunday, in the company's days, not the server's.
+        const tz = await this.attendanceReport.companyTz(companyId);
+        const todayKey = formatInTimeZone(now, tz, 'yyyy-MM-dd');
+        const weekEndKey = format(
+          endOfWeek(parseISO(todayKey), { weekStartsOn: 1 }),
+          'yyyy-MM-dd',
+        );
 
         const [
           allEmployees,
@@ -329,11 +337,11 @@ export class CompanyService {
               and(
                 eq(employees.companyId, companyId),
                 eq(leaveRequests.status, 'approved'),
-                lte(leaveRequests.startDate, today.toISOString()),
-                gte(leaveRequests.endDate, today.toISOString()),
+                lte(leaveRequests.startDate, weekEndKey),
+                gte(leaveRequests.endDate, todayKey),
               ),
             )
-            .orderBy(desc(leaveRequests.startDate))
+            .orderBy(asc(leaveRequests.startDate))
             .execute(),
 
           this.attendanceReport.getLast6MonthsAttendanceSummary(companyId),

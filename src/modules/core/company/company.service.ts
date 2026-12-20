@@ -426,7 +426,11 @@ export class CompanyService {
   async getEmployeeSummary(employeeId: string) {
     // fetch companyId for versioned caching
     const [found] = await this.db
-      .select({ companyId: employees.companyId })
+      .select({
+        companyId: employees.companyId,
+        departmentId: employees.departmentId,
+        locationId: employees.locationId,
+      })
       .from(employees)
       .where(eq(employees.id, employeeId))
       .limit(1)
@@ -505,7 +509,25 @@ export class CompanyService {
               announcementCategories,
               eq(announcements.categoryId, announcementCategories.id),
             )
-            .where(eq(announcements.companyId, companyId))
+            .where(
+              and(
+                eq(announcements.companyId, companyId),
+                // Only posts for the whole company, their department and
+                // their office, as in the feed.
+                found.departmentId
+                  ? or(
+                      isNull(announcements.departmentId),
+                      eq(announcements.departmentId, found.departmentId),
+                    )
+                  : isNull(announcements.departmentId),
+                found.locationId
+                  ? or(
+                      isNull(announcements.locationId),
+                      eq(announcements.locationId, found.locationId),
+                    )
+                  : isNull(announcements.locationId),
+              ),
+            )
             .orderBy(desc(announcements.createdAt))
             .limit(10)
             .execute(),

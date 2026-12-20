@@ -193,6 +193,23 @@ describe('company feed', () => {
           `Logistics only ${run}`,
         );
 
+        // Nor in the titles on their Home.
+        const home = async (name: string) => {
+          const res = await h.api(
+            'GET',
+            `/api/company/employee-summary/${ids[name]}`,
+            { token: tokens[name] },
+          );
+          expect(res.status).toBe(200);
+          return (res.data.announcements as { title: string }[]).map(
+            (a) => a.title,
+          );
+        };
+        expect(await home('kemi.adeyemi')).not.toContain(
+          `Logistics only ${run}`,
+        );
+        expect(await home('sani.yusuf')).toContain(`Logistics only ${run}`);
+
         const detail = await h.api('GET', `/api/announcement/${id}`, {
           token: tokens['kemi.adeyemi'],
         });

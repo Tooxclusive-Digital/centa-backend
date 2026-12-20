@@ -117,6 +117,7 @@ export class CommentService {
                 'createdBy',
               ),
             avatarUrl: users.avatar,
+            authorId: announcementComments.createdBy,
           })
           .from(announcementComments)
           .innerJoin(users, eq(announcementComments.createdBy, users.id))
@@ -172,8 +173,10 @@ export class CommentService {
           reactionCountMap.set(rc.commentId, arr);
         }
 
-        return comments.map((c) => ({
+        return comments.map(({ authorId, ...c }) => ({
           ...c,
+          // The list is cached per reader, so this can say whose it is.
+          mine: authorId === userId,
           reactions: reactionCountMap.get(c.id) || [],
           userReactions: userReactionMap.get(c.id) || [],
         }));

@@ -11,3 +11,4 @@ export * from '../modules/platform-admin/schema';
 export * from '../modules/support-access/schema/support-access-grant.schema';
 export * from '../common/approvals/schema/approval-delegations.schema';
 export * from '../modules/probation/schema/probation-reviews.schema';
+export * from '../modules/chat/schema/chat.schema';

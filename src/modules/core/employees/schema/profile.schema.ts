@@ -8,6 +8,7 @@ import {
   varchar,
   timestamp,
   index,
+  boolean,
 } from 'drizzle-orm/pg-core';
 import { employees } from '../schema/employee.schema';
 
@@ -24,6 +25,8 @@ export const employeeProfiles = pgTable(
     phone: text('phone'),
     emergencyName: varchar('emergency_contact_name', { length: 100 }),
     emergencyPhone: text('emergency_contact_phone'),
+    // Their choice: keep their birthday off the feed, Home and team lists.
+    hideBirthday: boolean('hide_birthday').notNull().default(false),
     createdAt: timestamp('created_at').notNull().defaultNow(),
     updatedAt: timestamp('updated_at').notNull().defaultNow(),
 

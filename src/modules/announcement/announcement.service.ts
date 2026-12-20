@@ -8,12 +8,27 @@ import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from '../audit/audit.service';
 import {
+  ANNOUNCEMENT_KINDS,
+  type AnnouncementKind,
+  CELEBRATION_KINDS,
   announcementCategories,
   announcementComments,
   announcementReactions,
   announcements,
+  companyValues,
 } from './schema/announcements.schema';
-import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import {
+  type SQL,
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { CommentService } from './comment.service';
 import { ReactionService } from './reaction.service';
 import { AwsService } from 'src/common/aws/aws.service';
@@ -23,14 +38,44 @@ import {
   companyRoles,
   departments,
   employees,
+  jobRoles,
   users,
 } from 'src/drizzle/schema';
+import { performanceFeedback } from 'src/modules/performance/feedback/schema/performance-feedback.schema';
 import { CacheService } from 'src/common/cache/cache.service';
 import { SlackNotificationsService } from 'src/modules/integrations/slack/slack-notifications.service';
 import { PushNotificationService } from '../notification/services/push-notification.service';
 import { format } from 'date-fns';
 import { stripHtml } from 'string-strip-html'; // or write a quick regex
 import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
+
+/**
+ * Which posts a reader sees. People who manage announcements see them all;
+ * everyone else sees posts for the whole company, their department and
+ * their office.
+ */
+type Audience =
+  | { all: true }
+  | { all: false; departmentId: string | null; locationId: string | null };
+
+/** The kinds a `kind` query asks for: a comma-separated list. */
+export function parseKinds(value?: string): AnnouncementKind[] | undefined {
+  if (!value) return undefined;
+  const kinds = value
+    .split(',')
+    .map((kind) => kind.trim())
+    .filter((kind): kind is AnnouncementKind =>
+      (ANNOUNCEMENT_KINDS as readonly string[]).includes(kind),
+    );
+  return kinds.length ? [...new Set(kinds)].sort() : undefined;
+}
+
+const isCelebration = (kind: string) =>
+  (CELEBRATION_KINDS as readonly string[]).includes(kind);
+
+/** Where a post's push opens in the app. 2.0 has this screen too. */
+export const ANNOUNCEMENT_SCREEN =
+  '/screens/dashboard/announcements/announcement-detail';
 
 @Injectable()
 export class AnnouncementService {
@@ -99,6 +144,8 @@ export class AnnouncementService {
     publishedAt?: Date | null;
     /** Limit to one department; omit for the whole company. */
     departmentId?: string | null;
+    /** Limit to one office; omit for every office. */
+    locationId?: string | null;
   }) {
     const recipients = await this.db
       .select({
@@ -108,24 +155,19 @@ export class AnnouncementService {
       })
       .from(employees)
       .where(
-        input.departmentId
-          ? and(
-              eq(employees.companyId, input.companyId),
-              eq(employees.departmentId, input.departmentId),
-              // Leavers keep their record (and email) for history; they must
-              // not keep receiving company announcements.
-              inArray(employees.employmentStatus, [
-                ...CURRENT_EMPLOYMENT_STATUSES,
-              ]),
-              isNotNull(employees.email),
-            )
-          : and(
-              eq(employees.companyId, input.companyId),
-              inArray(employees.employmentStatus, [
-                ...CURRENT_EMPLOYMENT_STATUSES,
-              ]),
-              isNotNull(employees.email),
-            ),
+        and(
+          eq(employees.companyId, input.companyId),
+          // Leavers keep their record (and email) for history; they must
+          // not keep receiving company announcements.
+          inArray(employees.employmentStatus, [...CURRENT_EMPLOYMENT_STATUSES]),
+          isNotNull(employees.email),
+          input.departmentId
+            ? eq(employees.departmentId, input.departmentId)
+            : undefined,
+          input.locationId
+            ? eq(employees.locationId, input.locationId)
+            : undefined,
+        ),
       )
       .execute();
 
@@ -182,7 +224,10 @@ export class AnnouncementService {
    *
    * Behaves like an author-created announcement: posted to the feed (where it
    * can be commented on and reacted to), pushed in-app, and emailed to every
-   * employee in the company.
+   * employee in the company, unless the caller turns those off.
+   *
+   * A celebration (a kind, a person and a day) is posted once: a second
+   * call for the same one returns null.
    */
   async createSystemAnnouncement(input: {
     companyId: string;
@@ -190,7 +235,14 @@ export class AnnouncementService {
     title: string;
     body: string;
     categoryName: string;
-    /** Skips creation if an announcement with this title already exists. */
+    kind?: AnnouncementKind;
+    subjectEmployeeId?: string;
+    /** The day a celebration is for, as YYYY-MM-DD. */
+    celebratedOn?: string;
+    /**
+     * Skips creation if an announcement with this title already exists.
+     * Defaults to on, except for celebrations, which are kept to one each.
+     */
     dedupeByTitle?: boolean;
     expiresAt?: Date | null;
     pushTitle?: string;
@@ -202,8 +254,10 @@ export class AnnouncementService {
     pushEmployeeIds?: string[];
     /** Suppress the in-app push entirely (dry runs / previews). */
     skipPush?: boolean;
+    /** Don't email everyone. Celebrations live in the feed, not inboxes. */
+    skipEmail?: boolean;
   }) {
-    if (input.dedupeByTitle !== false) {
+    if (input.dedupeByTitle ?? !input.celebratedOn) {
       const [existing] = await this.db
         .select({ id: announcements.id })
         .from(announcements)
@@ -237,9 +291,16 @@ export class AnnouncementService {
         expiresAt: input.expiresAt ?? null,
         link: '',
         image: '',
+        kind: input.kind ?? 'announcement',
+        subjectEmployeeId: input.subjectEmployeeId ?? null,
+        celebratedOn: input.celebratedOn ?? null,
       })
+      // A celebration already posted (one per kind, person and day).
+      .onConflictDoNothing()
       .returning()
       .execute();
+
+    if (!created) return null;
 
     if (!input.skipPush) {
       try {
@@ -250,7 +311,7 @@ export class AnnouncementService {
             body: input.pushBody ?? created.title,
             type: 'message',
             data: { id: created.id },
-            route: `/screens/dashboard/announcements/announcement-detail`,
+            route: ANNOUNCEMENT_SCREEN,
           },
           input.pushEmployeeIds?.length
             ? { employeeIds: input.pushEmployeeIds }
@@ -261,16 +322,18 @@ export class AnnouncementService {
       }
     }
 
-    try {
-      await this.queueAnnouncementEmails({
-        companyId: input.companyId,
-        announcementId: created.id,
-        title: created.title,
-        body: created.body,
-        publishedAt: created.publishedAt,
-      });
-    } catch {
-      // email failure must not roll back the announcement itself
+    if (!input.skipEmail) {
+      try {
+        await this.queueAnnouncementEmails({
+          companyId: input.companyId,
+          announcementId: created.id,
+          title: created.title,
+          body: created.body,
+          publishedAt: created.publishedAt,
+        });
+      } catch {
+        // email failure must not roll back the announcement itself
+      }
     }
 
     await this.cache.bumpCompanyVersion(input.companyId);
@@ -347,13 +410,28 @@ export class AnnouncementService {
         },
       });
 
-      await this.push.createAndSendToCompany(user.companyId, {
-        title: 'New Announcement',
-        body: newAnnouncement.title,
-        type: 'message',
-        data: { id: newAnnouncement.id },
-        route: `/screens/dashboard/announcements/announcement-detail`,
-      });
+      // A post for one department or office is pushed only to its people.
+      // An empty list would mean everyone, so nobody there means no push.
+      const targeted = !!(dto.departmentId || dto.locationId);
+      const pushTo = targeted
+        ? await this.employeesIn(user.companyId, {
+            departmentId: dto.departmentId || null,
+            locationId: dto.locationId || null,
+          })
+        : undefined;
+      if (!pushTo || pushTo.length) {
+        await this.push.createAndSendToCompany(
+          user.companyId,
+          {
+            title: 'New Announcement',
+            body: newAnnouncement.title,
+            type: 'message',
+            data: { id: newAnnouncement.id },
+            route: ANNOUNCEMENT_SCREEN,
+          },
+          pushTo ? { employeeIds: pushTo } : undefined,
+        );
+      }
 
       // Invalidate all announcement-related caches for this company
       await this.cache.bumpCompanyVersion(user.companyId);
@@ -369,6 +447,7 @@ export class AnnouncementService {
           body: newAnnouncement.body,
           publishedAt: newAnnouncement.publishedAt,
           departmentId: dto.departmentId || null,
+          locationId: dto.locationId || null,
         });
       }
 
@@ -386,197 +465,277 @@ export class AnnouncementService {
     return created;
   }
 
-  /** Newest first, a page at a time. Defaults to the first 20. */
-  async findAll(
+  /** The people of one department and/or office who are still employed. */
+  private async employeesIn(
     companyId: string,
-    page: { limit?: number; offset?: number } = {},
+    where: { departmentId: string | null; locationId: string | null },
+  ) {
+    const rows = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.companyId, companyId),
+          inArray(employees.employmentStatus, [...CURRENT_EMPLOYMENT_STATUSES]),
+          where.departmentId
+            ? eq(employees.departmentId, where.departmentId)
+            : undefined,
+          where.locationId
+            ? eq(employees.locationId, where.locationId)
+            : undefined,
+        ),
+      )
+      .execute();
+    return rows.map((row) => row.id);
+  }
+
+  private async audienceOf(user: User): Promise<Audience> {
+    if (user.permissions?.includes('announcements.manage')) {
+      return { all: true };
+    }
+    const [me] = await this.db
+      .select({
+        departmentId: employees.departmentId,
+        locationId: employees.locationId,
+      })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.userId, user.id),
+          eq(employees.companyId, user.companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return {
+      all: false,
+      departmentId: me?.departmentId ?? null,
+      locationId: me?.locationId ?? null,
+    };
+  }
+
+  private audienceWhere(audience: Audience): SQL | undefined {
+    if (audience.all) return undefined;
+    return and(
+      audience.departmentId
+        ? or(
+            isNull(announcements.departmentId),
+            eq(announcements.departmentId, audience.departmentId),
+          )
+        : isNull(announcements.departmentId),
+      audience.locationId
+        ? or(
+            isNull(announcements.locationId),
+            eq(announcements.locationId, audience.locationId),
+          )
+        : isNull(announcements.locationId),
+    );
+  }
+
+  private audienceKey(audience: Audience) {
+    return audience.all
+      ? 'aud:all'
+      : `aud:${audience.departmentId ?? '-'}:${audience.locationId ?? '-'}`;
+  }
+
+  private canSee(
+    audience: Audience,
+    post: { departmentId: string | null; locationId: string | null },
+  ) {
+    if (audience.all) return true;
+    return (
+      (!post.departmentId || post.departmentId === audience.departmentId) &&
+      (!post.locationId || post.locationId === audience.locationId)
+    );
+  }
+
+  /**
+   * Feed posts with what each needs to be shown: who it's about, the value a
+   * shoutout names, reactions and comment counts. Celebrations are signed by
+   * the company, not by the HR account the system posted them with.
+   */
+  async feedItems(
+    companyId: string,
+    where: SQL | undefined,
+    page: { limit: number; offset: number },
+  ) {
+    // Who a post is about. The query joins no other employee row, so the
+    // table itself serves; the author is a user, and so is the subject's photo.
+    const subject = employees;
+    const subjectUser = alias(users, 'subject_user');
+
+    const rows = await this.db
+      .select({
+        id: announcements.id,
+        kind: announcements.kind,
+        title: announcements.title,
+        body: announcements.body,
+        image: announcements.image,
+        publishedAt: announcements.publishedAt,
+        celebratedOn: announcements.celebratedOn,
+        category: announcementCategories.name,
+        categoryId: announcements.categoryId,
+        createdBy:
+          sql<string>`CONCAT(${users.firstName}, ' ', ${users.lastName})`.as(
+            'createdBy',
+          ),
+        createdById: announcements.createdBy,
+        role: companyRoles.name,
+        avatarUrl: users.avatar,
+        companyName: companies.name,
+        companyLogo: companies.logo_url,
+        subjectId: subject.id,
+        subjectFirstName: subject.firstName,
+        subjectLastName: subject.lastName,
+        subjectStartDate: subject.employmentStartDate,
+        subjectAvatar: subjectUser.avatar,
+        subjectJobTitle: jobRoles.title,
+        subjectDepartment: departments.name,
+        valueId: companyValues.id,
+        valueName: companyValues.name,
+      })
+      .from(announcements)
+      .innerJoin(users, eq(announcements.createdBy, users.id))
+      .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
+      .innerJoin(companies, eq(companies.id, announcements.companyId))
+      .leftJoin(
+        announcementCategories,
+        eq(announcements.categoryId, announcementCategories.id),
+      )
+      .leftJoin(subject, eq(subject.id, announcements.subjectEmployeeId))
+      .leftJoin(subjectUser, eq(subjectUser.id, subject.userId))
+      .leftJoin(jobRoles, eq(jobRoles.id, subject.jobRoleId))
+      .leftJoin(departments, eq(departments.id, subject.departmentId))
+      .leftJoin(companyValues, eq(companyValues.id, announcements.valueId))
+      .where(and(eq(announcements.companyId, companyId), where))
+      .orderBy(desc(announcements.publishedAt), desc(announcements.id))
+      .limit(page.limit)
+      .offset(page.offset)
+      .execute();
+
+    const ids = rows.map((row) => row.id);
+    if (!ids.length) return [];
+
+    const [reactionCount, commentCount] = await Promise.all([
+      this.db
+        .select({
+          announcementId: announcementReactions.announcementId,
+          reactionType: announcementReactions.reactionType,
+          count: sql<number>`COUNT(*)`.as('count'),
+        })
+        .from(announcementReactions)
+        .where(inArray(announcementReactions.announcementId, ids))
+        .groupBy(
+          announcementReactions.announcementId,
+          announcementReactions.reactionType,
+        )
+        .execute(),
+      this.db
+        .select({
+          announcementId: announcementComments.announcementId,
+          count: sql<number>`COUNT(*)`.as('count'),
+        })
+        .from(announcementComments)
+        .where(inArray(announcementComments.announcementId, ids))
+        .groupBy(announcementComments.announcementId)
+        .execute(),
+    ]);
+
+    const reactionMap = new Map<string, Record<string, number>>();
+    for (const r of reactionCount) {
+      if (!reactionMap.has(r.announcementId)) {
+        reactionMap.set(r.announcementId, {});
+      }
+      reactionMap.get(r.announcementId)![r.reactionType] = r.count;
+    }
+    const commentCountMap = new Map<string, number>();
+    for (const c of commentCount)
+      commentCountMap.set(c.announcementId, c.count);
+
+    return rows.map((a) => {
+      const byCompany = isCelebration(a.kind);
+      return {
+        id: a.id,
+        kind: a.kind,
+        category: a.category,
+        categoryId: a.categoryId,
+        title: a.title,
+        body: a.body,
+        image: a.image || null,
+        reactionCounts: reactionMap.get(a.id) || {},
+        commentCount: commentCountMap.get(a.id) || 0,
+        publishedAt: a.publishedAt,
+        createdBy: byCompany ? a.companyName : a.createdBy,
+        createdById: byCompany ? null : a.createdById,
+        role: byCompany ? null : a.role,
+        avatarUrl: byCompany ? a.companyLogo || null : a.avatarUrl,
+        subject: a.subjectId
+          ? {
+              employeeId: a.subjectId,
+              name: `${a.subjectFirstName} ${a.subjectLastName}`,
+              avatarUrl: a.subjectAvatar ?? null,
+              jobTitle: a.subjectJobTitle ?? null,
+              department: a.subjectDepartment ?? null,
+            }
+          : null,
+        value: a.valueId ? { id: a.valueId, name: a.valueName! } : null,
+        // How many years a work anniversary marks.
+        years:
+          a.kind === 'anniversary' && a.celebratedOn && a.subjectStartDate
+            ? Number(a.celebratedOn.slice(0, 4)) -
+              Number(a.subjectStartDate.slice(0, 4))
+            : null,
+      };
+    });
+  }
+
+  /**
+   * The feed, newest first, a page at a time (20 by default), with only the
+   * posts this reader is meant to see. `kinds` narrows it, for filters.
+   */
+  async findAll(
+    user: User,
+    page: { limit?: number; offset?: number; kinds?: AnnouncementKind[] } = {},
   ) {
     const limit = Math.min(
       Math.max(Math.trunc(Number(page.limit)) || 20, 1),
       50,
     );
     const offset = Math.max(Math.trunc(Number(page.offset)) || 0, 0);
+    const audience = await this.audienceOf(user);
+    const kinds = page.kinds?.length ? page.kinds : undefined;
 
     return this.cache.getOrSetVersioned(
-      companyId,
-      ['announcements', 'feed', `limit:${limit}`, `offset:${offset}`],
-      async () => {
-        const allAnnouncements = await this.db
-          .select({
-            id: announcements.id,
-            title: announcements.title,
-            body: announcements.body,
-            image: announcements.image,
-            publishedAt: announcements.publishedAt,
-            category: announcementCategories.name,
-            categoryId: announcements.categoryId,
-            createdBy:
-              sql<string>`CONCAT(${users.firstName}, ' ', ${users.lastName})`.as(
-                'createdBy',
-              ),
-            role: companyRoles.name,
-            avatarUrl: users.avatar,
-          })
-          .from(announcements)
-          .innerJoin(users, eq(announcements.createdBy, users.id))
-          .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
-          .leftJoin(
-            announcementCategories,
-            eq(announcements.categoryId, announcementCategories.id),
-          )
-          .where(eq(announcements.companyId, companyId))
-          .orderBy(desc(announcements.publishedAt), desc(announcements.id))
-          .limit(limit)
-          .offset(offset)
-          .execute();
-
-        const announcementIds = allAnnouncements.map((a) => a.id);
-        if (announcementIds.length === 0) return [];
-
-        const reactionCount = await this.db
-          .select({
-            announcementId: announcementReactions.announcementId,
-            reactionType: announcementReactions.reactionType,
-            count: sql<number>`COUNT(*)`.as('count'),
-          })
-          .from(announcementReactions)
-          .where(inArray(announcementReactions.announcementId, announcementIds))
-          .groupBy(
-            announcementReactions.announcementId,
-            announcementReactions.reactionType,
-          )
-          .execute();
-
-        const reactionMap = new Map<string, Record<string, number>>();
-        reactionCount.forEach((r) => {
-          if (!reactionMap.has(r.announcementId)) {
-            reactionMap.set(r.announcementId, {});
-          }
-          reactionMap.get(r.announcementId)![r.reactionType] = r.count;
-        });
-
-        const commentCount = await this.db
-          .select({
-            announcementId: announcementComments.announcementId,
-            count: sql<number>`COUNT(*)`.as('count'),
-          })
-          .from(announcementComments)
-          .where(inArray(announcementComments.announcementId, announcementIds))
-          .groupBy(announcementComments.announcementId)
-          .execute();
-
-        const commentCountMap = new Map<string, number>();
-        commentCount.forEach((c) =>
-          commentCountMap.set(c.announcementId, c.count),
-        );
-
-        return allAnnouncements.map((a) => ({
-          id: a.id,
-          category: a.category,
-          categoryId: a.categoryId,
-          title: a.title,
-          body: a.body,
-          image: a.image || null,
-          reactionCounts: reactionMap.get(a.id) || {},
-          commentCount: commentCountMap.get(a.id) || 0,
-          publishedAt: a.publishedAt,
-          createdBy: a.createdBy,
-          role: a.role,
-          avatarUrl: a.avatarUrl,
-        }));
-      },
-      { tags: this.tags(companyId) },
+      user.companyId,
+      [
+        'announcements',
+        'feed-v2',
+        this.audienceKey(audience),
+        `kinds:${kinds?.join(',') ?? 'all'}`,
+        `limit:${limit}`,
+        `offset:${offset}`,
+      ],
+      () =>
+        this.feedItems(
+          user.companyId,
+          and(
+            this.audienceWhere(audience),
+            kinds ? inArray(announcements.kind, kinds) : undefined,
+          ),
+          { limit, offset },
+        ),
+      { tags: this.tags(user.companyId) },
     );
   }
 
-  async findAllLimitTwo(companyId: string) {
-    return this.cache.getOrSetVersioned(
-      companyId,
-      ['announcements', 'feed', 'limit:2'],
-      async () => {
-        const allAnnouncements = await this.db
-          .select({
-            id: announcements.id,
-            title: announcements.title,
-            body: announcements.body,
-            publishedAt: announcements.publishedAt,
-            category: announcementCategories.name,
-            categoryId: announcements.categoryId,
-            createdBy:
-              sql<string>`CONCAT(${users.firstName}, ' ', ${users.lastName})`.as(
-                'createdBy',
-              ),
-            role: companyRoles.name,
-            avatarUrl: users.avatar,
-          })
-          .from(announcements)
-          .innerJoin(users, eq(announcements.createdBy, users.id))
-          .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
-          .leftJoin(
-            announcementCategories,
-            eq(announcements.categoryId, announcementCategories.id),
-          )
-          .where(eq(announcements.companyId, companyId))
-          .orderBy(desc(announcements.publishedAt))
-          .limit(2)
-          .execute();
-
-        const announcementIds = allAnnouncements.map((a) => a.id);
-        if (announcementIds.length === 0) return [];
-
-        const reactionCount = await this.db
-          .select({
-            announcementId: announcementReactions.announcementId,
-            reactionType: announcementReactions.reactionType,
-            count: sql<number>`COUNT(*)`.as('count'),
-          })
-          .from(announcementReactions)
-          .where(inArray(announcementReactions.announcementId, announcementIds))
-          .groupBy(
-            announcementReactions.announcementId,
-            announcementReactions.reactionType,
-          )
-          .execute();
-
-        const reactionMap = new Map<string, Record<string, number>>();
-        reactionCount.forEach((r) => {
-          if (!reactionMap.has(r.announcementId)) {
-            reactionMap.set(r.announcementId, {});
-          }
-          reactionMap.get(r.announcementId)![r.reactionType] = r.count;
-        });
-
-        const commentCount = await this.db
-          .select({
-            announcementId: announcementComments.announcementId,
-            count: sql<number>`COUNT(*)`.as('count'),
-          })
-          .from(announcementComments)
-          .where(inArray(announcementComments.announcementId, announcementIds))
-          .groupBy(announcementComments.announcementId)
-          .execute();
-
-        const commentCountMap = new Map<string, number>();
-        commentCount.forEach((c) =>
-          commentCountMap.set(c.announcementId, c.count),
-        );
-
-        return allAnnouncements.map((a) => ({
-          id: a.id,
-          title: a.title,
-          reactionCounts: reactionMap.get(a.id) || {},
-          commentCount: commentCountMap.get(a.id) || 0,
-          publishedAt: a.publishedAt,
-          createdBy: a.createdBy,
-          avatarUrl: a.avatarUrl,
-        }));
-      },
-      { tags: this.tags(companyId) },
-    );
+  /** The two newest posts this reader may see, for Home. */
+  async findAllLimitTwo(user: User) {
+    return this.findAll(user, { limit: 2 });
   }
 
   async findOne(id: string, user: User) {
     const userId = user.id;
+    const audience = await this.audienceOf(user);
     // User-specific; do not cache the entire object by default.
     const [announcement, likeCount, likedByCurrentUser, comments] =
       await Promise.all([
@@ -591,7 +750,8 @@ export class AnnouncementService {
           )
           .execute()
           .then(([res]) => {
-            if (!res)
+            // A post for another department or office reads as missing.
+            if (!res || !this.canSee(audience, res))
               throw new BadRequestException(
                 `Announcement with id ${id} not found`,
               );
@@ -602,11 +762,30 @@ export class AnnouncementService {
         this.commentService.getComments(id, userId),
       ]);
 
+    // Who it's about and the value it names, shaped as in the feed.
+    const [item] = await this.feedItems(
+      user.companyId,
+      eq(announcements.id, id),
+      { limit: 1, offset: 0 },
+    );
+
     return {
       announcement,
       likeCount,
       likedByCurrentUser,
       comments,
+      kind: announcement.kind,
+      subject: item?.subject ?? null,
+      value: item?.value ?? null,
+      years: item?.years ?? null,
+      author: item
+        ? {
+            name: item.createdBy,
+            avatarUrl: item.avatarUrl,
+            role: item.role,
+            userId: item.createdById,
+          }
+        : null,
     };
   }
 
@@ -691,6 +870,14 @@ export class AnnouncementService {
       }
 
       await tx.delete(announcements).where(eq(announcements.id, id)).execute();
+
+      // A shoutout's praise goes with it, out of the person's feedback too.
+      if (announcement.feedbackId) {
+        await tx
+          .delete(performanceFeedback)
+          .where(eq(performanceFeedback.id, announcement.feedbackId))
+          .execute();
+      }
 
       await this.auditService.logAction({
         action: 'delete',

@@ -302,6 +302,13 @@
       "when": 1796077683013,
       "tag": "0042_salescenta_all_stores",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797781216744,
+      "tag": "0043_feed_and_shoutouts",
+      "breakpoints": true
     }
   ]
 }

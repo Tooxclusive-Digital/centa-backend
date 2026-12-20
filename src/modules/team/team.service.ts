@@ -173,6 +173,7 @@ export class TeamService {
         jobRole: jobRoles.title,
         department: departments.name,
         dateOfBirth: employeeProfiles.dateOfBirth,
+        hideBirthday: employeeProfiles.hideBirthday,
       })
       .from(employees)
       .leftJoin(users, eq(users.id, employees.userId))
@@ -515,6 +516,7 @@ export class TeamService {
       probationEndDate: string | null;
       confirmed: boolean | null;
       dateOfBirth: string | null;
+      hideBirthday?: boolean | null;
     },
   >(
     people: T[],
@@ -550,7 +552,11 @@ export class TeamService {
         }
       }
 
-      if (person.dateOfBirth && DAY.test(person.dateOfBirth)) {
+      if (
+        person.dateOfBirth &&
+        !person.hideBirthday &&
+        DAY.test(person.dateOfBirth)
+      ) {
         const date = nextOccurrence(person.dateOfBirth, today);
         if (date <= until) {
           out.push({

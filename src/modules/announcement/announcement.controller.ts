@@ -10,7 +10,7 @@ import {
   SetMetadata,
   Query,
 } from '@nestjs/common';
-import { AnnouncementService } from './announcement.service';
+import { AnnouncementService, parseKinds } from './announcement.service';
 import { CreateAnnouncementDto } from './dto/create-announcement.dto';
 import { UpdateAnnouncementDto } from './dto/update-announcement.dto';
 import { CommentService } from './comment.service';
@@ -51,10 +51,13 @@ export class AnnouncementController extends BaseController {
     @CurrentUser() user: User,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
+    // Narrows the feed: e.g. "shoutout", or "birthday,anniversary,welcome".
+    @Query('kind') kind?: string,
   ) {
-    return this.announcementService.findAll(user.companyId, {
+    return this.announcementService.findAll(user, {
       limit: limit ? Number(limit) : undefined,
       offset: offset ? Number(offset) : undefined,
+      kinds: parseKinds(kind),
     });
   }
 
@@ -62,7 +65,7 @@ export class AnnouncementController extends BaseController {
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', [Permission.AnnouncementsRead])
   findAllLimitTwo(@CurrentUser() user: User) {
-    return this.announcementService.findAllLimitTwo(user.companyId);
+    return this.announcementService.findAllLimitTwo(user);
   }
 
   @Get('category')
@@ -113,6 +116,14 @@ export class AnnouncementController extends BaseController {
     @CurrentUser() user: User,
   ) {
     return this.commentService.createComment(createCommentDto, id, user);
+  }
+
+  /** Your own comment; people who manage announcements can remove any. */
+  @Delete('comment/:id')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', [Permission.AnnouncementsComment])
+  deleteComment(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.commentService.deleteComment(id, user);
   }
 
   @Post('comment/:id/reaction')

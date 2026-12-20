@@ -79,6 +79,7 @@ export class PusherService {
       team: `${baseUrl}/team`,
       one_on_one: `${baseUrl}/performance/one-on-ones`,
       feedback: `${baseUrl}/performance/feedback`,
+      shoutout: `${baseUrl}/announcement`,
     };
 
     const url = urlMap[type] ?? `${baseUrl}/notifications`;

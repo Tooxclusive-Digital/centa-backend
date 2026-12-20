@@ -190,14 +190,16 @@ export class CommentService {
       throw new BadRequestException('Comment not found');
     }
 
-    // Ensure the comment belongs to the user
+    // Your own comment, unless you manage announcements (to remove
+    // anything unkind from a post).
+    const moderates = !!user.permissions?.includes('announcements.manage');
     const [comment] = await this.db
       .select()
       .from(announcementComments)
       .where(
         and(
           eq(announcementComments.id, commentId),
-          eq(announcementComments.createdBy, user.id),
+          moderates ? undefined : eq(announcementComments.createdBy, user.id),
         ),
       )
       .execute();

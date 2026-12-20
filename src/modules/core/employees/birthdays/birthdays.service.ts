@@ -107,6 +107,8 @@ export class BirthdaysService {
               // birth year in the present, which would otherwise announce a
               // "birthday" for someone born this year.
               sql`${employeeProfiles.dateOfBirth} < CURRENT_DATE`,
+              // They asked to keep their birthday to themselves.
+              eq(employeeProfiles.hideBirthday, false),
               sql`(${nextOccurrence} - CURRENT_DATE)::int <= ${windowDays}`,
             ),
           )

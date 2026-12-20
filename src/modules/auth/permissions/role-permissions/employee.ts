@@ -5,6 +5,7 @@ export const EmployeeRolePermissions = [
   'announcements.react',
   'announcements.category.read',
   'announcements.comment',
+  'announcements.shoutout',
 
   // Benefits
   'benefits.read',

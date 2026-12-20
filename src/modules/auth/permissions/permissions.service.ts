@@ -439,9 +439,10 @@ export class PermissionsService implements OnApplicationBootstrap {
 
     const keys = await this.cache.getOrSetVersioned(
       companyId,
-      // v5: ignore lists cached before sql/grant-integrations-permissions.sql
-      // (the grant scripts write rows directly, so the cache can't know).
-      ['role', roleId, 'permission-keys-v5'],
+      // v6: ignore lists cached before sql/grant-shoutouts.sql (the grant
+      // scripts write rows directly, so the cache can't know). Bump this
+      // with every new grant script.
+      ['role', roleId, 'permission-keys-v6'],
       async () => {
         const rows = await this.db
           .select({ permissionKey: permissions.key })

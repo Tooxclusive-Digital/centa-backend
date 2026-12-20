@@ -8,6 +8,7 @@ export const ManagerPermissions = [
   'announcements.category.read',
   'announcements.comment',
   'announcements.react',
+  'announcements.shoutout',
   'announcements.manage',
 
   // Attendance

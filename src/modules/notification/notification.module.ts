@@ -25,7 +25,6 @@ import { NotificationPlannerCron } from './cron/notification-planner.cron';
 import { ResendProvider } from './resend.provider';
 import { OfferEmailService } from './services/offer-email.service';
 import { SupportAccessEmailService } from './services/support-access-email.service';
-import { BirthdayCron } from './cron/birthday.cron';
 import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays.service';
 
 @Module({
@@ -60,7 +59,6 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
     OfferEmailService,
     CandidateEmailService,
     BirthdaysService,
-    BirthdayCron,
     NotificationDeliveryService,
     NotificationEngineService,
   ],

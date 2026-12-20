@@ -74,6 +74,7 @@ export enum Permission {
   AnnouncementsManage = 'announcements.manage',
   AnnouncementsReact = 'announcements.react',
   AnnouncementsRead = 'announcements.read',
+  AnnouncementsShoutout = 'announcements.shoutout',
 
   // Assets
   AssetsManage = 'assets.manage',

@@ -4,4 +4,6 @@ export const AnnouncementPermissions = [
   'announcements.react',
   'announcements.category.read',
   'announcements.manage',
+  // Thanking a colleague in the feed.
+  'announcements.shoutout',
 ];

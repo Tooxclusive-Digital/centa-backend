@@ -109,7 +109,7 @@ export class NotificationDeliveryService {
           await this.announcementNotification.sendNewAnnouncement(payload);
           break;
 
-        // Birthdays are posted as announcements (see BirthdayCron) so people
+        // Birthdays are posted as announcements (see CelebrationsService) so people
         // can react and comment, rather than emailed.
 
         default:

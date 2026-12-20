@@ -129,12 +129,23 @@ export class AwsService {
     }
   }
 
-  async getSignedUrl(key: string): Promise<string> {
+  /**
+   * A link to a private file, valid for five minutes unless asked otherwise.
+   * `disposition` sets how a browser treats it, such as
+   * `attachment; filename="notes.pdf"` to download it under that name.
+   */
+  async getSignedUrl(
+    key: string,
+    options: { expiresIn?: number; disposition?: string } = {},
+  ): Promise<string> {
     const command = new GetObjectCommand({
       Bucket: this.configService.get('AWS_BUCKET_NAME'),
       Key: key,
+      ResponseContentDisposition: options.disposition,
     });
 
-    return getSignedUrl(this.s3Client, command, { expiresIn: 300 }); // Link valid for 5 minutes
+    return getSignedUrl(this.s3Client, command, {
+      expiresIn: options.expiresIn ?? 300,
+    });
   }
 }

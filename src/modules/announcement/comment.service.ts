@@ -117,6 +117,7 @@ export class CommentService {
                 'createdBy',
               ),
             avatarUrl: users.avatar,
+            authorId: announcementComments.createdBy,
           })
           .from(announcementComments)
           .innerJoin(users, eq(announcementComments.createdBy, users.id))
@@ -172,8 +173,10 @@ export class CommentService {
           reactionCountMap.set(rc.commentId, arr);
         }
 
-        return comments.map((c) => ({
+        return comments.map(({ authorId, ...c }) => ({
           ...c,
+          // The list is cached per reader, so this can say whose it is.
+          mine: authorId === userId,
           reactions: reactionCountMap.get(c.id) || [],
           userReactions: userReactionMap.get(c.id) || [],
         }));
@@ -190,14 +193,16 @@ export class CommentService {
       throw new BadRequestException('Comment not found');
     }
 
-    // Ensure the comment belongs to the user
+    // Your own comment, unless you manage announcements (to remove
+    // anything unkind from a post).
+    const moderates = !!user.permissions?.includes('announcements.manage');
     const [comment] = await this.db
       .select()
       .from(announcementComments)
       .where(
         and(
           eq(announcementComments.id, commentId),
-          eq(announcementComments.createdBy, user.id),
+          moderates ? undefined : eq(announcementComments.createdBy, user.id),
         ),
       )
       .execute();

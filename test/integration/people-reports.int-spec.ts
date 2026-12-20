@@ -12,7 +12,8 @@ import { startApp, type Harness } from './harness';
  * In the demo company Zainab runs Finance (Kemi, Bola); Chidi manages Sani
  * and Musa in Logistics; Ifeoma is the HR manager and Funke the recruiter.
  * Everyone starts on 1 January 2020, except Amara, who joined 20 days ago.
- * Tunde resigned 10 days ago (offboarding: Resigned, "Better offer") and
+ * Tunde resigned 10 days ago (offboarding: "Resigned for a new job",
+ * "Better offer") and
  * Musa was let go 40 days ago, with no offboarding on file.
  */
 describe('people and culture reports', () => {
@@ -98,8 +99,10 @@ describe('people and culture reports', () => {
       `update employees set employment_status = 'terminated', employment_end_date = $2 where id = $1`,
       [ids['musa.danjuma'], `${addDays(today, -40)}T00:00:00Z`],
     );
+    // A company's own type, named apart from the shared "Resigned": the
+    // seeder skips a shared type whose name is taken anywhere.
     const [type] = await h.sql<{ id: string }>(
-      `insert into termination_types (name, company_id) values ('Resigned', $1) returning id`,
+      `insert into termination_types (name, company_id) values ('Resigned for a new job', $1) returning id`,
       [companyId],
     );
     const [reason] = await h.sql<{ id: string }>(

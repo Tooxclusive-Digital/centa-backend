@@ -9,6 +9,7 @@ import {
   Post,
   SetMetadata,
   UseGuards,
+  Query,
 } from '@nestjs/common';
 
 import { BaseController } from 'src/common/interceptor/base.controller';
@@ -18,8 +19,10 @@ import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { Permission } from 'src/modules/auth/permissions/permission-keys';
 
 import { CompanyValuesService } from './company-values.service';
+import { CultureReportService } from './culture-report.service';
 import {
   CreateCompanyValueDto,
+  CultureReportQueryDto,
   GiveShoutoutDto,
   UpdateCompanyValueDto,
   UpdateFeedSettingsDto,
@@ -45,6 +48,7 @@ export class FeedController extends BaseController {
     private readonly settings: FeedSettingsService,
     private readonly values: CompanyValuesService,
     private readonly shoutouts: ShoutoutsService,
+    private readonly culture: CultureReportService,
   ) {
     super();
   }
@@ -147,5 +151,16 @@ export class FeedController extends BaseController {
     @CurrentUser() user: User,
   ) {
     return this.shoutouts.receivedBy(employeeId, user);
+  }
+
+  /** Shoutouts by value and by team, for whoever runs the feed. */
+  @Get('reports/shoutouts')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', RUNS_THE_FEED)
+  shoutoutsReport(
+    @CurrentUser() user: User,
+    @Query() q: CultureReportQueryDto,
+  ) {
+    return this.culture.shoutouts(user.companyId, q);
   }
 }

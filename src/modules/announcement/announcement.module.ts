@@ -9,6 +9,7 @@ import { FeedbackModule } from '../performance/feedback/feedback.module';
 import { FeedController } from './feed/feed.controller';
 import { FeedSettingsService } from './feed/feed-settings.service';
 import { CompanyValuesService } from './feed/company-values.service';
+import { CultureReportService } from './feed/culture-report.service';
 import { ShoutoutsService } from './feed/shoutouts.service';
 import { CelebrationsService } from './feed/celebrations.service';
 
@@ -29,6 +30,7 @@ import { CelebrationsService } from './feed/celebrations.service';
     FeedSettingsService,
     CompanyValuesService,
     ShoutoutsService,
+    CultureReportService,
     // Posts each day's birthdays, work anniversaries and welcomes.
     CelebrationsService,
   ],

@@ -27,6 +27,18 @@ export class PusherService {
     await this.pusher.trigger(channel, event, data);
   }
 
+  /** One event to many channels; Pusher takes up to 100 per call. */
+  async triggerMany(channels: string[], event: string, data: unknown) {
+    for (let i = 0; i < channels.length; i += 100) {
+      await this.pusher.trigger(channels.slice(i, i + 100), event, data);
+    }
+  }
+
+  /** Signs a private-channel subscription the caller has been allowed. */
+  authorizeChannel(socketId: string, channel: string) {
+    return this.pusher.authorizeChannel(socketId, channel);
+  }
+
   // Create & broadcast a new notification
   async createNotification(company_id: string, message: string, type: string) {
     // Get base dashboard URL from config
@@ -36,6 +48,7 @@ export class PusherService {
       loan: `${baseUrl}/loans`, // salary advance
       expense: `${baseUrl}/expenses`, // expenses
       asset: `${baseUrl}/assets/requests`,
+      chat_report: `${baseUrl}/culture/reported-messages`,
     };
 
     const url = urlMap[type] ?? `${baseUrl}/notifications`;

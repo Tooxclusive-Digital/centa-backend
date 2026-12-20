@@ -12,14 +12,16 @@ import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
 
+import { ChatAttachmentsService } from './chat-attachments.service';
 import { ChatPeopleService, FORMER_COLLEAGUE } from './chat-people.service';
 import { ChatService } from './chat.service';
 import { chatMessageReports } from './schema/chat.schema';
 
 /**
  * Reporting a message to HR. The report keeps a copy of the message: that
- * copy, who sent it and who reported it is all HR sees. Not the chat, not
- * the messages around it, not even which chat it was in.
+ * copy (with any files it carried), who sent it and who reported it is all
+ * HR sees. Not the chat, not the messages around it, not even which chat it
+ * was in.
  */
 @Injectable()
 export class ChatReportsService {
@@ -30,6 +32,7 @@ export class ChatReportsService {
     private readonly chat: ChatService,
     private readonly people: ChatPeopleService,
     private readonly pusher: PusherService,
+    private readonly attachments: ChatAttachmentsService,
   ) {}
 
   async report(user: User, messageId: string, reason?: string) {
@@ -91,6 +94,10 @@ export class ChatReportsService {
       ),
     );
     const profiles = await this.people.profiles(user.companyId, ids);
+    // The reported message's own files, and no others.
+    const files = await this.attachments.forReports(
+      rows.map((r) => r.messageId),
+    );
     const who = (id: string | null) => {
       const p = id ? profiles.get(id) : undefined;
       const base = p ?? { userId: id ?? '', ...FORMER_COLLEAGUE };
@@ -107,6 +114,7 @@ export class ChatReportsService {
     return rows.map((r) => ({
       id: r.id,
       body: r.body,
+      attachments: files.get(r.messageId) ?? [],
       reason: r.reason,
       status: r.status,
       messageSentAt: r.messageSentAt,

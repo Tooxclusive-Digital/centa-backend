@@ -24,6 +24,10 @@ import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 
 import {
+  ChatAttachmentsService,
+  type ChatAttachment,
+} from './chat-attachments.service';
+import {
   ChatPeopleService,
   FORMER_COLLEAGUE,
   type ChatProfile,
@@ -35,10 +39,12 @@ import {
   CreateGroupChatDto,
   MAX_GROUP_MEMBERS,
   SendChatMessageDto,
+  UploadChatAttachmentDto,
 } from './dto/chat.dto';
 import {
   chatConversations,
   chatMembers,
+  chatMessageReports,
   chatMessages,
 } from './schema/chat.schema';
 
@@ -57,9 +63,14 @@ export type ChatMessage = {
   createdAt: Date;
   editedAt: Date | null;
   deletedAt: Date | null;
+  /** Photos and documents, with links good for an hour. */
+  attachments: ChatAttachment[];
 };
 
-export const toMessage = (m: MessageRow): ChatMessage => ({
+export const toMessage = (
+  m: MessageRow,
+  attachments: ChatAttachment[] = [],
+): ChatMessage => ({
   id: m.id,
   conversationId: m.conversationId,
   senderId: m.senderId,
@@ -69,7 +80,19 @@ export const toMessage = (m: MessageRow): ChatMessage => ({
   createdAt: m.createdAt,
   editedAt: m.editedAt,
   deletedAt: m.deletedAt,
+  attachments: m.deletedAt ? [] : attachments,
 });
+
+/** A push or preview line for a message with files and no text. */
+export function describeFiles(files: { kind: string; fileName: string }[]) {
+  const photos = files.filter((f) => f.kind === 'image').length;
+  if (photos === files.length) {
+    return photos === 1 ? 'Sent a photo' : `Sent ${photos} photos`;
+  }
+  return files.length === 1
+    ? `Sent ${files[0].fileName}`
+    : `Sent ${files.length} files`;
+}
 
 const person = (p: ChatProfile) => ({
   userId: p.userId,
@@ -86,9 +109,13 @@ export function listNames(names: string[]) {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
+/** Text without surrounding space or Windows line ends. */
+const tidy = (text: string | undefined) =>
+  (text ?? '').replace(/\r\n/g, '\n').trim();
+
 /** A message's or name's text: no surrounding space, never blank. */
 function clean(text: string, blank: string) {
-  const value = text.replace(/\r\n/g, '\n').trim();
+  const value = tidy(text);
   if (!value) throw new BadRequestException(blank);
   return value;
 }
@@ -105,6 +132,7 @@ export class ChatService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly people: ChatPeopleService,
     private readonly realtime: ChatRealtimeService,
+    private readonly attachments: ChatAttachmentsService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -515,12 +543,13 @@ export class ChatService {
       .limit(limit + 1);
 
     const page = rows.slice(0, limit).reverse();
+    const files = await this.attachments.forMessages(page);
     const profiles = await this.people.profiles(
       user.companyId,
       page.map((r) => r.senderId).filter((id): id is string => Boolean(id)),
     );
     return {
-      messages: page.map(toMessage),
+      messages: page.map((r) => toMessage(r, files.get(r.id))),
       hasMore: rows.length > limit,
       people: Object.fromEntries(
         [...profiles.values()].map((p) => [p.userId, person(p)]),
@@ -531,19 +560,21 @@ export class ChatService {
   async send(user: User, conversationId: string, dto: SendChatMessageDto) {
     await this.people.assertCanChat(user);
     const { c } = await this.membership(user, conversationId);
-    const body = clean(dto.body, 'Write a message first.');
-    const current = await this.currentMembers(c.id);
 
-    if (c.kind === 'direct') {
-      const otherId = current.find((m) => m.userId !== user.id)?.userId;
-      const allowed = otherId
-        ? await this.people.messageable(user.companyId, [otherId])
-        : new Set<string>();
-      if (!otherId || !allowed.has(otherId)) {
-        throw new ForbiddenException(
-          'This person no longer works here, so they can’t get messages.',
-        );
-      }
+    // Sent before: the device retried. Nothing new to tell anyone.
+    const earlier = await this.earlierSend(user, c.id, dto.clientId);
+    if (earlier) return earlier;
+
+    const current = await this.currentMembers(c.id);
+    await this.assertCanSend(user, c, current);
+    const files = await this.attachments.unsent(
+      user,
+      c.id,
+      dto.attachmentIds ?? [],
+    );
+    const body = tidy(dto.body);
+    if (!body && !files.length) {
+      throw new BadRequestException('Write a message first.');
     }
 
     const now = new Date();
@@ -561,21 +592,19 @@ export class ChatService {
       .onConflictDoNothing()
       .returning();
 
-    // Sent before: the device retried. Nothing new to tell anyone.
+    // The same send, twice at once: the other one won.
     if (!created) {
-      const [earlier] = await this.db
-        .select()
-        .from(chatMessages)
-        .where(
-          and(
-            eq(chatMessages.conversationId, c.id),
-            eq(chatMessages.senderId, user.id),
-            eq(chatMessages.clientId, dto.clientId ?? ''),
-          ),
-        );
-      if (!earlier) throw new BadRequestException('The message wasn’t sent.');
-      return toMessage(earlier);
+      const winner = await this.earlierSend(user, c.id, dto.clientId);
+      if (!winner) throw new BadRequestException('The message wasn’t sent.');
+      return winner;
     }
+    await this.attachments.attach(
+      files.map((f) => f.id),
+      created.id,
+    );
+    const attached = await Promise.all(
+      files.map((f) => this.attachments.describe(f)),
+    );
 
     await this.db
       .update(chatConversations)
@@ -591,11 +620,12 @@ export class ChatService {
         ),
       );
 
-    const message = toMessage(created);
+    const message = toMessage(created, attached);
     const profiles = await this.people.profiles(
       user.companyId,
       current.map((m) => m.userId).concat(user.id),
     );
+    const line = body || describeFiles(attached);
     const me = profiles.get(user.id) ?? {
       userId: user.id,
       ...FORMER_COLLEAGUE,
@@ -615,12 +645,12 @@ export class ChatService {
       .map((m) => profiles.get(m.userId)?.employeeId)
       .filter((id): id is string => Boolean(id));
     if (c.kind === 'direct') {
-      this.realtime.notify(phones, me.name, body, c.id);
+      this.realtime.notify(phones, me.name, line, c.id);
     } else {
       this.realtime.notify(
         phones,
         c.name ?? 'Group chat',
-        `${me.firstName}: ${body}`,
+        `${me.firstName}: ${line}`,
         c.id,
       );
     }
@@ -630,14 +660,19 @@ export class ChatService {
   async edit(user: User, messageId: string, rawBody: string) {
     await this.people.assertCanChat(user);
     const message = await this.ownMessage(user, messageId);
-    const body = clean(rawBody, 'Write a message first.');
+    const files = await this.attachments.forMessages([message]);
+    const body = tidy(rawBody);
+    // A message with files can lose its text, not everything.
+    if (!body && !files.get(message.id)?.length) {
+      throw new BadRequestException('Write a message first.');
+    }
     const [updated] = await this.db
       .update(chatMessages)
       .set({ body, editedAt: new Date() })
       .where(eq(chatMessages.id, message.id))
       .returning();
-    await this.announceChange(updated);
-    return toMessage(updated);
+    await this.announceChange(updated, files.get(updated.id));
+    return toMessage(updated, files.get(updated.id));
   }
 
   async remove(user: User, messageId: string) {
@@ -648,8 +683,47 @@ export class ChatService {
       .set({ body: '', deletedAt: new Date() })
       .where(eq(chatMessages.id, message.id))
       .returning();
+    const [reported] = await this.db
+      .select({ id: chatMessageReports.id })
+      .from(chatMessageReports)
+      .where(eq(chatMessageReports.messageId, message.id))
+      .limit(1);
+    await this.attachments.discard(message.id, Boolean(reported));
     await this.announceChange(updated);
     return toMessage(updated);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Files
+  // ---------------------------------------------------------------------------
+
+  /** Uploads a photo or document to send in this chat. */
+  async uploadAttachment(
+    user: User,
+    conversationId: string,
+    dto: UploadChatAttachmentDto,
+  ) {
+    await this.people.assertCanChat(user);
+    const { c } = await this.membership(user, conversationId);
+    await this.assertCanSend(user, c, await this.currentMembers(c.id));
+    return this.attachments.upload(user, c.id, dto.file, dto.fileName);
+  }
+
+  /** A fresh link to a file in a message you can see, or one you're sending. */
+  async attachmentLink(user: User, attachmentId: string) {
+    await this.people.assertCanChat(user);
+    const row = await this.attachments.find(user.companyId, attachmentId);
+    if (!row) throw new NotFoundException('File not found.');
+    if (row.messageId) {
+      const message = await this.visibleMessage(user, row.messageId);
+      if (message.deletedAt) throw new NotFoundException('File not found.');
+    } else {
+      if (row.uploadedBy !== user.id) {
+        throw new NotFoundException('File not found.');
+      }
+      await this.membership(user, row.conversationId);
+    }
+    return this.attachments.describe(row);
   }
 
   /** A message you can see: you're in its chat and it's from after you joined. */
@@ -697,6 +771,42 @@ export class ChatService {
     return row;
   }
 
+  /** Nobody can send to a direct chat with someone who has left. */
+  private async assertCanSend(user: User, c: Conversation, current: Member[]) {
+    if (c.kind !== 'direct') return;
+    const otherId = current.find((m) => m.userId !== user.id)?.userId;
+    const allowed = otherId
+      ? await this.people.messageable(user.companyId, [otherId])
+      : new Set<string>();
+    if (!otherId || !allowed.has(otherId)) {
+      throw new ForbiddenException(
+        'This person no longer works here, so they can’t get messages.',
+      );
+    }
+  }
+
+  /** The message this device already sent with this client id, if any. */
+  private async earlierSend(
+    user: User,
+    conversationId: string,
+    clientId: string | undefined,
+  ) {
+    if (!clientId) return null;
+    const [earlier] = await this.db
+      .select()
+      .from(chatMessages)
+      .where(
+        and(
+          eq(chatMessages.conversationId, conversationId),
+          eq(chatMessages.senderId, user.id),
+          eq(chatMessages.clientId, clientId),
+        ),
+      );
+    if (!earlier) return null;
+    const files = await this.attachments.forMessages([earlier]);
+    return toMessage(earlier, files.get(earlier.id));
+  }
+
   private currentMembers(conversationId: string) {
     return this.db
       .select()
@@ -721,14 +831,17 @@ export class ChatService {
     return message;
   }
 
-  private async announceChange(message: MessageRow) {
+  private async announceChange(
+    message: MessageRow,
+    files: ChatAttachment[] = [],
+  ) {
     const current = await this.currentMembers(message.conversationId);
     this.realtime.emit(
       current.map((m) => m.userId),
       'message-updated',
       {
         conversationId: message.conversationId,
-        message: toMessage(message),
+        message: toMessage(message, files),
       },
     );
   }
@@ -873,6 +986,9 @@ export class ChatService {
     const lastBy = new Map(
       last.map((l) => [l.chat_messages.conversationId, l.chat_messages]),
     );
+    const lastFiles = await this.attachments.forMessages(
+      last.map((l) => l.chat_messages),
+    );
     const unreadBy = new Map(unread.map((u) => [u.conversationId, u.count]));
 
     return rows.map(({ c, m }) => {
@@ -907,7 +1023,7 @@ export class ChatService {
         })),
         lastMessage: lastMessage
           ? {
-              ...toMessage(lastMessage),
+              ...toMessage(lastMessage, lastFiles.get(lastMessage.id)),
               senderName: lastMessage.senderId
                 ? profileOf(lastMessage.senderId).firstName
                 : null,

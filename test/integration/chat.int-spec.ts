@@ -1,5 +1,7 @@
 import * as bcrypt from 'bcryptjs';
 
+import { AwsService } from 'src/common/aws/aws.service';
+
 import { addReferenceData, importDemoEmployees } from './fixtures';
 import { startApp, type Harness } from './harness';
 
@@ -403,6 +405,161 @@ describe('staff chat', () => {
     expect(resolved.data).toMatchObject({ status: 'resolved' });
     expect((await as('hr').get('/reports')).data).toHaveLength(0);
     expect((await as('hr').get('/reports?status=all')).data).toHaveLength(1);
+  });
+
+  describe('photos and documents', () => {
+    const PNG = `data:image/png;base64,${Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3,
+    ]).toString('base64')}`;
+    const PDF = `data:application/pdf;base64,${Buffer.from(
+      '%PDF-1.4 rota',
+    ).toString('base64')}`;
+    const stored: string[] = [];
+    const deleted: string[] = [];
+    let spies: jest.SpyInstance[] = [];
+
+    // Never reach S3 from a test. The link names the key, so a test can see
+    // what a link would give away.
+    beforeAll(() => {
+      spies = [
+        jest
+          .spyOn(AwsService.prototype, 'uploadPrivateFile')
+          .mockImplementation(async (key: string) => {
+            stored.push(key);
+            return key;
+          }),
+        jest
+          .spyOn(AwsService.prototype, 'deleteFile')
+          .mockImplementation(async (key: string) => {
+            deleted.push(key);
+          }),
+        jest
+          .spyOn(AwsService.prototype, 'getSignedUrl')
+          .mockImplementation(
+            async (key: string) => `https://files.example/${key}?signed=1`,
+          ),
+      ];
+    });
+    afterAll(() => spies.forEach((spy) => spy.mockRestore()));
+    beforeEach(() => {
+      stored.length = 0;
+      deleted.length = 0;
+    });
+
+    const upload = (name: string, file: string, fileName: string) =>
+      as(name).post(`/conversations/${direct}/attachments`, {
+        file,
+        fileName,
+      });
+
+    it('sends them to the chat, and only the chat can open them', async () => {
+      const photo = await upload('kemi.adeyemi', PNG, 'Receipt.png');
+      expect(photo.status).toBe(201);
+      expect(photo.data).toMatchObject({
+        kind: 'image',
+        fileName: 'Receipt.png',
+        contentType: 'image/png',
+      });
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).not.toContain(direct);
+
+      const html = 'data:text/html;base64,PGgxPkhpPC9oMT4=';
+      expect((await upload('kemi.adeyemi', html, 'page.html')).status).toBe(
+        400,
+      );
+      const fake = `data:image/png;base64,${Buffer.from('<svg/>').toString('base64')}`;
+      expect((await upload('kemi.adeyemi', fake, 'fake.png')).status).toBe(400);
+      expect((await upload('sani.yusuf', PNG, 'mine.png')).status).toBe(404);
+      expect(stored).toHaveLength(1);
+
+      // Someone else's upload isn't yours to send.
+      const stolen = await as('bola.ade').post(
+        `/conversations/${direct}/messages`,
+        { attachmentIds: [photo.data.id] },
+      );
+      expect(stolen.status).toBe(400);
+
+      const send = () =>
+        as('kemi.adeyemi').post(`/conversations/${direct}/messages`, {
+          attachmentIds: [photo.data.id],
+          clientId: 'files-1',
+        });
+      const sent = await send();
+      expect(sent.status).toBe(201);
+      expect(sent.data.body).toBe('');
+      expect(sent.data.attachments).toEqual([
+        expect.objectContaining({
+          id: photo.data.id,
+          kind: 'image',
+          url: expect.stringContaining('signed=1'),
+        }),
+      ]);
+      // A retry gets the same message back, files and all.
+      const retry = await send();
+      expect(retry.data.id).toBe(sent.data.id);
+      expect(retry.data.attachments).toHaveLength(1);
+      // A file goes with one message only.
+      const again = await as('kemi.adeyemi').post(
+        `/conversations/${direct}/messages`,
+        { body: 'Again', attachmentIds: [photo.data.id] },
+      );
+      expect(again.status).toBe(400);
+
+      const page = await as('bola.ade').get(
+        `/conversations/${direct}/messages`,
+      );
+      const shown = page.data.messages.find(
+        (m: { id: string }) => m.id === sent.data.id,
+      );
+      expect(shown.attachments[0].fileName).toBe('Receipt.png');
+      const list = await as('bola.ade').get('/conversations');
+      const row = list.data.find((c: { id: string }) => c.id === direct);
+      expect(row.lastMessage.attachments).toHaveLength(1);
+
+      const link = await as('bola.ade').get(`/attachments/${photo.data.id}`);
+      expect(link.status).toBe(200);
+      expect(link.data.url).toContain('signed=1');
+      for (const name of ['sani.yusuf', 'hr']) {
+        expect(
+          (await as(name).get(`/attachments/${photo.data.id}`)).status,
+        ).toBe(404);
+      }
+
+      // Deleted: the file goes too.
+      await as('kemi.adeyemi').del(`/messages/${sent.data.id}`);
+      expect(deleted).toEqual(stored);
+      expect(
+        (await as('bola.ade').get(`/attachments/${photo.data.id}`)).status,
+      ).toBe(404);
+    });
+
+    it('keeps a reported message’s files for HR, even once it’s deleted', async () => {
+      const doc = await upload('kemi.adeyemi', PDF, 'Rota plan.pdf');
+      expect(doc.data.kind).toBe('file');
+      const sent = await as('kemi.adeyemi').post(
+        `/conversations/${direct}/messages`,
+        { body: 'See attached', attachmentIds: [doc.data.id] },
+      );
+      expect(sent.status).toBe(201);
+      await as('bola.ade').post(`/messages/${sent.data.id}/report`, {
+        reason: 'Not for chat',
+      });
+      await as('kemi.adeyemi').del(`/messages/${sent.data.id}`);
+      expect(deleted).toEqual([]);
+
+      const reports = await as('hr').get('/reports');
+      const report = reports.data.find(
+        (r: { body: string }) => r.body === 'See attached',
+      );
+      expect(report.attachments).toEqual([
+        expect.objectContaining({ fileName: 'Rota plan.pdf', kind: 'file' }),
+      ]);
+      expect(JSON.stringify(report)).not.toContain(direct);
+      // Gone from the chat itself.
+      expect(
+        (await as('bola.ade').get(`/attachments/${doc.data.id}`)).status,
+      ).toBe(404);
+    });
   });
 
   it('stops messages to someone who has left, but keeps the chat', async () => {

@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
 
+import { AwsService } from 'src/common/aws/aws.service';
+
+import { ChatAttachmentsService } from './chat-attachments.service';
 import { ChatPeopleService } from './chat-people.service';
 import { ChatRealtimeService } from './chat-realtime.service';
 import { ChatReportsService } from './chat-reports.service';
@@ -14,6 +17,8 @@ import { ChatService } from './chat.service';
     ChatPeopleService,
     ChatRealtimeService,
     ChatReportsService,
+    ChatAttachmentsService,
+    AwsService,
   ],
 })
 export class ChatModule {}

@@ -35,6 +35,7 @@ import {
   RenameChatDto,
   ReportChatMessageDto,
   SendChatMessageDto,
+  UploadChatAttachmentDto,
   StartDirectChatDto,
   UpdateChatReportDto,
 } from './dto/chat.dto';
@@ -159,6 +160,27 @@ export class ChatController extends BaseController {
     @Body() dto: SendChatMessageDto,
   ) {
     return this.chat.send(user, id, dto);
+  }
+
+  /** A photo or document to send next in this chat. */
+  @Post('conversations/:id/attachments')
+  @UseGuards(JwtAuthGuard)
+  uploadAttachment(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UploadChatAttachmentDto,
+  ) {
+    return this.chat.uploadAttachment(user, id, dto);
+  }
+
+  /** A fresh link to open a file, for anyone who can see its message. */
+  @Get('attachments/:id')
+  @UseGuards(JwtAuthGuard)
+  attachment(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.chat.attachmentLink(user, id);
   }
 
   @Patch('messages/:id')

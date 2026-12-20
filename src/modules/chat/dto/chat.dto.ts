@@ -76,14 +76,34 @@ export class ChatMessagesQueryDto {
 }
 
 export class SendChatMessageDto {
+  /** Can be empty when the message carries files. */
+  @IsOptional()
   @IsString()
   @MaxLength(MAX_MESSAGE_LENGTH)
-  body!: string;
+  body?: string;
+
+  /** Files uploaded to this chat first, in the order to show them. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsUUID('all', { each: true })
+  attachmentIds?: string[];
 
   @IsOptional()
   @IsString()
   @MaxLength(64)
   clientId?: string;
+}
+
+/** A photo or document, as a data URL, before the message carrying it is sent. */
+export class UploadChatAttachmentDto {
+  @IsString()
+  @MaxLength(10 * 1024 * 1024)
+  file!: string;
+
+  @IsString()
+  @MaxLength(200)
+  fileName!: string;
 }
 
 export class EditChatMessageDto {

@@ -175,7 +175,8 @@ export class ChatService {
           this.unreadFor(user.id),
         ),
       );
-    return { total: row?.total ?? 0 };
+    // The app has only your employee id; chat goes by your user id.
+    return { total: row?.total ?? 0, userId: user.id };
   }
 
   /** Opens the chat with one person, starting it if there isn't one. */

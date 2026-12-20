@@ -169,6 +169,9 @@ describe('staff chat', () => {
 
     expect(await unread('bola.ade')).toBe(1);
     expect(await unread('kemi.adeyemi')).toBe(0);
+    expect((await as('bola.ade').get('/unread')).data.userId).toBe(
+      users['bola.ade'],
+    );
     const list = await as('bola.ade').get('/conversations');
     const row = list.data.find((c: { id: string }) => c.id === direct);
     expect(row).toMatchObject({

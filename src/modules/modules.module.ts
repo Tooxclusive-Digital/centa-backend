@@ -19,6 +19,7 @@ import { ProbationModule } from './probation/probation.module';
 import { AttendanceCorrectionsModule } from './time/corrections/corrections.module';
 import { AssetsModule } from './assets/assets.module';
 import { AnnouncementModule } from './announcement/announcement.module';
+import { ChatModule } from './chat/chat.module';
 import { ExportCleanupService } from 'src/common/services/export-clean.service';
 import { RecruitmentModule } from './recruitment/recruitment.module';
 import { IntegrationsModule } from './integrations/integrations.module';
@@ -51,6 +52,7 @@ import { BillingModule } from './billing/billing.module';
     AttendanceCorrectionsModule,
     AssetsModule,
     AnnouncementModule,
+    ChatModule,
     RecruitmentModule,
     IntegrationsModule,
     SeederModule,

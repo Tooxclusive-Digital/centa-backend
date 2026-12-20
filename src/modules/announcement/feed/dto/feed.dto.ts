@@ -5,6 +5,7 @@ import {
   IsString,
   IsUUID,
   Length,
+  Matches,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -40,4 +41,10 @@ export class GiveShoutoutDto {
   /** One of the company's values, if it fits. */
   @IsOptional() @IsUUID() valueId?: string;
   @IsString() @Length(1, 500) message: string;
+}
+
+/** A period for the shoutouts report, as YYYY-MM-DD. */
+export class CultureReportQueryDto {
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) from?: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) to?: string;
 }

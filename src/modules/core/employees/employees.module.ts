@@ -15,8 +15,10 @@ import { EmployeesBulkImportWriteService } from './employees-bulk-import-write.s
 import { EmployeeDocumentsService } from './documents/employee-documents.service';
 import { BullModule } from '@nestjs/bullmq';
 
+import { PeopleReportController } from './report/people-report.controller';
+import { PeopleReportService } from './report/people-report.service';
 @Module({
-  controllers: [EmployeesController],
+  controllers: [EmployeesController, PeopleReportController],
   providers: [
     EmployeesService,
     PermissionsService,
@@ -24,6 +26,7 @@ import { BullModule } from '@nestjs/bullmq';
     EmployeesBulkImportWriteService,
     EmployeesExportService,
     EmployeeDocumentsService,
+    PeopleReportService,
   ],
   imports: [
     ProfileModule,

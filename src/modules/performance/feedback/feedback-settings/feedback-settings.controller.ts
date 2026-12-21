@@ -5,13 +5,13 @@ import {
   Body,
   UseGuards,
   SetMetadata,
-  Post,
 } from '@nestjs/common';
 import { FeedbackSettingsService } from './feedback-settings.service';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import type { User } from 'src/common/types/user.type';
 import { BaseController } from 'src/common/interceptor/base.controller';
+import { UpdateFeedbackSettingsDto } from '../dto/update-feedback-settings.dto';
 import { UpdateFeedbackRuleDto } from '../dto/update-feedback-rule.dto';
 
 @Controller('feedback/settings')
@@ -30,21 +30,21 @@ export class FeedbackSettingsController extends BaseController {
   }
 
   @Patch()
-  updateTopLevel(@Body() dto: any, @CurrentUser() user: User) {
+  @SetMetadata('permissions', ['performance.settings'])
+  updateTopLevel(
+    @Body() dto: UpdateFeedbackSettingsDto,
+    @CurrentUser() user: User,
+  ) {
     return this.feedbackSettingsService.update(user.companyId, dto, user);
   }
 
   @Patch('rules')
+  @SetMetadata('permissions', ['performance.settings'])
   updateRule(@Body() dto: UpdateFeedbackRuleDto, @CurrentUser() user: User) {
     return this.feedbackSettingsService.updateSingleRule(
       user.companyId,
       dto,
       user,
     );
-  }
-
-  @Post('seed')
-  create() {
-    return this.feedbackSettingsService.seedCompanies();
   }
 }

@@ -25,6 +25,7 @@ export class FeedbackQuestionsController extends BaseController {
   }
 
   @Post('seed')
+  @SetMetadata('permissions', ['performance.cycles.manage'])
   seedFeedbackQuestions(@CurrentUser() user: User) {
     return this.questionService.seedFeedbackQuestions(user.companyId);
   }

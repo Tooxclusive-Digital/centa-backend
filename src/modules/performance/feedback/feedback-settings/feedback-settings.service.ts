@@ -10,7 +10,6 @@ import { feedbackRuleScopes } from '../schema/performance-feedback-rules-scopes.
 import { feedbackRules } from '../schema/performance-feedback-rules.schema';
 import { UpdateFeedbackRuleDto } from '../dto/update-feedback-rule.dto';
 import { UpdateFeedbackSettingsDto } from '../dto/update-feedback-settings.dto';
-import { companies } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
 
 @Injectable()
@@ -156,16 +155,6 @@ export class FeedbackSettingsService {
 
     await this.invalidate(companyId);
     return settings;
-  }
-
-  async seedCompanies() {
-    const allCompanies = await this.db
-      .select({ id: companies.id })
-      .from(companies)
-      .execute();
-    for (const company of allCompanies) {
-      await this.create(company.id);
-    }
   }
 
   // Retrieve feedback settings for a company (CACHED)

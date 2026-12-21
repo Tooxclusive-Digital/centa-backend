@@ -100,11 +100,24 @@ export class PushNotificationService {
     return { success: true, message: 'Token saved successfully' };
   }
 
+  /** The employee records a user signs in to. */
+  private recordsOf(userId: string) {
+    return this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.userId, userId));
+  }
+
   /** Optional: revoke on logout */
-  async deleteToken(token: string) {
+  async deleteToken(token: string, userId: string) {
     await this.db
       .delete(expoPushDevices)
-      .where(eq(expoPushDevices.expoPushToken, token))
+      .where(
+        and(
+          eq(expoPushDevices.expoPushToken, token),
+          inArray(expoPushDevices.employeeId, this.recordsOf(userId)),
+        ),
+      )
       .execute();
     return { success: true };
   }
@@ -362,12 +375,17 @@ export class PushNotificationService {
     return { count };
   }
 
-  /** Mark a single notification as read */
-  async markRead(notificationId: string) {
+  /** Mark one of your own notifications as read */
+  async markRead(notificationId: string, userId: string) {
     await this.db
       .update(expo_notifications)
       .set({ readAt: new Date() })
-      .where(eq(expo_notifications.id, notificationId))
+      .where(
+        and(
+          eq(expo_notifications.id, notificationId),
+          inArray(expo_notifications.employeeId, this.recordsOf(userId)),
+        ),
+      )
       .execute();
 
     return { success: true };

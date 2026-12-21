@@ -1,5 +1,12 @@
 // src/staff-checklist/staff-checklist.controller.ts
-import { Controller, Get, Patch, UseGuards, Body } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Patch,
+  SetMetadata,
+  UseGuards,
+} from '@nestjs/common';
 import { StaffChecklistService } from './services/staff-checklist.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorator/current-user.decorator';
@@ -13,8 +20,17 @@ import { HiringChecklistService } from './services/hiring-checklist.service';
 import { AttendanceChecklistService } from './services/attendance-checklist.service';
 import { LeaveChecklistService } from './services/leave-checklist.service';
 
+/** Setting a module up is for whoever runs one. */
 @Controller('checklist')
 @UseGuards(JwtAuthGuard)
+@SetMetadata('anyPermissions', [
+  'employees.manage',
+  'payroll_settings.manage',
+  'performance.settings',
+  'jobs.manage',
+  'attendance.settings',
+  'leave.policy.manage',
+])
 export class ChecklistController extends BaseController {
   constructor(
     private readonly svc: StaffChecklistService,

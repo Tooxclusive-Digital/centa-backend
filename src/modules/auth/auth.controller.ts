@@ -181,6 +181,8 @@ export class AuthController {
   @Get('company-users')
   @UseInterceptors(ResponseInterceptor)
   @UseGuards(JwtAuthGuard)
+  // Team and security, and choosing interviewers.
+  @SetMetadata('anyPermissions', ['permissions.read', 'interviews.schedule'])
   async GetCompanyUsers(@CurrentUser() user: User) {
     return this.user.companyUsers(user.companyId);
   }

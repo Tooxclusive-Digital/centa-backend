@@ -64,6 +64,7 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
   ],
   exports: [
     ContactEmailService,
+    NewsletterEmailService,
     SupportAccessEmailService,
     PasswordResetEmailService,
     InvitationService,

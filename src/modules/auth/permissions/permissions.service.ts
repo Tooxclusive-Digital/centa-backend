@@ -323,11 +323,14 @@ export class PermissionsService implements OnApplicationBootstrap {
     await this.cache.bumpCompanyVersion(companyId);
   }
 
-  /** Allows someone their own record, or anyone in their company with `any`. */
+  /**
+   * Allows someone their own record, or anyone in their company with `any`
+   * (every key, when it's a list).
+   */
   async assertEmployeeAccess(
     user: User,
     employeeId: string,
-    required: { self: string; any: string },
+    required: { self: string; any: string | string[] },
   ) {
     const [employee] = await this.db
       .select({ userId: employees.userId })
@@ -345,7 +348,10 @@ export class PermissionsService implements OnApplicationBootstrap {
 
     const isOwn =
       employee.userId === user.id && user.permissions.includes(required.self);
-    if (!isOwn && !user.permissions.includes(required.any)) {
+    const forAnyone = [required.any]
+      .flat()
+      .every((key) => user.permissions.includes(key));
+    if (!isOwn && !forAnyone) {
       throw new ForbiddenException(
         `You don't have permission to perform this action.`,
       );

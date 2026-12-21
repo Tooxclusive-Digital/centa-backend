@@ -7,6 +7,7 @@ import { AuditService } from 'src/modules/audit/audit.service';
 import { eq } from 'drizzle-orm';
 import { employeeCompensations } from '../schema/compensation.schema';
 import { employees } from '../schema/employee.schema';
+import { employeeIdOfRecord } from '../record-access';
 
 @Injectable()
 export class CompensationService {
@@ -16,6 +17,11 @@ export class CompensationService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly auditService: AuditService,
   ) {}
+
+  /** Whose record it is, for checking who may reach it. */
+  employeeIdOf(recordId: string) {
+    return employeeIdOfRecord(this.db, this.table, recordId);
+  }
 
   async upsert(
     employeeId: string,

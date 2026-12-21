@@ -23,14 +23,14 @@ import { BaseController } from 'src/common/interceptor/base.controller';
 
 @UseInterceptors(AuditInterceptor)
 @Controller('employee-groups')
+@UseGuards(JwtAuthGuard)
+@SetMetadata('permissions', ['employees.manage'])
 export class GroupsController extends BaseController {
   constructor(private readonly groupsService: GroupsService) {
     super();
   }
 
   @Post()
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
   create(
     @Body() createGroupDto: CreateGroupDto,
     @CurrentUser() user: User,
@@ -40,8 +40,6 @@ export class GroupsController extends BaseController {
   }
 
   @Post(':id/members')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
   addMembers(
     @Param('id') id: string,
     @Body() employeeIds: AddGroupMembersDto,
@@ -51,23 +49,22 @@ export class GroupsController extends BaseController {
     return this.groupsService.addMembers(id, employeeIds, user, ip);
   }
 
+  /** Managers pick a team when they set it a goal. */
   @Get()
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
+  @SetMetadata('anyPermissions', [
+    'employees.manage',
+    'performance.goals.approve',
+  ])
   findAll(@CurrentUser() user: User) {
     return this.groupsService.findAll(user.companyId);
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
-  findOne(@Param('id') id: string) {
-    return this.groupsService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.groupsService.findOne(id, user.companyId);
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
   update(
     @Param('id') id: string,
     @Body() updateGroupDto: UpdateGroupDto,
@@ -77,8 +74,6 @@ export class GroupsController extends BaseController {
     return this.groupsService.update(id, updateGroupDto, user, ip);
   }
 
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
   @Audit({
     action: 'DeleteGroup',
     entity: 'Group',
@@ -89,8 +84,6 @@ export class GroupsController extends BaseController {
     return this.groupsService.remove(id, user);
   }
 
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
   @Delete(':id/members')
   removeMembers(
     @Param('id') id: string,

@@ -13,14 +13,14 @@ import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { BaseController } from 'src/common/interceptor/base.controller';
 
 @Controller('off-cycle-report')
+@UseGuards(JwtAuthGuard)
+@SetMetadata('permissions', ['payroll.reports.read'])
 export class OffCycleReportController extends BaseController {
   constructor(private readonly offCycleReportService: OffCycleReportService) {
     super();
   }
 
   @Get('')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
   async getOffCycleSummary(
     @CurrentUser() user: User,
     @Query('fromDate') fromDate: string,
@@ -34,8 +34,6 @@ export class OffCycleReportController extends BaseController {
   }
 
   @Get('vs-regular')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
   async getOffCycleVsRegular(
     @CurrentUser() user: User,
     @Query('month') month: string,
@@ -47,8 +45,6 @@ export class OffCycleReportController extends BaseController {
   }
 
   @Get('employee/:employeeId')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
   async getOffCycleByEmployee(
     @CurrentUser() user: User,
     @Param('employeeId') employeeId: string,
@@ -60,8 +56,6 @@ export class OffCycleReportController extends BaseController {
   }
 
   @Get('type-breakdown')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
   async getOffCycleTypeBreakdown(
     @CurrentUser() user: User,
     @Query('month') month: string,
@@ -73,8 +67,6 @@ export class OffCycleReportController extends BaseController {
   }
 
   @Get('employee/:employeeId/type-breakdown')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
   async getOffCycleTaxImpact(
     @CurrentUser() user: User,
     @Query('month') month: string,
@@ -86,8 +78,6 @@ export class OffCycleReportController extends BaseController {
   }
 
   @Get('dashboard')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
   async getOffCycleDashboard(
     @CurrentUser() user: User,
     @Query('month') month?: string,
@@ -103,9 +93,9 @@ export class OffCycleReportController extends BaseController {
     });
   }
 
+  /** The runs listed on the off-cycle payroll page. */
   @Get('off-payroll-summary')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
+  @SetMetadata('permissions', ['payroll.off_cycle.read'])
   async getOffCyclePayrollSummary(@CurrentUser() user: User) {
     return this.offCycleReportService.getOffCyclePayrollSummary(user.companyId);
   }

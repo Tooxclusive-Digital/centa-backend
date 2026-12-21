@@ -185,7 +185,7 @@ export class ReportController extends BaseController {
 
   @Get('gen-company-variance')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
+  @SetMetadata('permissions', ['payroll.reports.read'])
   async downloadCompanyVariance(@CurrentUser() user: User) {
     const url =
       await this.generateReportService.generateCompanyPayrollVarianceReportToS3(

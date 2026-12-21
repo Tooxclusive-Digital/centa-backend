@@ -55,6 +55,33 @@ export class GroupsService {
     }
   }
 
+  /** Members and a parent team have to be the company's own. */
+  private async assertOurs(
+    companyId: string,
+    members: { employeeId: string }[],
+    parentGroupId?: string | null,
+  ) {
+    const ids = [...new Set(members.map((m) => m.employeeId))];
+    if (ids.length) {
+      const ours = await this.db
+        .select({ id: employees.id })
+        .from(employees)
+        .where(
+          and(eq(employees.companyId, companyId), inArray(employees.id, ids)),
+        )
+        .execute();
+      if (ours.length !== ids.length) {
+        throw new BadRequestException(
+          'Some of these people aren’t in your company',
+        );
+      }
+    }
+    if (parentGroupId) {
+      const parent = await this.getGroupOrThrow(parentGroupId);
+      this.assertSameCompany(parent.companyId, companyId);
+    }
+  }
+
   /** If enforcing “one primary team per employee”, call this BEFORE setting a new primary=true */
   private async clearOtherPrimariesForEmployee(
     tx: db,
@@ -123,6 +150,11 @@ export class GroupsService {
     }
 
     const membersPayload = this.normalizeCreateMembers(createGroupDto);
+    await this.assertOurs(
+      companyId,
+      membersPayload,
+      createGroupDto.parentGroupId,
+    );
 
     const [newGroup] = await this.db
       .insert(this.table)
@@ -212,6 +244,7 @@ export class GroupsService {
     if (members.length === 0) {
       return { message: 'No members to add', members: [] };
     }
+    await this.assertOurs(companyId, members);
 
     await this.db.transaction(async (tx) => {
       for (const m of members) {
@@ -325,8 +358,9 @@ export class GroupsService {
   }
 
   // Detail with members
-  async findOne(id: string) {
+  async findOne(id: string, companyId: string) {
     const base = await this.getGroupOrThrow(id);
+    this.assertSameCompany(base.companyId, companyId);
 
     return this.cache.getOrSetVersioned(
       base.companyId,
@@ -413,6 +447,11 @@ export class GroupsService {
       ((updateGroupDto as any).employeeIds?.map((employeeId: string) => ({
         employeeId,
       })) as any[] | undefined);
+    await this.assertOurs(
+      companyId,
+      incomingMembers ?? [],
+      updateGroupDto.parentGroupId,
+    );
 
     await this.db.transaction(async (tx) => {
       if (incomingMembers && incomingMembers.length) {

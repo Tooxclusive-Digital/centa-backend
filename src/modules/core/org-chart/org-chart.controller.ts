@@ -20,21 +20,21 @@ export class OrgChartController extends BaseController {
 
   @Get()
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
+  @SetMetadata('permissions', ['org_chart.read'])
   async getOrgChartRoots(@CurrentUser() user: User) {
     return this.orgChartService.getRoots(user.companyId);
   }
 
   @Get('preview/:depth')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
+  @SetMetadata('permissions', ['org_chart.read'])
   async getPreview(@CurrentUser() user: User, @Param('depth') depth: string) {
     return this.orgChartService.getPreview(user.companyId, Number(depth) || 4);
   }
 
   @Get('children/:managerId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
+  @SetMetadata('permissions', ['org_chart.read'])
   async getOrgChartChildren(
     @CurrentUser() user: User,
     @Param('managerId') managerId: string,
@@ -45,7 +45,7 @@ export class OrgChartController extends BaseController {
   // ✅ Employee-focused org chart (chain + direct reports)
   @Get('employee/:employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
+  @SetMetadata('permissions', ['org_chart.read'])
   async getEmployeeOrgChart(
     @CurrentUser() user: User,
     @Param('employeeId') employeeId: string,

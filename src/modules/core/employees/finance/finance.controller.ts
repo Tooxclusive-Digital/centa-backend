@@ -18,42 +18,48 @@ import type { User } from 'src/common/types/user.type';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { BaseController } from 'src/common/interceptor/base.controller';
+import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
+import { HR_RECORDS, OWN_OR_HR } from '../record-access';
 
 @UseInterceptors(AuditInterceptor)
 @Controller('employee-finance')
 export class FinanceController extends BaseController {
-  constructor(private readonly financeService: FinanceService) {
+  constructor(
+    private readonly financeService: FinanceService,
+    private readonly permissions: PermissionsService,
+  ) {
     super();
   }
 
   @Post(':employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager', 'employee'])
-  create(
+  async create(
     @Param('employeeId') employeeId: string,
     @Body() dto: CreateFinanceDto,
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
+    await this.permissions.assertEmployeeAccess(user, employeeId, OWN_OR_HR);
     return this.financeService.upsert(employeeId, dto, user.id, ip);
   }
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
-  findOne(@Param('id') id: string) {
+  async findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    await this.permissions.assertEmployeeAccess(user, id, OWN_OR_HR);
     return this.financeService.findOne(id);
   }
 
   @Delete(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
+  @SetMetadata('permissions', HR_RECORDS)
   @Audit({
     action: 'Delete',
     entity: 'EmployeeFinancials',
     getEntityId: (req) => req.params.id,
   })
-  remove(@Param('id') id: string) {
+  async remove(@Param('id') id: string, @CurrentUser() user: User) {
+    await this.permissions.assertEmployeeAccess(user, id, OWN_OR_HR);
     return this.financeService.remove(id);
   }
 

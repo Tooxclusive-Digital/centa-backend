@@ -15,7 +15,16 @@ import type { User } from 'src/common/types/user.type';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { TaskStatus } from './constants/constants';
 
+/** Company-wide posts are HR's: line managers only hold the first of these. */
+const RUNS_THE_FEED = ['announcements.manage', 'company.manage'];
+
+/** Whoever sets the company up, or its payroll. */
+const SETS_UP = ['company.manage', 'payroll_settings.manage'];
+
+/** Settings › Team and security, unless a route says otherwise. */
 @Controller('company-settings')
+@UseGuards(JwtAuthGuard)
+@SetMetadata('permissions', ['permissions.manage'])
 export class CompanySettingsController extends BaseController {
   constructor(private readonly companySettingsService: CompanySettingsService) {
     super();
@@ -28,50 +37,41 @@ export class CompanySettingsController extends BaseController {
   // }
 
   @Get('default-manager')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
   async getDefaultManager(@CurrentUser() user: User) {
     return this.companySettingsService.getDefaultManager(user.companyId);
   }
 
   @Patch('default-manager')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
   async updateDefaultManager(
     @CurrentUser() user: User,
-    @Body() body: { value: string; key: string },
+    @Body() body: { value: string },
   ) {
     return this.companySettingsService.setSetting(
       user.companyId,
-      body.key,
+      'default_manager_id',
       body.value,
     );
   }
 
   @Get('two-factor-auth')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
   async getTwoFactorAuthSetting(@CurrentUser() user: User) {
     return this.companySettingsService.getTwoFactorAuthSetting(user.companyId);
   }
 
   @Patch('two-factor-auth')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
   async updateTwoFactorAuthSetting(
     @CurrentUser() user: User,
-    @Body() body: { value: boolean; key: string },
+    @Body() body: { value: boolean },
   ) {
     return this.companySettingsService.setSetting(
       user.companyId,
-      body.key,
+      'two_factor_auth',
       body.value,
     );
   }
 
   @Get('birthday-announcements')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
+  @SetMetadata('permissions', RUNS_THE_FEED)
   async getBirthdayAnnouncements(@CurrentUser() user: User) {
     const value = await this.companySettingsService.getSettingsOrDefaults(
       user.companyId,
@@ -82,8 +82,7 @@ export class CompanySettingsController extends BaseController {
   }
 
   @Patch('birthday-announcements')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
+  @SetMetadata('permissions', RUNS_THE_FEED)
   async updateBirthdayAnnouncements(
     @CurrentUser() user: User,
     @Body() body: { enabled: boolean },
@@ -97,15 +96,13 @@ export class CompanySettingsController extends BaseController {
   }
 
   @Get('onboarding')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
+  @SetMetadata('anyPermissions', SETS_UP)
   async getOnboardingStep(@CurrentUser() user: User) {
     return this.companySettingsService.getOnboardingVisibility(user.companyId);
   }
 
   @Get('onboarding-progress/:module')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
+  @SetMetadata('anyPermissions', SETS_UP)
   async getOnboardingProgress(
     @CurrentUser() user: User,
     @Param('module') module: string,
@@ -117,8 +114,7 @@ export class CompanySettingsController extends BaseController {
   }
 
   @Post('onboarding-progress')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin', 'hr_manager'])
+  @SetMetadata('anyPermissions', SETS_UP)
   async updateOnboardingProgress(
     @CurrentUser() user: User,
     @Body() body: { module: string; task: string; status: TaskStatus },

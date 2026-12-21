@@ -8,7 +8,6 @@ import { appraisals } from './schema/performance-appraisals.schema';
 import {
   competencyLevels,
   employees,
-  jobRoles,
   performanceCompetencies,
   roleCompetencyExpectations,
 } from 'src/drizzle/schema';
@@ -23,29 +22,42 @@ export class AppraisalEntriesService {
     private readonly auditService: AuditService,
   ) {}
 
-  async getAppraisalEntriesWithExpectations(appraisalId: string) {
-    // 1) Appraisal → employee
+  /** The appraisal, if it belongs to this company. */
+  private async appraisalIn(companyId: string, appraisalId: string) {
     const [appraisal] = await this.db
       .select({ employeeId: appraisals.employeeId })
       .from(appraisals)
-      .where(eq(appraisals.id, appraisalId))
+      .where(
+        and(
+          eq(appraisals.id, appraisalId),
+          eq(appraisals.companyId, companyId),
+        ),
+      )
       .limit(1)
       .execute();
 
     if (!appraisal) throw new NotFoundException('Appraisal not found');
+    return appraisal;
+  }
+
+  async getAppraisalEntriesWithExpectations(
+    appraisalId: string,
+    companyId: string,
+  ) {
+    // 1) Appraisal → employee
+    const appraisal = await this.appraisalIn(companyId, appraisalId);
 
     // 2) Employee → role
     const [employee] = await this.db
-      .select({ roleId: employees.jobRoleId, roleName: jobRoles.title })
+      .select({ roleId: employees.jobRoleId })
       .from(employees)
-      .innerJoin(jobRoles, eq(employees.jobRoleId, jobRoles.id))
       .where(eq(employees.id, appraisal.employeeId))
       .limit(1)
       .execute();
 
-    if (!employee || !employee.roleId) {
-      throw new NotFoundException('Employee role not assigned');
-    }
+    if (!employee) throw new NotFoundException('Employee not found');
+    // Expectations come from the job role, which not everyone has.
+    if (!employee.roleId) return [];
 
     // 3) Role expectations
     const expectations = await this.db
@@ -207,6 +219,8 @@ export class AppraisalEntriesService {
     entries: UpsertEntryDto[],
     user: User,
   ) {
+    await this.appraisalIn(user.companyId, appraisalId);
+
     await this.db.transaction(async (trx) => {
       for (const dto of entries) {
         const existing = await trx

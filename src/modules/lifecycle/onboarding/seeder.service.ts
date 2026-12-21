@@ -1,4 +1,9 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { onboardingTemplates } from './schema/onboarding-templates.schema';
@@ -333,9 +338,24 @@ export class OnboardingSeederService {
 
   async updateTemplateById(
     templateId: string,
+    companyId: string,
     dto: CreateOnboardingTemplateDto,
   ) {
     const { name, description, fields, checklist } = dto;
+
+    // Only the company's own: the global ones are everyone's to clone.
+    const [own] = await this.db
+      .select({ id: onboardingTemplates.id })
+      .from(onboardingTemplates)
+      .where(
+        and(
+          eq(onboardingTemplates.id, templateId),
+          eq(onboardingTemplates.companyId, companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!own) throw new NotFoundException('Template not found.');
 
     // Check if employee is using the template
     const existingTemplate = await this.db
@@ -485,13 +505,18 @@ export class OnboardingSeederService {
     return templateDetails;
   }
 
-  async getTemplateByIdWithDetails(templateId: string) {
+  /** One of the company's own templates, or a global one. */
+  async getTemplateByIdWithDetails(templateId: string, companyId: string) {
     const template = await this.db.query.onboardingTemplates.findFirst({
-      where: (t, { eq }) => eq(t.id, templateId),
+      where: (t, { and, eq, or }) =>
+        and(
+          eq(t.id, templateId),
+          or(eq(t.companyId, companyId), eq(t.isGlobal, true)),
+        ),
     });
 
     if (!template) {
-      throw new Error('Template not found');
+      throw new NotFoundException('Template not found.');
     }
 
     const fields = await this.db.query.onboardingTemplateFields.findMany({

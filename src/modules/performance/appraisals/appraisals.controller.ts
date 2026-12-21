@@ -22,6 +22,10 @@ import { UpdateAppraisalDto } from './dto/update-appraisal.dto';
 import { AppraisalEntriesService } from './appraisal-entries.service';
 import { UpsertEntryDto } from './dto/upsert-entry.dto';
 
+/**
+ * The appraisals from before reviews replaced them. Only HR's screens still
+ * use these; staff and managers fill in reviews (assessments) instead.
+ */
 @Controller('appraisals')
 @UseGuards(JwtAuthGuard)
 @SetMetadata('permissions', ['performance.cycles.manage'])
@@ -124,9 +128,13 @@ export class AppraisalsController extends BaseController {
 
   // Appraisal entries management
   @Get(':id/entries')
-  async getEntries(@Param('id') appraisalId: string) {
+  async getEntries(
+    @Param('id') appraisalId: string,
+    @CurrentUser() user: User,
+  ) {
     return this.appraisalEntriesService.getAppraisalEntriesWithExpectations(
       appraisalId,
+      user.companyId,
     );
   }
 
@@ -152,7 +160,10 @@ export class AppraisalsController extends BaseController {
   }
 
   @Post(':employeeId/reminder')
-  async sendReminder(@Param('employeeId') employeeId: string) {
-    return this.appraisalsService.sendReminder(employeeId);
+  async sendReminder(
+    @Param('employeeId') employeeId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.appraisalsService.sendReminder(employeeId, user.companyId);
   }
 }

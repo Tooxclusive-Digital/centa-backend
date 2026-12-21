@@ -26,7 +26,15 @@ export class ReportController extends BaseController {
     super();
   }
 
+  /**
+   * Managers open this one too: it only counts the people the user can see.
+   * The reports below are HR's.
+   */
   @Get('overview')
+  @SetMetadata('anyPermissions', [
+    'performance.reviews.read',
+    'performance.reviews.read_team',
+  ])
   async getOverview(@CurrentUser() user: User) {
     return this.reportService.getPerformanceOverview(
       user,

@@ -1,7 +1,7 @@
 import {
   Injectable,
   BadRequestException,
-  UnauthorizedException,
+  ForbiddenException,
 } from '@nestjs/common';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -12,6 +12,7 @@ import type { User } from 'src/common/types/user.type';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { CacheService } from 'src/common/cache/cache.service';
 import { OfferEmailService } from 'src/modules/notification/services/offer-email.service';
 import {
   applications,
@@ -19,6 +20,9 @@ import {
   companies,
   job_postings,
 } from 'src/drizzle/schema';
+
+const BAD_LINK =
+  'This offer link is not valid or has expired. Please ask the company for a new one.';
 
 @Injectable()
 export class SendOffersService {
@@ -28,6 +32,7 @@ export class SendOffersService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly offerEmailService: OfferEmailService,
+    private readonly cache: CacheService,
   ) {}
 
   signToken(payload: { offerId: string; email: string }) {
@@ -38,14 +43,20 @@ export class SendOffersService {
   }
 
   verifyToken(token: string): { offerId: string; email: string } {
+    let payload: { offerId?: string; email?: string };
     try {
-      return this.jwtService.verify(token, {
+      payload = this.jwtService.verify(token, {
         secret: this.configService.get<string>('JWT_SECRET'),
-      }) as { offerId: string; email: string };
-    } catch (err) {
-      console.error('Invalid offer token:', err);
-      throw new UnauthorizedException('Invalid or expired offer token');
+      });
+    } catch {
+      throw new ForbiddenException(BAD_LINK);
     }
+    const { offerId, email } = payload;
+    // Other tokens share the secret, so check this one came from an offer.
+    if (!offerId || !email) {
+      throw new ForbiddenException(BAD_LINK);
+    }
+    return { offerId, email };
   }
 
   private async fetchOffer(offerId: string, email: string) {
@@ -128,6 +139,7 @@ export class SendOffersService {
       .update(offers)
       .set({ sentAt: new Date(), updatedAt: new Date(), status: 'sent' })
       .where(eq(offers.id, offerId));
+    await this.cache.bumpCompanyVersion(companyId);
 
     // Audit log
     await this.auditService.logAction({

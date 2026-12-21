@@ -100,41 +100,26 @@ export class OfferLetterPdfService {
     return pdfBuffer;
   }
 
+  /** Stores the candidate's signed letter, sent as a data URL. */
   async uploadSignedOffer(
-    signedFile: { name: string; type: string; base64: string },
-    candidateFullName: string,
+    dataUrl: string,
+    candidateName: string,
     candidateId: string,
   ) {
-    let signedUrl = signedFile.base64;
-    const [meta, base64Data] = signedFile.base64.split(',');
-    const isPdf = meta.includes('application/pdf');
-
-    const sanitizedName =
-      candidateFullName?.replace(/\s+/g, '-').toLowerCase() || 'offer-letter';
-
-    const timestamp = Date.now();
-
-    if (isPdf) {
-      // Convert raw Base64 → Buffer (PDF helper expects Buffer)
-      const pdfBuffer = Buffer.from(base64Data, 'base64');
-      const fileName = `offer-letter__${sanitizedName}__${candidateId}__signed__${timestamp}.pdf`;
-      signedUrl = await this.awsService.uploadPdfToS3(
-        sanitizedName,
-        fileName,
-        pdfBuffer,
-      );
-    } else {
-      // If not PDF, assume it's an image and upload as image
+    const pdf = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+    // The marker can follow a few stray bytes at the start of the file.
+    if (!pdf.subarray(0, 1024).includes('%PDF-')) {
       throw new BadRequestException(
         'Only PDF files are allowed for signed offer letters',
       );
     }
 
-    if (!signedUrl) {
-      throw new BadRequestException('Failed to upload signed offer letter');
-    }
-
-    return signedUrl;
+    const folder = candidateName.replace(/\s+/g, '-').toLowerCase();
+    return this.awsService.uploadPdfToS3(
+      folder,
+      `offer-letter__${folder}__${candidateId}__signed__${Date.now()}.pdf`,
+      pdf,
+    );
   }
 
   /** Internal helper: Convert HTML → PDF using Playwright */

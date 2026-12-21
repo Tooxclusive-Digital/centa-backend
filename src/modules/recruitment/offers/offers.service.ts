@@ -23,7 +23,17 @@ import { UpdateOfferDto } from './dto/update-offer.dto';
 import { normalizeDateFields } from 'src/utils/normalizeDateFields';
 import { OfferLetterPdfService } from './offer-letter/offer-letter-pdf.service';
 import { SignOfferDto } from './dto/signed-offer.dto';
+import { SendOffersService } from './send-offer.service';
 import { CacheService } from 'src/common/cache/cache.service';
+
+/** What a candidate is told when their offer can't be signed. */
+const NOT_OPEN_TO_SIGN = {
+  pending:
+    'The company is updating this offer. They will email you when it is ready to sign.',
+  accepted: 'We already have your signed letter for this offer.',
+  declined: 'This offer is closed. Please contact the company.',
+  expired: 'This offer has expired. Please contact the company.',
+};
 
 @Injectable()
 export class OffersService {
@@ -32,6 +42,7 @@ export class OffersService {
     @InjectQueue('offerPdfQueue') private readonly queue: Queue,
     private readonly auditService: AuditService,
     private readonly offerLetterPdfService: OfferLetterPdfService,
+    private readonly sendOffersService: SendOffersService,
     private readonly cache: CacheService,
   ) {}
 
@@ -459,24 +470,38 @@ export class OffersService {
     };
   }
 
-  async signOffer(dto: SignOfferDto) {
-    const signedUrl = await this.offerLetterPdfService.uploadSignedOffer(
-      dto.signedFile,
-      dto.candidateFullName,
-      dto.candidateId,
+  /** The candidate returns their signed letter, using the link we emailed. */
+  async signOffer({ token, signedFile }: SignOfferDto) {
+    const offer = await this.sendOffersService.getOfferFromToken(token);
+    if (offer.status !== 'sent') {
+      throw new BadRequestException(NOT_OPEN_TO_SIGN[offer.status]);
+    }
+
+    const signedLetterUrl = await this.offerLetterPdfService.uploadSignedOffer(
+      signedFile.base64,
+      offer.candidateName,
+      offer.candidateId,
     );
 
-    // Update the offer with the signed URL
-    await this.db
+    // The offer can change, or be signed in another tab, during the upload.
+    const now = new Date();
+    const saved = await this.db
       .update(offers)
-      .set({ signedLetterUrl: signedUrl, status: 'accepted' })
-      .where(eq(offers.id, dto.offerId));
+      .set({
+        signedLetterUrl,
+        status: 'accepted',
+        signedAt: now,
+        updatedAt: now,
+      })
+      .where(and(eq(offers.id, offer.id), eq(offers.status, 'sent')))
+      .returning({ id: offers.id });
+    if (!saved.length) {
+      throw new BadRequestException(
+        'This offer changed while your letter was uploading. Please reload the page.',
+      );
+    }
 
-    // Invalidate caches (we don't have companyId in signature; bump both)
-    await this.cache.bumpCompanyVersion('global');
-    // If you want to be precise, look up the companyId for the offer and bump it too:
-    // const [own] = await this.db.select({ companyId: offers.companyId }).from(offers).where(eq(offers.id, dto.offerId));
-    // if (own?.companyId) await this.cache.bumpCompanyVersion(own.companyId);
+    await this.cache.bumpCompanyVersion(offer.companyId);
 
     return {
       status: 'success',

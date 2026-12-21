@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+import { BadRequestException } from '@nestjs/common';
 import { createReadStream } from 'fs';
 import { extname } from 'path';
 const csvParser = require('csv-parser');
@@ -45,7 +46,9 @@ export async function parseFile(
     throw new Error('Unsupported file type');
   }
   if (rows.length > maxRows) {
-    throw new Error(`Maximum ${maxRows} rows exceeded`);
+    throw new BadRequestException(
+      `This file has ${rows.length} rows. Upload at most ${maxRows} at a time.`,
+    );
   }
   return rows;
 }

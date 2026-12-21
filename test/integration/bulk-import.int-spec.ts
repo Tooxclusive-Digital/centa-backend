@@ -43,7 +43,7 @@ describe('importing employees from a CSV', () => {
     const res = await upload(demoCsvFor(run), otherToken);
     expect(res.status).toBe(400);
     expect(res.json.error.message).toContain(
-      `yemi.afolabi@${run}.example.com (row 1)`,
+      `Row 1: yemi.afolabi@${run}.example.com already has a Centa account with another company.`,
     );
   });
 

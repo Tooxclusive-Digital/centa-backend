@@ -52,12 +52,11 @@ export function FileParseInterceptor(
         throw new BadRequestException(`Field "${field}" is required`);
       }
 
-      const { file: stream, filename, mimetype } = data;
+      const { file: stream, filename } = data;
+      // By name only: the type a browser sends depends on the computer. Windows
+      // with Excel calls a CSV "application/vnd.ms-excel", as it does an .xls.
       const ext = extname(filename).slice(1).toLowerCase();
-      if (
-        !allowedExts.includes(ext) ||
-        !mimetype.includes(ext === 'csv' ? 'csv' : 'sheet')
-      ) {
+      if (!allowedExts.includes(ext)) {
         throw new BadRequestException(
           `Only ${allowedExts.join('/').toUpperCase()} files are supported`,
         );
@@ -78,6 +77,11 @@ export function FileParseInterceptor(
       let rows: any[];
       try {
         rows = await parseFile(path, filename, maxRows);
+      } catch (error) {
+        if (error instanceof BadRequestException) throw error;
+        throw new BadRequestException(
+          'We couldn’t read this file. Save it as CSV or XLSX and try again.',
+        );
       } finally {
         // cleanup
         unlink(path).catch(() => {});

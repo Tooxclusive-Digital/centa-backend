@@ -21,7 +21,7 @@ import {
   employees,
   jobRoles,
 } from '../schema';
-import { employeeSequences } from './schema/employee-sequences.schema';
+import { reserveEmployeeNumbers } from './employee-numbers';
 import {
   eq,
   and,
@@ -48,9 +48,6 @@ import { CertificationsService } from './certifications/certifications.service';
 import { CompensationService } from './compensation/compensation.service';
 import { FinanceService } from './finance/finance.service';
 import { Workbook } from 'exceljs';
-import { DepartmentService } from '../department/department.service';
-import { JobRolesService } from '../job-roles/job-roles.service';
-import { CostCentersService } from '../cost-centers/cost-centers.service';
 import { employeeCompensations } from './schema/compensation.schema';
 import { CreateCompensationDto } from './compensation/dto/create-compensation.dto';
 import { CreateEmployeeCoreDto } from './dto/create-employee-core.dto';
@@ -61,6 +58,8 @@ import { EmployeeInvitationService } from 'src/modules/notification/services/emp
 import { CacheService } from 'src/common/cache/cache.service';
 import { payGroups } from 'src/modules/payroll/schema/pay-groups.schema';
 import { statusesFor, type EmployeeListScope } from './employment-status';
+import { findGaps } from './employee-gaps';
+import { employeeTemplate } from './employee-template';
 import { CreateEmployeeMultiDetailsDto } from './dto/create-employee-multi-details.dto';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
 import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
@@ -137,9 +136,6 @@ export class EmployeesService {
     private certificationsService: CertificationsService,
     private compensationService: CompensationService,
     private financeService: FinanceService,
-    private deptSvc: DepartmentService,
-    private roleSvc: JobRolesService,
-    private ccSvc: CostCentersService,
     private groupsService: GroupsService,
     private readonly config: ConfigService,
     private readonly employeeInvitationService: EmployeeInvitationService,
@@ -171,80 +167,81 @@ export class EmployeesService {
   }
 
   async createEmployeeNumber(companyId: string) {
-    // sequence mutations bypass cache
-    const [seqRow] = await this.db
-      .select({ next: employeeSequences.nextNumber })
-      .from(employeeSequences)
-      .where(eq(employeeSequences.companyId, companyId))
-      .execute();
-
-    let seq = 1;
-    if (!seqRow) {
-      await this.db
-        .insert(employeeSequences)
-        .values({ companyId, nextNumber: 2 })
-        .execute();
-    } else {
-      seq = seqRow.next;
-      await this.db
-        .update(employeeSequences)
-        .set({ nextNumber: seq + 1 })
-        .where(eq(employeeSequences.companyId, companyId))
-        .execute();
-    }
-    return `HR${String(seq).padStart(2, '0')}`;
+    const [number] = await this.db.transaction((trx) =>
+      reserveEmployeeNumbers(trx, companyId, 1),
+    );
+    return number;
   }
 
+  /**
+   * Adds someone and emails them an invite to sign in. Only their name,
+   * email and start date are needed. Left out: the next free employee ID,
+   * the company's main location, its pay group when it has just one, the
+   * Employee access role, and Active.
+   */
   async create(dto: CreateEmployeeCoreDto, currentUser: User) {
     const { companyId, id } = currentUser;
-    if (dto.companyRoleId) {
-      await this.assertCompanyRole(companyId, dto.companyRoleId);
-    }
+    const email = dto.email.trim().toLowerCase();
+    // With onboarding tasks to do, they're Onboarding until theirs are done.
+    const status =
+      dto.employmentStatus ??
+      (dto.onboardingTemplateId ? 'onboarding' : 'active');
+    await this.assertOwnLists(companyId, dto);
+    const companyRoleId = await this.roleForNewHire(companyId, dto);
+    const { locationId, payGroupId } = await this.newHireDefaults(
+      companyId,
+      dto,
+    );
 
     const emp = await this.db.transaction(async (trx) => {
-      // sequence
-      const [seqRow] = await trx
-        .select({ next: employeeSequences.nextNumber })
-        .from(employeeSequences)
-        .where(eq(employeeSequences.companyId, companyId))
-        .execute();
-
-      let seq = 1;
-      if (!seqRow) {
-        await trx
-          .insert(employeeSequences)
-          .values({ companyId, nextNumber: 2 })
-          .execute();
-      } else {
-        seq = seqRow.next;
-        await trx
-          .update(employeeSequences)
-          .set({ nextNumber: seq + 1 })
-          .where(eq(employeeSequences.companyId, companyId))
-          .execute();
-      }
-      const empNum = dto.employeeNumber ?? `HR${String(seq).padStart(2, '0')}`;
-
-      // user
-      const existing = await trx
-        .select()
+      const [taken] = await trx
+        .select({ id: users.id })
         .from(users)
-        .where(eq(users.email, dto.email.toLowerCase()))
+        .where(eq(users.email, email))
+        .limit(1)
         .execute();
-      if (existing.length)
-        throw new BadRequestException('Email already in use');
+      if (taken) {
+        throw new BadRequestException(
+          'Someone already has a Centa account with this email.',
+        );
+      }
 
-      const token = this.generateToken({ email: dto.email });
+      const given = dto.employeeNumber?.trim();
+      if (given) {
+        const [owner] = await trx
+          .select({
+            firstName: employees.firstName,
+            lastName: employees.lastName,
+          })
+          .from(employees)
+          .where(
+            and(
+              eq(employees.companyId, companyId),
+              sql`upper(${employees.employeeNumber}) = ${given.toUpperCase()}`,
+            ),
+          )
+          .limit(1)
+          .execute();
+        if (owner) {
+          throw new BadRequestException(
+            `Employee ID ${given} is already ${owner.firstName} ${owner.lastName}’s. Leave it blank to get the next free one.`,
+          );
+        }
+      }
+      const empNum =
+        given || (await reserveEmployeeNumbers(trx, companyId, 1))[0];
+
+      const token = this.generateToken({ email });
       const expires_at = new Date(Date.now() + 1 * 60 * 60 * 1000);
 
       const [authUser] = await trx
         .insert(users)
         .values({
-          email: dto.email.toLowerCase(),
-          firstName: dto.firstName,
-          lastName: dto.lastName,
+          email,
+          firstName: dto.firstName.trim(),
+          lastName: dto.lastName.trim(),
           password: token,
-          companyRoleId: dto.companyRoleId,
+          companyRoleId,
           companyId,
         })
         .returning({ id: users.id })
@@ -256,16 +253,19 @@ export class EmployeesService {
           companyId,
           userId: authUser.id,
           employeeNumber: empNum,
-          firstName: dto.firstName,
-          lastName: dto.lastName,
-          email: dto.email.toLowerCase(),
-          employmentStatus: dto.employmentStatus as any,
+          firstName: dto.firstName.trim(),
+          lastName: dto.lastName.trim(),
+          email,
+          employmentStatus: status,
           departmentId: dto.departmentId,
           jobRoleId: dto.jobRoleId,
-          locationId: dto.locationId,
-          payGroupId: dto.payGroupId,
+          locationId,
+          payGroupId,
+          costCenterId: dto.costCenterId,
           employmentStartDate: dto.employmentStartDate,
-          confirmed: false,
+          probationEndDate: dto.probationEndDate,
+          confirmed:
+            dto.confirmed ?? (status === 'active' || status === 'on_leave'),
         })
         .returning({
           id: employees.id,
@@ -295,7 +295,7 @@ export class EmployeesService {
         );
       }
 
-      if (dto.grossSalary) {
+      if (dto.grossSalary && dto.grossSalary > 0) {
         await this.compensationService.create(
           emp.id,
           {
@@ -340,6 +340,165 @@ export class EmployeesService {
     return emp;
   }
 
+  /** The access role a new person gets: the one chosen, else Employee. */
+  private async roleForNewHire(
+    companyId: string,
+    dto: { companyRoleId?: string; role?: string },
+  ) {
+    if (dto.companyRoleId) {
+      await this.assertCompanyRole(companyId, dto.companyRoleId);
+      return dto.companyRoleId;
+    }
+    const roles = await this.permissionService.getRolesByCompany(companyId);
+    const idByName = new Map(roles.map((r) => [r.name.toLowerCase(), r.id]));
+    const wanted = dto.role?.trim().toLowerCase().replace(/\s+/g, '_');
+    const roleId =
+      (wanted && wanted !== 'super_admin' && idByName.get(wanted)) ||
+      idByName.get('employee');
+    if (!roleId) {
+      throw new BadRequestException(
+        'This company’s roles aren’t set up yet. Try again in a minute.',
+      );
+    }
+    return roleId;
+  }
+
+  /** Where someone works and how they're paid, when the form leaves it out. */
+  private async newHireDefaults(
+    companyId: string,
+    dto: { locationId?: string; payGroupId?: string },
+  ) {
+    let { locationId, payGroupId } = dto;
+    if (!locationId) {
+      const locations = await this.db
+        .select({
+          id: companyLocations.id,
+          isPrimary: companyLocations.isPrimary,
+        })
+        .from(companyLocations)
+        .where(
+          and(
+            eq(companyLocations.companyId, companyId),
+            eq(companyLocations.isActive, true),
+          ),
+        )
+        .execute();
+      locationId = (
+        locations.find((l) => l.isPrimary) ??
+        (locations.length === 1 ? locations[0] : undefined)
+      )?.id;
+    }
+    if (!payGroupId) {
+      const groups = await this.db
+        .select({ id: payGroups.id })
+        .from(payGroups)
+        .where(
+          and(
+            eq(payGroups.companyId, companyId),
+            eq(payGroups.isDeleted, false),
+          ),
+        )
+        .execute();
+      if (groups.length === 1) payGroupId = groups[0].id;
+    }
+    return { locationId, payGroupId };
+  }
+
+  /** Departments, job roles and so on picked for someone are this company's own. */
+  private async assertOwnLists(
+    companyId: string,
+    dto: {
+      departmentId?: string;
+      jobRoleId?: string;
+      locationId?: string;
+      payGroupId?: string;
+      costCenterId?: string;
+    },
+  ) {
+    const checks: [string | undefined, string, () => Promise<unknown[]>][] = [
+      [
+        dto.departmentId,
+        'department',
+        () =>
+          this.db
+            .select({ id: departments.id })
+            .from(departments)
+            .where(
+              and(
+                eq(departments.id, dto.departmentId!),
+                eq(departments.companyId, companyId),
+              ),
+            )
+            .execute(),
+      ],
+      [
+        dto.jobRoleId,
+        'job role',
+        () =>
+          this.db
+            .select({ id: jobRoles.id })
+            .from(jobRoles)
+            .where(
+              and(
+                eq(jobRoles.id, dto.jobRoleId!),
+                eq(jobRoles.companyId, companyId),
+              ),
+            )
+            .execute(),
+      ],
+      [
+        dto.locationId,
+        'location',
+        () =>
+          this.db
+            .select({ id: companyLocations.id })
+            .from(companyLocations)
+            .where(
+              and(
+                eq(companyLocations.id, dto.locationId!),
+                eq(companyLocations.companyId, companyId),
+              ),
+            )
+            .execute(),
+      ],
+      [
+        dto.payGroupId,
+        'pay group',
+        () =>
+          this.db
+            .select({ id: payGroups.id })
+            .from(payGroups)
+            .where(
+              and(
+                eq(payGroups.id, dto.payGroupId!),
+                eq(payGroups.companyId, companyId),
+              ),
+            )
+            .execute(),
+      ],
+      [
+        dto.costCenterId,
+        'cost center',
+        () =>
+          this.db
+            .select({ id: costCenters.id })
+            .from(costCenters)
+            .where(
+              and(
+                eq(costCenters.id, dto.costCenterId!),
+                eq(costCenters.companyId, companyId),
+              ),
+            )
+            .execute(),
+      ],
+    ];
+    for (const [value, what, find] of checks) {
+      if (value && !(await find()).length) {
+        throw new BadRequestException(`Choose a ${what} from this company.`);
+      }
+    }
+  }
+
   async createEmployee(
     dto: CreateEmployeeMultiDetailsDto,
     user: User,
@@ -362,6 +521,7 @@ export class EmployeesService {
       if (!existing) throw new NotFoundException('Employee not found');
       employeeId = existing.id;
     } else {
+      // Adds them, with their salary if one was given.
       const employee = await this.create(dto, user);
       employeeId = employee.id;
     }
@@ -369,6 +529,7 @@ export class EmployeesService {
     await this.db.transaction(async (tx) => {
       const hasProfileData =
         !!dto.dateOfBirth ||
+        !!dto.phone ||
         !!dto.gender ||
         !!dto.maritalStatus ||
         !!dto.address ||
@@ -381,6 +542,7 @@ export class EmployeesService {
         await tx.insert(employeeProfiles).values({
           employeeId,
           dateOfBirth: dto.dateOfBirth,
+          phone: dto.phone,
           gender: dto.gender,
           maritalStatus: dto.maritalStatus,
           address: dto.address,
@@ -391,13 +553,11 @@ export class EmployeesService {
         });
       }
 
-      const hasCompensationData =
-        dto.grossSalary !== undefined || dto.currency !== undefined;
-      if (hasCompensationData) {
+      if (employee_id && dto.grossSalary !== undefined) {
         await tx.insert(employeeCompensations).values({
           employeeId,
           grossSalary: dto.grossSalary,
-          currency: dto.currency,
+          currency: dto.currency ?? 'NGN',
           effectiveDate: dto.employmentStartDate,
         });
       }
@@ -405,9 +565,11 @@ export class EmployeesService {
       const hasFinanceData =
         dto.bankName !== undefined ||
         dto.bankAccountNumber !== undefined ||
+        dto.bankAccountName !== undefined ||
         dto.bankBranch !== undefined ||
         dto.tin !== undefined ||
-        dto.pensionPin !== undefined;
+        dto.pensionPin !== undefined ||
+        dto.nhfNumber !== undefined;
 
       if (hasFinanceData) {
         await tx.insert(employeeFinancials).values({
@@ -416,22 +578,20 @@ export class EmployeesService {
           bankAccountNumber: dto.bankAccountNumber,
           bankAccountName: dto.bankAccountName,
           bankBranch: dto.bankBranch,
-          currency: dto.currency,
+          currency: dto.currency ?? 'NGN',
           tin: dto.tin,
           pensionPin: dto.pensionPin,
           nhfNumber: dto.nhfNumber,
         });
       }
 
-      const hasDependentData =
-        !!dto.name || !!dto.relationship || !!dto.dependentDob;
-      if (hasDependentData) {
+      if (dto.name && dto.relationship && dto.dependentDob) {
         await tx.insert(employeeDependents).values({
           employeeId,
           name: dto.name,
           relationship: dto.relationship,
           isBeneficiary: dto.isBeneficiary,
-          dateOfBirth: dto.dependentDob.toString(),
+          dateOfBirth: dto.dependentDob,
         });
       }
     });
@@ -872,6 +1032,18 @@ export class EmployeesService {
       .execute();
   }
 
+  /** Current staff whose record isn't complete, and what each is missing. */
+  async findMissingDetails(companyId: string) {
+    const people = await findGaps(
+      this.db,
+      companyId,
+      CURRENT_EMPLOYMENT_STATUSES,
+    );
+    return people
+      .filter((person) => person.missing.length)
+      .map(({ id, missing }) => ({ id, missing }));
+  }
+
   /**
    * People pickers. Name, number, contact and role for each active employee,
    * matched on first, last or full name, email or employee number.
@@ -1115,8 +1287,9 @@ export class EmployeesService {
             userId: employees.userId,
           })
           .from(employees)
-          .innerJoin(departments, eq(employees.departmentId, departments.id))
-          .innerJoin(jobRoles, eq(employees.jobRoleId, jobRoles.id))
+          // Both can be blank: people can be added without them.
+          .leftJoin(departments, eq(employees.departmentId, departments.id))
+          .leftJoin(jobRoles, eq(employees.jobRoleId, jobRoles.id))
           .leftJoin(
             employeeProfiles,
             eq(employees.id, employeeProfiles.employeeId),
@@ -1382,104 +1555,8 @@ export class EmployeesService {
     }
   }
 
-  async buildTemplateWorkbook(companyId: string): Promise<Workbook> {
-    // caching the lists improves template generation speed
-    const [depts, roles, centers] = await Promise.all([
-      this.cacheService.getOrSetVersioned(
-        companyId,
-        ['lists', 'departments'],
-        () => this.deptSvc.findAll(companyId),
-        { tags: ['lists:departments'] },
-      ),
-      this.cacheService.getOrSetVersioned(
-        companyId,
-        ['lists', 'roles'],
-        () => this.roleSvc.findAll(companyId),
-        { tags: ['lists:roles'] },
-      ),
-      this.cacheService.getOrSetVersioned(
-        companyId,
-        ['lists', 'costCenters'],
-        () => this.ccSvc.findAll(companyId),
-        { tags: ['lists:costCenters'] },
-      ),
-    ]);
-
-    const wb = new Workbook();
-    const sheet = wb.addWorksheet('Employees');
-
-    sheet.columns = [
-      { header: 'Employee Number', key: 'employeeNumber', width: 30 },
-      { header: 'First Name', key: 'firstName', width: 30 },
-      { header: 'Last Name', key: 'lastName', width: 30 },
-      { header: 'Email', key: 'email', width: 30 },
-      { header: 'Department', key: 'department', width: 30 },
-      { header: 'Job Role', key: 'jobRole', width: 30 },
-      { header: 'Cost Center', key: 'costCenter', width: 30 },
-      { header: 'Employment Status', key: 'employmentStatus', width: 30 },
-      { header: 'Bank Name', key: 'bankName', width: 30 },
-      { header: 'Bank Account Number', key: 'bankAccount', width: 30 },
-      { header: 'Bank Branch', key: 'bankBranch', width: 30 },
-      { header: 'Currency', key: 'currency', width: 30 },
-      { header: 'TIN', key: 'tin', width: 30 },
-      { header: 'Pension Pin', key: 'pensionPin', width: 30 },
-      { header: 'NHF Number', key: 'nhfNumber', width: 30 },
-      { header: 'Effective Date', key: 'effectiveDate', width: 30 },
-      { header: 'Gross Salary', key: 'grossSalary', width: 30 },
-      { header: 'Pay Frequency', key: 'payFrequency', width: 30 },
-    ];
-
-    sheet.views = [{ state: 'frozen', ySplit: 1 }];
-
-    const listSheet = wb.addWorksheet('Lists', { state: 'hidden' });
-    listSheet.columns = [
-      { header: 'Departments', key: 'dept', width: 30 },
-      { header: 'Roles', key: 'role', width: 30 },
-      { header: 'Cost Centers', key: 'cc', width: 30 },
-    ];
-
-    depts.forEach((d, i) => (listSheet.getCell(`A${i + 2}`).value = d.name));
-    roles.forEach((r, i) => (listSheet.getCell(`B${i + 2}`).value = r.title));
-    centers.forEach((c, i) => (listSheet.getCell(`C${i + 2}`).value = c.name));
-
-    const maxRows = 1000;
-    const deptRange = depts.length ? `Lists!$A$2:$A$${depts.length + 1}` : null;
-    const roleRange = roles.length ? `Lists!$B$2:$B$${roles.length + 1}` : null;
-    const ccRange = centers.length
-      ? `Lists!$C$2:$C$${centers.length + 1}`
-      : null;
-
-    for (let row = 2; row <= maxRows; row++) {
-      if (deptRange) {
-        sheet.getCell(`E${row}`).dataValidation = {
-          type: 'list',
-          allowBlank: true,
-          formulae: [deptRange],
-          showErrorMessage: true,
-          errorTitle: 'Invalid Department',
-        };
-      }
-      if (roleRange) {
-        sheet.getCell(`F${row}`).dataValidation = {
-          type: 'list',
-          allowBlank: true,
-          formulae: [roleRange],
-          showErrorMessage: true,
-          errorTitle: 'Invalid Job Role',
-        };
-      }
-      if (ccRange) {
-        sheet.getCell(`G${row}`).dataValidation = {
-          type: 'list',
-          allowBlank: true,
-          formulae: [ccRange],
-          showErrorMessage: true,
-          errorTitle: 'Invalid Cost Center',
-        };
-      }
-    }
-
-    return wb;
+  buildTemplateWorkbook(companyId: string): Promise<Workbook> {
+    return employeeTemplate(this.db, companyId);
   }
 
   async getManagers(companyId: string) {

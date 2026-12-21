@@ -49,7 +49,8 @@ export class TaxService {
       })
       .from(payroll)
       .innerJoin(employees, eq(payroll.employeeId, employees.id))
-      .innerJoin(
+      // Left join: tax deducted is filed even when their TIN isn't in yet.
+      .leftJoin(
         employeeFinancials,
         eq(employeeFinancials.employeeId, employees.id),
       )

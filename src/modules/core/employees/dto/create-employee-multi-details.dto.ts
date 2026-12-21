@@ -1,196 +1,151 @@
 import {
   IsString,
-  IsEmail,
   IsEnum,
   IsOptional,
   IsBoolean,
   IsDateString,
-  IsNotEmpty,
-  IsNumber,
-  Min,
-  Length,
   IsIn,
+  Length,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { encrypt } from 'src/utils/crypto.util';
+import {
+  blankIsMissing,
+  CreateEmployeeCoreDto,
+} from './create-employee-core.dto';
 
-export class CreateEmployeeMultiDetailsDto {
-  // Core Identifiers
-  @IsString()
-  @IsNotEmpty()
-  firstName: string;
+/** Encrypted for storage; an empty field stays out. */
+const secret = ({ value }: { value: unknown }) =>
+  typeof value === 'string' && value.trim() ? encrypt(value.trim()) : undefined;
 
-  @IsString()
-  @IsNotEmpty()
-  lastName: string;
+const yesNo = ({ value }: { value: unknown }) =>
+  value === '' || value == null
+    ? undefined
+    : value === true || value === 'true';
 
-  @IsEmail()
-  email: string;
-
-  @IsOptional()
-  companyRoleId: string;
-
-  @IsOptional()
-  role: string;
-
-  @IsString()
-  @IsNotEmpty()
-  employeeNumber: string;
-
-  // Work
-  @IsString()
-  @IsNotEmpty()
-  departmentId: string;
-
-  @IsString()
-  @IsNotEmpty()
-  locationId: string;
-
-  @IsString()
-  @IsNotEmpty()
-  payGroupId: string;
-
-  @IsString()
-  @IsNotEmpty()
-  jobRoleId: string;
-
-  @IsString()
-  @IsOptional()
-  costCenterId: string;
-
-  @IsEnum(['probation', 'active', 'on_leave', 'resigned', 'terminated'])
-  employmentStatus: string;
-
-  @IsDateString()
-  employmentStartDate: string;
-
-  // @IsDateString()
-  // @IsOptional()
-  // employmentEndDate?: string;
-
-  @IsOptional()
-  @IsDateString()
-  probationEndDate?: string;
-
-  @Transform(({ value }) => value === 'true' || value === true)
-  @IsBoolean()
-  confirmed: boolean;
-
+/**
+ * Adding someone with as much as HR knows. Everything past the name, email
+ * and start date is optional: what's left out, the person can fill in
+ * themselves.
+ */
+export class CreateEmployeeMultiDetailsDto extends CreateEmployeeCoreDto {
   // Personal
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsDateString()
-  dateOfBirth: string;
+  dateOfBirth?: string;
 
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsString()
-  phone: string;
+  phone?: string;
 
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsEnum(['male', 'female', 'other'])
-  gender: string;
+  gender?: string;
 
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsEnum(['single', 'married', 'divorced'])
-  maritalStatus: string;
+  maritalStatus?: string;
 
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsString()
-  address: string;
+  address?: string;
 
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsString()
-  state: string;
+  state?: string;
 
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsString()
-  country: string;
+  country?: string;
 
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsString()
-  emergencyName: string;
+  emergencyName?: string;
 
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsString()
-  emergencyPhone: string;
+  emergencyPhone?: string;
 
-  // Financial
-  @Transform(({ value }) => Number(value))
-  @IsNumber()
-  @Min(0)
-  grossSalary: number;
-
+  // Pay
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsString()
   @Length(3, 3)
-  currency: string;
+  currency?: string;
 
-  @IsNotEmpty()
+  @Transform(blankIsMissing)
+  @IsOptional()
   @IsIn(['Monthly', 'Biweekly', 'Weekly'])
-  payFrequency!: 'Monthly' | 'Biweekly' | 'Weekly';
+  payFrequency?: 'Monthly' | 'Biweekly' | 'Weekly';
 
-  @Transform(({ value }) => value === 'true' || value === true)
+  @IsOptional()
+  @Transform(yesNo)
   @IsBoolean()
-  applyNHf: boolean;
+  applyNHf?: boolean;
 
-  // Dependent (single)
+  // Dependent (one)
+  @Transform(blankIsMissing)
   @IsOptional()
   @IsString()
-  name: string;
+  name?: string;
 
+  @Transform(blankIsMissing)
   @IsOptional()
   @IsString()
-  relationship: string;
+  relationship?: string;
 
+  @Transform(blankIsMissing)
   @IsOptional()
   @IsDateString()
-  dependentDob: string;
+  dependentDob?: string;
 
   @IsOptional()
-  @Transform(({ value }) => value === 'true' || value === true)
+  @Transform(yesNo)
   @IsBoolean()
-  isBeneficiary: boolean;
+  isBeneficiary?: boolean;
 
+  // Bank, tax and pension: stored encrypted.
   @IsOptional()
+  @Transform(secret, { toClassOnly: true })
   @IsString()
-  @Transform(({ obj }) => String(obj.employmentDate))
-  effectiveDate: string;
-
-  @IsString()
-  @IsOptional()
-  @Transform(({ value }) => (value != null ? encrypt(value) : value), {
-    toClassOnly: true,
-  })
   bankName?: string;
 
-  @IsString()
   @IsOptional()
-  @Transform(({ value }) => (value != null ? encrypt(value) : value), {
-    toClassOnly: true,
-  })
+  @Transform(secret, { toClassOnly: true })
+  @IsString()
   bankAccountNumber?: string;
 
-  @IsString()
   @IsOptional()
-  @Transform(({ value }) => (value != null ? encrypt(value) : value), {
-    toClassOnly: true,
-  })
+  @Transform(secret, { toClassOnly: true })
+  @IsString()
   bankBranch?: string;
 
-  @IsString()
   @IsOptional()
-  @Transform(({ value }) => (value != null ? encrypt(value) : value), {
-    toClassOnly: true,
-  })
+  @Transform(secret, { toClassOnly: true })
+  @IsString()
   bankAccountName?: string;
 
-  @IsString()
   @IsOptional()
-  @Transform(({ value }) => (value != null ? encrypt(value) : value), {
-    toClassOnly: true,
-  })
+  @Transform(secret, { toClassOnly: true })
+  @IsString()
   tin?: string;
 
-  @IsString()
   @IsOptional()
-  @Transform(({ value }) => (value != null ? encrypt(value) : value), {
-    toClassOnly: true,
-  })
+  @Transform(secret, { toClassOnly: true })
+  @IsString()
   pensionPin?: string;
 
-  @IsString()
   @IsOptional()
-  @Transform(({ value }) => (value != null ? encrypt(value) : value), {
-    toClassOnly: true,
-  })
+  @Transform(secret, { toClassOnly: true })
+  @IsString()
   nhfNumber?: string;
 }

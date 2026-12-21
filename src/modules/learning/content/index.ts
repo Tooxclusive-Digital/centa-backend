@@ -1,3 +1,5 @@
+import { customerServiceDifficult } from './customer-service-difficult';
+import { customerServiceEssentials } from './customer-service-essentials';
 import { salescentaInventory } from './salescenta-inventory';
 import { salescentaSales } from './salescenta-sales';
 import { salescentaSalesLead } from './salescenta-sales-lead';
@@ -10,4 +12,6 @@ export const COURSES: readonly CourseSource[] = [
   salescentaTill,
   salescentaSalesLead,
   salescentaInventory,
+  customerServiceEssentials,
+  customerServiceDifficult,
 ];

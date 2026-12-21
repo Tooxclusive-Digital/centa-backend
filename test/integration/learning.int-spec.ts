@@ -1,7 +1,7 @@
 import * as bcrypt from 'bcryptjs';
 
 import { CertificatesService } from 'src/modules/learning/certificates.service';
-import { COURSES } from 'src/modules/learning/content';
+import { CourseLibrary } from 'src/modules/learning/course-library.service';
 import { editionOf, markedQuestions } from 'src/modules/learning/lessons';
 import {
   type LearningNotice,
@@ -10,6 +10,8 @@ import {
 import { LearningRemindersService } from 'src/modules/learning/learning-reminders.service';
 import { addDays, today } from 'src/modules/learning/progress';
 
+import { COURSES } from '../../courses';
+import { courseSql } from '../../courses/sql';
 import { addReferenceData, importDemoEmployees } from './fixtures';
 import { startApp, type Harness } from './harness';
 
@@ -66,6 +68,11 @@ describe('learning', () => {
 
   beforeAll(async () => {
     h = await startApp();
+    // Published as Centa publishes them: with the SQL in sql/courses.
+    for (const [i, one] of COURSES.entries()) {
+      await h.sql(courseSql(one, i + 1));
+    }
+    await h.get(CourseLibrary).refresh();
     jest
       .spyOn(h.get(LearningNoticesService), 'tell')
       .mockImplementation((_company, to, notice) => {
@@ -868,5 +875,50 @@ describe('learning', () => {
       [companyId],
     );
     expect(n).toBe(1);
+  });
+
+  it('shows a course once it is published, and hides it once retired', async () => {
+    const library = h.get(CourseLibrary);
+    const later = { ...course, slug: `published-later-${run}` };
+    const slugs = async () =>
+      (await get('hr', '/courses')).data.map((c: { slug: string }) => c.slug);
+    const revisions = () =>
+      h.sql<{ revision: number }>(
+        `select revision from learning_course_revisions
+         where slug = $1 order by revision`,
+        [later.slug],
+      );
+
+    await h.sql(courseSql(later, 99));
+    await library.refresh();
+    expect(await slugs()).toEqual([...COURSES.map((c) => c.slug), later.slug]);
+
+    // The same again changes nothing; a change is a new revision.
+    await h.sql(courseSql(later, 99));
+    expect(await revisions()).toEqual([{ revision: 1 }]);
+    await h.sql(courseSql({ ...later, title: 'Till basics, again' }, 99));
+    expect(await revisions()).toEqual([{ revision: 1 }, { revision: 2 }]);
+    await library.refresh();
+    expect(library.find(later.slug)?.title).toBe('Till basics, again');
+
+    // Broken by hand, it isn't shown: the version before stays.
+    await h.sql(
+      `update learning_courses set content = content - 'lessons' where slug = $1`,
+      [later.slug],
+    );
+    await library.refresh();
+    expect(library.find(later.slug)?.title).toBe('Till basics, again');
+
+    await h.sql(
+      `update learning_courses set status = 'retired' where slug = $1`,
+      [later.slug],
+    );
+    await library.refresh();
+    expect(await slugs()).not.toContain(later.slug);
+    expect((await get('hr', `/courses/${later.slug}`)).status).toBe(404);
+
+    for (const table of ['learning_courses', 'learning_course_revisions']) {
+      await h.sql(`delete from ${table} where slug = $1`, [later.slug]);
+    }
   });
 });

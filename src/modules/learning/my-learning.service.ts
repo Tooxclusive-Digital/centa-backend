@@ -11,15 +11,15 @@ import type { User } from 'src/common/types/user.type';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 
+import { CourseLibrary } from './course-library.service';
 import type { AnswerDto } from './dto/learning.dto';
-import { COURSES } from './content';
 import { CertificatesService } from './certificates.service';
 import { EnrolmentsService } from './enrolments.service';
 import {
   type LearningRecord,
   LearningRecordsService,
 } from './learning-records.service';
-import { courseOr404, LearningRulesService } from './learning-rules.service';
+import { LearningRulesService } from './learning-rules.service';
 import { editionOf, findLesson, markedQuestions, slidesOf } from './lessons';
 import { isSelfAssigned } from './progress';
 import {
@@ -35,6 +35,7 @@ const UPDATED = 'This lesson has just been updated. Open it again to carry on.';
 export class MyLearningService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
+    private readonly courses: CourseLibrary,
     private readonly scope: TeamScopeService,
     private readonly enrolments: EnrolmentsService,
     private readonly records: LearningRecordsService,
@@ -66,26 +67,27 @@ export class MyLearningService {
       this.records.list(user.companyId, { employeeId }),
     ]);
     const theirs = new Set(rows.map((row) => row.course.slug));
-    return COURSES.filter(
-      (course) => open.has(course.slug) && !theirs.has(course.slug),
-    ).map((course) => {
-      const [first] = course.lessons;
-      return {
-        slug: course.slug,
-        title: course.title,
-        category: course.category,
-        summary: course.summary,
-        colour: course.colour,
-        picture: first.slides[0].picture,
-        lessons: course.lessons.length,
-        first: { code: first.code, title: first.title },
-      };
-    });
+    return this.courses
+      .all()
+      .filter((course) => open.has(course.slug) && !theirs.has(course.slug))
+      .map((course) => {
+        const [first] = course.lessons;
+        return {
+          slug: course.slug,
+          title: course.title,
+          category: course.category,
+          summary: course.summary,
+          colour: course.colour,
+          picture: first.slides[0].picture,
+          lessons: course.lessons.length,
+          first: { code: first.code, title: first.title },
+        };
+      });
   }
 
   /** Puts them on a course HR has opened to staff. */
   async start(slug: string, user: User) {
-    courseOr404(slug);
+    this.courses.orNotFound(slug);
     const employeeId = await this.scope.employeeIdOf(user);
     if (!employeeId) throw new NotFoundException('You don’t have a profile.');
     await this.enrolments.pickUp(slug, employeeId, user);
@@ -232,7 +234,7 @@ export class MyLearningService {
   }
 
   private async mine(slug: string, user: User): Promise<LearningRecord> {
-    courseOr404(slug);
+    this.courses.orNotFound(slug);
     const employeeId = await this.scope.employeeIdOf(user);
     const [row] = employeeId
       ? await this.records.list(user.companyId, { slug, employeeId })

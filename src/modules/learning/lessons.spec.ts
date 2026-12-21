@@ -1,10 +1,10 @@
-import { COURSES } from './content';
-import type { Draw, Picture } from './content/draw';
+import { COURSES } from '../../../courses';
+import type { CourseSource } from './content/types';
+import { courseProblems } from './course-checks';
 import {
   findLesson,
   editionOf,
   markedQuestions,
-  ruleFields,
   ruleParts,
   rulesFilled,
   slidesOf,
@@ -14,27 +14,9 @@ const lessons = COURSES.flatMap((course) =>
   course.lessons.map((lesson) => ({ course, lesson })),
 );
 
-/** Every number put on a picture. */
-function marksIn(picture: Picture) {
-  const marks: number[] = [];
-  JSON.stringify(picture, (key, value: unknown) => {
-    if (key === 'mark' && typeof value === 'number') marks.push(value);
-    return value;
-  });
-  return marks;
-}
-
-const tablesIn = (picture: Picture) => {
-  const found: [cols: number, rows: unknown[][]][] = [];
-  const look = (parts: Draw[]) =>
-    parts.forEach((part) => {
-      if (part.is === 'table') found.push([part.cols.length, part.rows]);
-      if (part.is === 'card') look(part.body);
-      if (part.is === 'split') look([...part.left, ...part.right]);
-    });
-  look(picture.body);
-  return found;
-};
+/** As the app reads it back from the database. */
+const stored = (course: CourseSource) =>
+  JSON.parse(JSON.stringify(course)) as CourseSource;
 
 describe('course content', () => {
   it('has the four SalesCenta courses and two on customer service, 69 lessons in all', () => {
@@ -50,70 +32,18 @@ describe('course content', () => {
     ]);
   });
 
-  it('has a lesson whose picture stands for each course', () => {
-    for (const course of COURSES) {
+  it.each(COURSES.map((course) => [course.slug, course] as const))(
+    '%s is fit to publish',
+    (_slug, course) => {
+      expect(courseProblems(stored(course))).toEqual([]);
       expect(findLesson(course, course.sample)).toBeDefined();
-    }
-  });
+    },
+  );
 
-  it('gives every lesson its own code', () => {
+  it('gives every lesson its own code, across every course', () => {
     const codes = lessons.map(({ lesson }) => lesson.code);
     expect(new Set(codes).size).toBe(codes.length);
   });
-
-  it.each(lessons.map(({ lesson }) => [lesson.code, lesson] as const))(
-    '%s is complete',
-    (_code, lesson) => {
-      expect(lesson.slides.length).toBeGreaterThanOrEqual(2);
-      expect(lesson.facts).toHaveLength(4);
-      if (lesson.flow) expect(lesson.flow.stages).toContain(lesson.flow.to);
-      if (lesson.beforeNote) expect(lesson.before?.length).toBeTruthy();
-      expect([2, 3]).toContain(lesson.questions.length);
-      // Short enough to say out loud, and to fill a slide.
-      if (lesson.remember) {
-        expect(lesson.remember.rule.length).toBeLessThanOrEqual(50);
-        expect(lesson.remember.turn.length).toBeLessThanOrEqual(150);
-      }
-      for (const question of lesson.questions) {
-        expect(new Set(question.options).size).toBe(3);
-        expect(question.why).toBeTruthy();
-        expect(question.hint).toBeTruthy();
-      }
-      // Every blank is well formed, with a key used once.
-      const keys = ruleFields(lesson).map((field) => field.key);
-      expect(new Set(keys).size).toBe(keys.length);
-      if (lesson.rules) expect(keys.length).toBeGreaterThan(0);
-      for (const line of lesson.rules ?? []) {
-        const words = ruleParts(line)
-          .map((part) => ('text' in part ? part.text : ''))
-          .join('');
-        expect(words).not.toMatch(/[{}|]/);
-      }
-      for (const slide of lesson.slides) {
-        const { points, tip = '', careful = '', picture } = slide;
-        expect(points.length).toBeGreaterThanOrEqual(2);
-        expect(points.length).toBeLessThanOrEqual(6);
-        for (const words of [...points, tip, careful]) {
-          expect(words.length).toBeLessThanOrEqual(230);
-          expect((words.match(/\*\*/g) ?? []).length % 2).toBe(0);
-        }
-        // One slide, one screenful: it has to fit beside the picture.
-        const length = [...points, tip, careful].join('').length;
-        expect([slide.title, length <= 760]).toEqual([slide.title, true]);
-        // The numbers on the picture are the numbers of the points.
-        const marks = marksIn(picture);
-        expect([slide.title, marks.length > 0]).toEqual([slide.title, true]);
-        for (const mark of marks) {
-          expect(mark).toBeGreaterThanOrEqual(1);
-          expect(mark).toBeLessThanOrEqual(points.length);
-        }
-        expect(picture.alt).toBeTruthy();
-        for (const [cols, rows] of tablesIn(picture)) {
-          for (const row of rows) expect(row).toHaveLength(cols);
-        }
-      }
-    },
-  );
 
   it('does not always put the right answer in the same place', () => {
     const places = lessons.flatMap(({ lesson }) =>
@@ -134,6 +64,44 @@ describe('course content', () => {
         );
       });
     }
+  });
+});
+
+describe('course checks', () => {
+  // What the app runs on every course it reads, so a row edited by hand
+  // can't put a broken lesson in front of anyone.
+  it('says what is wrong, lesson by lesson', () => {
+    const course = stored(COURSES[1]);
+    const [first, second, third, fourth] = course.lessons;
+    Object.assign(course, { colour: 'pink', sample: 'T-99' });
+    second.code = first.code;
+    first.questions[0].options = ['Yes', 'Yes', 'No'];
+    first.slides[0].points = ['Only one'];
+    third.slides[0].picture.body.push({ is: 'video', mark: 9 } as never);
+    fourth.remember = { rule: 'x'.repeat(51), turn: 'Try it.' };
+    expect(courseProblems(course)).toEqual([
+      'Its colour must be one of teal, blue, plum, green, clay, indigo.',
+      'Its sample, T-99, isn’t one of its lessons.',
+      'Two lessons are T-01.',
+      'T-01: Question 1 needs three different answers, the right one first.',
+      'T-01: “Set up the till”: It needs two to six points.',
+      'T-03: “Change the cart”: Its picture has a 9, but there are 4 points.',
+      'T-03: “Change the cart”: Its picture has a part the dashboard can’t draw: video.',
+      'T-04: What to remember must be 50 letters at most.',
+    ]);
+  });
+
+  it('takes anything, as a row may not be a course at all', () => {
+    expect(courseProblems(null)).toEqual(['It isn’t a course.']);
+    expect(courseProblems('text')).toEqual(['It isn’t a course.']);
+    expect(courseProblems({ slug: 'some-course', lessons: [null] })).toContain(
+      'Lesson 1 isn’t a lesson.',
+    );
+    const course = stored(COURSES[1]);
+    (course.lessons[0] as { slides: unknown }).slides = [null, null];
+    expect(courseProblems(course)).toEqual([
+      'It isn’t a course: something it needs is missing.',
+    ]);
   });
 });
 

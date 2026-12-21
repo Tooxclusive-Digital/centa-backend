@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 
 import type { User } from 'src/common/types/user.type';
@@ -11,7 +6,7 @@ import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
 
-import { COURSES } from './content';
+import { CourseLibrary } from './course-library.service';
 import type { SaveRulesDto } from './dto/learning.dto';
 import {
   findLesson,
@@ -26,17 +21,12 @@ const MAX_VALUE = 120;
 
 export type LessonRules = { values: RuleValues; version: number };
 
-export function courseOr404(slug: string) {
-  const course = COURSES.find((c) => c.slug === slug);
-  if (!course) throw new NotFoundException('Course not found.');
-  return course;
-}
-
 /** What each company writes in the blanks our lessons leave. */
 @Injectable()
 export class LearningRulesService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
+    private readonly courses: CourseLibrary,
     private readonly audit: AuditService,
   ) {}
 
@@ -89,7 +79,7 @@ export class LearningRulesService {
 
   /** The lessons with blanks, and what's in them, for HR to fill in. */
   async forEditing(companyId: string, slug: string) {
-    const course = courseOr404(slug);
+    const course = this.courses.orNotFound(slug);
     const saved = await this.of(companyId, slug);
     return course.lessons
       .filter((lesson) => lesson.rules?.length)
@@ -106,7 +96,7 @@ export class LearningRulesService {
 
   /** Saves the lessons sent. Only one that really changed is marked changed. */
   async save(slug: string, dto: SaveRulesDto, user: User) {
-    const course = courseOr404(slug);
+    const course = this.courses.orNotFound(slug);
     const saved = await this.of(user.companyId, slug);
     const changed: string[] = [];
 

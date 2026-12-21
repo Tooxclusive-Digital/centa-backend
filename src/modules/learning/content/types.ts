@@ -1,10 +1,26 @@
 /**
- * Courses are written by Centa and ship with the code: there is no course
- * builder. A course is a list of short lessons, each a run of slides and two
- * or three questions. What a company adds is its own rules, in the blanks we leave.
+ * Courses are written by Centa: there is no course builder. A course is a
+ * list of short lessons, each a run of slides and two or three questions.
+ * What a company adds is its own rules, in the blanks we leave.
+ *
+ * They're written in TypeScript under courses/ at the top of the backend,
+ * and published into learning_courses by running the SQL that
+ * `npm run course:sql` writes. The app reads them from there, so a new
+ * course needs no deploy.
  */
 
 import type { Picture } from './draw';
+
+export const COURSE_COLOURS = [
+  'teal',
+  'blue',
+  'plum',
+  'green',
+  'clay',
+  'indigo',
+] as const;
+
+export type CourseColour = (typeof COURSE_COLOURS)[number];
 
 /**
  * One step, on one slide: its points beside a picture of the screen. The
@@ -73,14 +89,18 @@ export type CourseSource = {
   /** In links and in the database. Never changes. */
   slug: string;
   title: string;
-  category: 'Sales' | 'Inventory' | 'Customer service';
+  /** Courses are grouped by it in the library. A new one needs no code. */
+  category: string;
   summary: string;
   /** Who it's written for, in words. */
   audience: string;
   /** Job titles it usually suits, to suggest when assigning. */
   suggestedRoles: string[];
-  /** The ground its first slides sit on, so courses are told apart. */
-  colour: 'teal' | 'blue' | 'plum' | 'green' | 'clay' | 'indigo';
+  /**
+   * The ground its first slides sit on, so courses are told apart. The
+   * dashboard has a style for each, so a new colour needs a deploy there.
+   */
+  colour: CourseColour;
   /** The latest course is shown first, in full. */
   addedOn: string;
   /** The lesson whose first picture stands for the course. */

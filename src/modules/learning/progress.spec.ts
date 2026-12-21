@@ -1,4 +1,4 @@
-import { COURSES } from './content';
+import { COURSES } from '../../../courses';
 import { addDays, dayLabel, progressOf } from './progress';
 
 const course = { ...COURSES[0], lessons: COURSES[0].lessons.slice(0, 3) };

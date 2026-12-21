@@ -23,10 +23,9 @@ import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
-import { COURSES } from './content';
+import { CourseLibrary } from './course-library.service';
 import type { AssignCoursesDto } from './dto/learning.dto';
 import { LearningNoticesService } from './learning-notices.service';
-import { courseOr404 } from './learning-rules.service';
 import { addDays, dayLabel, today } from './progress';
 import {
   learningAssignments,
@@ -73,6 +72,7 @@ const isOpen = (companyId: string, slug?: string) =>
 export class EnrolmentsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
+    private readonly courses: CourseLibrary,
     private readonly audit: AuditService,
     private readonly notices: LearningNoticesService,
   ) {}
@@ -140,7 +140,9 @@ export class EnrolmentsService {
 
   /** Gives one course or several to the same people, by the same date. */
   async assign(dto: AssignCoursesDto, user: User) {
-    const courses = unique(dto.slugs).map(courseOr404);
+    const courses = unique(dto.slugs).map((slug) =>
+      this.courses.orNotFound(slug),
+    );
     const { companyId } = user;
     if (!dto.dueDays === !dto.dueOn) {
       throw new BadRequestException('Choose when it should be finished.');
@@ -307,7 +309,7 @@ export class EnrolmentsService {
     const given: Given[] = [];
     for (const assignment of standing) {
       // A course we've retired.
-      if (!COURSES.some((c) => c.slug === assignment.courseSlug)) continue;
+      if (!this.courses.find(assignment.courseSlug)) continue;
       const who = await this.matching(
         assignment,
         and(
@@ -360,7 +362,7 @@ export class EnrolmentsService {
 
   /** Lets staff start a course themselves, or stops that. Whoever has started keeps it. */
   async setOpen(slug: string, open: boolean, user: User) {
-    const course = courseOr404(slug);
+    const course = this.courses.orNotFound(slug);
     const { companyId } = user;
     if (open === (await this.openSlugs(companyId)).has(slug)) return { open };
     if (open) {
@@ -395,7 +397,7 @@ export class EnrolmentsService {
 
   /** Someone starts an open course. Nothing changes if they already have it. */
   async pickUp(slug: string, employeeId: string, user: User) {
-    const course = courseOr404(slug);
+    const course = this.courses.orNotFound(slug);
     const [offer] = await this.db
       .select()
       .from(learningAssignments)
@@ -522,7 +524,7 @@ export class EnrolmentsService {
     }
     for (const { courses, who } of groups.values()) {
       const [first] = courses;
-      const course = courseOr404(first.slug);
+      const course = this.courses.orNotFound(first.slug);
       const due = courses.map((one) => one.dueOn).sort();
       const by = `${new Set(due).size > 1 ? 'The first is due' : 'Finish'} by ${dayLabel(due[0])}.`;
       void this.notices.tell(companyId, who, {
@@ -532,7 +534,7 @@ export class EnrolmentsService {
             : `New course: ${course.title}`,
         body:
           courses.length > 1
-            ? `${courses.map((one) => courseOr404(one.slug).title).join(', ')}. ${by}`
+            ? `${courses.map((one) => this.courses.orNotFound(one.slug).title).join(', ')}. ${by}`
             : `${course.lessons.length} short lessons. ${by}`,
         courseSlug: course.slug,
       });

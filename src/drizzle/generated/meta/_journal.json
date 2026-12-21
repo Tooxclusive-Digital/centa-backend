@@ -337,6 +337,13 @@
       "when": 1797846941162,
       "tag": "0047_learn_self_assigned",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797857440572,
+      "tag": "0048_learn_courses",
+      "breakpoints": true
     }
   ]
 }

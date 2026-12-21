@@ -14,11 +14,45 @@ import {
 } from 'drizzle-orm/pg-core';
 import { companies, employees, users } from 'src/drizzle/schema';
 
+import type { CourseSource } from '../content/types';
+
 /**
- * Learn. Courses are written by Centa and live in the code (../content), so
- * tables point to them by slug and lesson code. What's here belongs to a
+ * Learn. Courses are written by Centa and published into learning_courses;
+ * the other tables point to them by slug and lesson code. Those belong to a
  * company: its rules, who takes what, and how they're getting on.
  */
+
+/**
+ * The courses, one row each, the whole of one in `content`. They're
+ * published by running the SQL that `npm run course:sql` writes, never from
+ * the app, and the app picks them up within a minute.
+ */
+export const learningCourses = pgTable('learning_courses', {
+  slug: varchar('slug', { length: 60 }).primaryKey(),
+  content: jsonb('content').$type<CourseSource>().notNull(),
+  // Its place in the library, lowest first.
+  position: integer('position').notNull(),
+  // A retired course is hidden everywhere, as if it had never been published.
+  status: varchar('status', { length: 12 })
+    .$type<'published' | 'retired'>()
+    .notNull()
+    .default('published'),
+  // Goes up each time its content changes.
+  revision: integer('revision').notNull().default(1),
+  publishedAt: timestamp('published_at').notNull().defaultNow(),
+});
+
+/** Each version of a course as it was published, to see or go back to. */
+export const learningCourseRevisions = pgTable(
+  'learning_course_revisions',
+  {
+    slug: varchar('slug', { length: 60 }).notNull(),
+    revision: integer('revision').notNull(),
+    content: jsonb('content').$type<CourseSource>().notNull(),
+    publishedAt: timestamp('published_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.slug, t.revision] })],
+);
 
 /** What a company wrote in the blanks of one lesson. */
 export const learningCompanyRules = pgTable(

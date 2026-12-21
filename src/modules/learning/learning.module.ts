@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { CompanySettingsModule } from 'src/company-settings/company-settings.module';
 
 import { CertificatesService } from './certificates.service';
+import { CourseLibrary } from './course-library.service';
 import { EnrolmentsService } from './enrolments.service';
 import { LearningAdminService } from './learning-admin.service';
 import { LearningNoticesService } from './learning-notices.service';
@@ -18,6 +19,7 @@ import { MyLearningService } from './my-learning.service';
   controllers: [LearningController],
   providers: [
     CertificatesService,
+    CourseLibrary,
     EnrolmentsService,
     LearningAdminService,
     LearningNoticesService,

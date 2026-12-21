@@ -13,7 +13,7 @@ import { companies, users } from 'src/drizzle/schema';
 import type { db } from 'src/drizzle/types/drizzle';
 import { ContactEmailService } from 'src/modules/notification/services/contact-email.service';
 
-import { COURSES } from './content';
+import { CourseLibrary } from './course-library.service';
 import { CertificatesService } from './certificates.service';
 import { EnrolmentsService } from './enrolments.service';
 import { LearningNoticesService } from './learning-notices.service';
@@ -21,7 +21,7 @@ import {
   type LearningRecord,
   LearningRecordsService,
 } from './learning-records.service';
-import { courseOr404, LearningRulesService } from './learning-rules.service';
+import { LearningRulesService } from './learning-rules.service';
 import { findLesson, markedQuestions, rulesFilled, slidesOf } from './lessons';
 import { dayLabel, isSelfAssigned, today } from './progress';
 import {
@@ -36,6 +36,7 @@ export class LearningAdminService {
 
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
+    private readonly courses: CourseLibrary,
     private readonly rules: LearningRulesService,
     private readonly enrolments: EnrolmentsService,
     private readonly records: LearningRecordsService,
@@ -50,7 +51,7 @@ export class LearningAdminService {
       this.enrolments.openSlugs(user.companyId),
     ]);
     return Promise.all(
-      COURSES.map(async (course) => {
+      this.courses.all().map(async (course) => {
         const on = rows.filter((row) => row.course.slug === course.slug);
         const picked = on.filter((row) => isSelfAssigned(row.enrolment));
         const saved = await this.rules.of(user.companyId, course.slug);
@@ -78,7 +79,7 @@ export class LearningAdminService {
   }
 
   async course(slug: string, user: User) {
-    const course = courseOr404(slug);
+    const course = this.courses.orNotFound(slug);
     const [saved, standing, open, certificates] = await Promise.all([
       this.rules.of(user.companyId, slug),
       this.enrolments.standing(user.companyId, slug),
@@ -113,7 +114,7 @@ export class LearningAdminService {
 
   /** A lesson as staff see it, with the answers. Nothing is recorded. */
   async preview(slug: string, code: string, user: User) {
-    const course = courseOr404(slug);
+    const course = this.courses.orNotFound(slug);
     const lesson = findLesson(course, code);
     if (!lesson) throw new NotFoundException('Lesson not found.');
     const rules = (await this.rules.of(user.companyId, slug)).get(code);
@@ -131,7 +132,7 @@ export class LearningAdminService {
   }
 
   async people(slug: string, user: User) {
-    const course = courseOr404(slug);
+    const course = this.courses.orNotFound(slug);
     await this.enrolments.catchUp(user.companyId);
     const rows = await this.records.list(user.companyId, { slug });
 
@@ -177,7 +178,7 @@ export class LearningAdminService {
    * Someone who picked it themselves is only reminded by name.
    */
   async remind(slug: string, employeeIds: string[] | undefined, user: User) {
-    const course = courseOr404(slug);
+    const course = this.courses.orNotFound(slug);
     const now = today();
     const wanted = employeeIds && new Set(employeeIds);
     const rows = (await this.records.list(user.companyId, { slug })).filter(

@@ -11,8 +11,8 @@ import { companies } from 'src/drizzle/schema';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
 
+import { CourseLibrary } from './course-library.service';
 import { LearningRecordsService } from './learning-records.service';
-import { courseOr404 } from './learning-rules.service';
 import { learningEnrolments } from './schema/learning.schema';
 
 type Certificate = {
@@ -78,6 +78,7 @@ footer strong { display: block; margin-top: 1mm; font-size: 13pt; color: #14212b
 export class CertificatesService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
+    private readonly courses: CourseLibrary,
     private readonly scope: TeamScopeService,
     private readonly records: LearningRecordsService,
     private readonly settings: CompanySettingsService,
@@ -101,7 +102,7 @@ export class CertificatesService {
    * everyone who finished in the meantime.
    */
   async setGiven(slug: string, on: boolean, user: User) {
-    const course = courseOr404(slug);
+    const course = this.courses.orNotFound(slug);
     const { companyId } = user;
     if (on === (await this.areGiven(companyId, slug))) return { on };
     await this.settings.setSetting(companyId, settingOf(slug), on);
@@ -143,7 +144,7 @@ export class CertificatesService {
   }
 
   async forCourse(slug: string, companyId: string, employeeId?: string) {
-    const course = courseOr404(slug);
+    const course = this.courses.orNotFound(slug);
     const [[company], rows] = await Promise.all([
       this.db
         .select({ name: companies.name })

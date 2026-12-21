@@ -6,7 +6,7 @@ import { departments, employees, jobRoles, users } from 'src/drizzle/schema';
 import type { db } from 'src/drizzle/types/drizzle';
 import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
-import { COURSES } from './content';
+import { CourseLibrary } from './course-library.service';
 import { LearningRulesService } from './learning-rules.service';
 import { progressOf } from './progress';
 import {
@@ -22,10 +22,19 @@ type Filter = { slug?: string; employeeId?: string };
 export class LearningRecordsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
+    private readonly courses: CourseLibrary,
     private readonly rules: LearningRulesService,
   ) {}
 
   async list(companyId: string, filter: Filter = {}) {
+    // As they are now: a course published meanwhile waits for the next call.
+    const courses = new Map(
+      this.courses.all().map((course) => [course.slug, course]),
+    );
+    const slugs = [...courses.keys()].filter(
+      (slug) => !filter.slug || slug === filter.slug,
+    );
+    if (!slugs.length) return [];
     const enrolments = await this.db
       .select({
         enrolment: learningEnrolments,
@@ -43,10 +52,7 @@ export class LearningRecordsService {
       .where(
         and(
           eq(learningEnrolments.companyId, companyId),
-          inArray(
-            learningEnrolments.courseSlug,
-            filter.slug ? [filter.slug] : COURSES.map((course) => course.slug),
-          ),
+          inArray(learningEnrolments.courseSlug, slugs),
           filter.employeeId
             ? eq(learningEnrolments.employeeId, filter.employeeId)
             : undefined,
@@ -87,7 +93,7 @@ export class LearningRecordsService {
     }
 
     return enrolments.map(({ enrolment, firstName, lastName, ...person }) => {
-      const course = COURSES.find((c) => c.slug === enrolment.courseSlug)!;
+      const course = courses.get(enrolment.courseSlug)!;
       const theirs = answersOf.get(enrolment.id) ?? [];
       return {
         enrolment,

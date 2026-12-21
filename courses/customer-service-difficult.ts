@@ -20,8 +20,8 @@ import {
   then,
   us,
   wrong,
-} from './draw';
-import type { CourseSource } from './types';
+} from '../src/modules/learning/content/draw';
+import type { CourseSource } from '../src/modules/learning/content/types';
 
 /**
  * Written by Centa for Nigerian workplaces. What the law says comes from the

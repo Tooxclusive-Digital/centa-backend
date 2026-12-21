@@ -24,8 +24,8 @@ import {
   card,
   split,
   dialog,
-} from './draw';
-import type { CourseSource } from './types';
+} from '../src/modules/learning/content/draw';
+import type { CourseSource } from '../src/modules/learning/content/types';
 
 /** From the SalesCenta Sales Lead SOP, version 1.0, December 2026, with
  * SalesCenta's screens as they were on 21 December. */

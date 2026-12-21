@@ -126,7 +126,7 @@ export class LeaveRequestService {
 
     if (
       eligibility.departments &&
-      !eligibility.departments.includes(employee.department)
+      !eligibility.departments.includes(employee.department ?? '')
     ) {
       throw new ForbiddenException(
         'You are not eligible based on your department.',

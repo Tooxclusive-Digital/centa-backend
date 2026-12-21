@@ -28,6 +28,8 @@ import { SearchEmployeesDto } from './dto/search-employees.dto';
 import { CreateEmployeeMultiDetailsDto } from './dto/create-employee-multi-details.dto';
 import { EmployeeProfileDto } from './dto/update-employee-details.dto';
 import { EmployeesBulkImportWriteService } from './employees-bulk-import-write.service';
+import { MAX_IMPORT_ROWS } from './employee-import-fields';
+import { EmployeeImportDto } from './dto/employee-import.dto';
 import { EmployeesExportService } from './employees-export.service';
 import { parseListScope } from './employment-status';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
@@ -96,13 +98,50 @@ export class EmployeesController extends BaseController {
       .send(buffer);
   }
 
+  /** A whole file at once: its rows import as they are, headers matched loosely. */
   @Post('bulk')
   @UseGuards(JwtAuthGuard)
-  @Audit({ action: 'Department Bulk Up', entity: 'Departments' })
+  @Audit({ action: 'Bulk Create', entity: 'Employee' })
   @SetMetadata('permissions', ['employees.bulk_create'])
-  @UseInterceptors(FileParseInterceptor({ field: 'file', maxRows: 600 }))
+  @UseInterceptors(
+    FileParseInterceptor({ field: 'file', maxRows: MAX_IMPORT_ROWS }),
+  )
   async bulkCreate(@Body() rows: any[], @CurrentUser() user: User) {
     return this.employeesBulk.bulkCreate(user, rows);
+  }
+
+  /** Step 1 of an upload: the file's headers and rows, for matching its columns. */
+  @Post('bulk/read')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['employees.bulk_create'])
+  @UseInterceptors(
+    FileParseInterceptor({ field: 'file', maxRows: MAX_IMPORT_ROWS }),
+  )
+  readUpload(@Body() rows: Record<string, unknown>[]) {
+    const headers: string[] = [];
+    for (const row of rows) {
+      for (const header of Object.keys(row)) {
+        if (header && !headers.includes(header)) headers.push(header);
+      }
+    }
+    return { headers, rows };
+  }
+
+  /** Step 2: what importing these rows would do, saving nothing. */
+  @Post('bulk/check')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['employees.bulk_create'])
+  checkUpload(@Body() body: EmployeeImportDto, @CurrentUser() user: User) {
+    return this.employeesBulk.check(user, body.rows, body.choices);
+  }
+
+  /** Step 3: import the rows that can be, as checked. */
+  @Post('bulk/import')
+  @UseGuards(JwtAuthGuard)
+  @Audit({ action: 'Bulk Create', entity: 'Employee' })
+  @SetMetadata('permissions', ['employees.bulk_create'])
+  importUpload(@Body() body: EmployeeImportDto, @CurrentUser() user: User) {
+    return this.employeesBulk.bulkCreate(user, body.rows, body.choices);
   }
 
   @Post('generate-id')
@@ -166,6 +205,14 @@ export class EmployeesController extends BaseController {
       user.companyId,
       parseListScope(status),
     );
+  }
+
+  /** Current staff whose record isn't complete, and what each is missing. */
+  @Get('missing-details')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['employees.read_all'])
+  findMissingDetails(@CurrentUser() user: User) {
+    return this.employeesService.findMissingDetails(user.companyId);
   }
 
   // Names and employee numbers for pickers, which staff use too.

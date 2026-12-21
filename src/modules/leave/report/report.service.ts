@@ -102,12 +102,12 @@ export class LeaveReportService {
     if (onlyEmployeeIds && !onlyEmployeeIds.size) return [];
     return this.db
       .select({
-        departmentName: departments.name,
+        departmentName: sql<string>`COALESCE(${departments.name}, 'No department')`,
         totalLeaveDays: sql<number>`SUM(${leaveRequests.totalDays})`,
       })
       .from(leaveRequests)
       .innerJoin(employees, eq(leaveRequests.employeeId, employees.id))
-      .innerJoin(departments, eq(employees.departmentId, departments.id))
+      .leftJoin(departments, eq(employees.departmentId, departments.id))
       .where(
         and(
           eq(leaveRequests.companyId, companyId),

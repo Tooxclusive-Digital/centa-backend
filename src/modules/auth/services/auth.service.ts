@@ -460,12 +460,9 @@ export class AuthService {
 
     // Only block if a record exists and is explicitly inactive
     // (admins/super_admins may not have an employee record — let them through)
-    // Probation and leave are still employed; only leavers are kept out.
-    const canSignIn = ['active', 'probation', 'on_leave'];
-    if (
-      employeeRecord &&
-      !canSignIn.includes(employeeRecord.employmentStatus as string)
-    ) {
+    // Only leavers are kept out, as with a token they already have. People
+    // still onboarding sign in to do their tasks.
+    if (employeeRecord && isLeaver(employeeRecord.employmentStatus)) {
       this.logger.warn(
         {
           userId: user.id,

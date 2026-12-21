@@ -8,6 +8,7 @@ import {
   Patch,
   Body,
   Delete,
+  Query,
 } from '@nestjs/common';
 import { RunService } from './run.service';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
@@ -38,6 +39,14 @@ export class RunController extends BaseController {
   ) {
     const payrollDate = date || new Date().toISOString();
     return this.runService.calculatePayrollForCompany(user, payrollDate, '');
+  }
+
+  /** Who a run on this date would leave out, and who needs a detail fixed first. */
+  @Get('readiness')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['payroll.run.calculate'])
+  getReadiness(@CurrentUser() user: User, @Query('date') date?: string) {
+    return this.runService.readiness(user.companyId, date);
   }
 
   @Get(':payRunId')

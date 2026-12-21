@@ -40,6 +40,7 @@ import { SalaryAdvanceService } from '../salary-advance/salary-advance.service';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
 import Decimal from 'decimal.js';
 import { annualPaye } from './paye';
+import { startsAfterPayMonth } from './started';
 import { salaryAdvance } from '../salary-advance/schema/salary-advance.schema';
 import { expenses } from 'src/modules/expenses/schema/expense.schema';
 import { PayrollApprovalEmailService } from 'src/modules/notification/services/payroll-approval.service';
@@ -49,6 +50,7 @@ import {
   CURRENT_EMPLOYMENT_STATUSES,
   LEAVER_EMPLOYMENT_STATUSES,
 } from 'src/modules/core/employees/employment-status';
+import { findGaps } from 'src/modules/core/employees/employee-gaps';
 
 // ===== Constants =====
 const D_HUNDRED = new Decimal(100);
@@ -618,6 +620,66 @@ export class RunService {
     return savedPayroll;
   }
 
+  /**
+   * Who to sort out before a run on this date: people it would leave out (no
+   * salary yet, or still onboarding after their start date), then people it
+   * pays who have no pay group or no bank account to pay into. People who
+   * start after that month have nothing to sort out yet, so they're apart.
+   */
+  async readiness(companyId: string, date?: string) {
+    const payDate = /^\d{4}-\d{2}-\d{2}/.test(date ?? '')
+      ? date!.slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+    const everyone = await findGaps(this.db, companyId, [
+      ...CURRENT_EMPLOYMENT_STATUSES,
+      'onboarding',
+    ]);
+    const startsLater = (person: (typeof everyone)[number]) =>
+      startsAfterPayMonth(person.employmentStartDate, payDate);
+    const people = everyone.filter((person) => !startsLater(person));
+
+    const toFix = people.flatMap((person) => {
+      const onboarding = person.employmentStatus === 'onboarding';
+      if (onboarding && person.employmentStartDate.slice(0, 10) > payDate) {
+        return [];
+      }
+      const missing = person.missing.filter(
+        (gap) =>
+          gap === 'salary' || gap === 'payGroup' || gap === 'bankAccount',
+      );
+      if (!onboarding && !missing.length) return [];
+      return [
+        {
+          id: person.id,
+          name: `${person.firstName} ${person.lastName}`,
+          email: person.email,
+          jobRole: person.jobRole,
+          department: person.department,
+          missing,
+          onboarding,
+          leftOut: onboarding || !person.hasSalaryRecord,
+        },
+      ];
+    });
+
+    return {
+      payDate,
+      /** People the run would pay. */
+      ready: people.filter(
+        (person) =>
+          person.employmentStatus !== 'onboarding' && person.hasSalaryRecord,
+      ).length,
+      leftOut: toFix.filter((person) => person.leftOut).length,
+      /** Not in the run because their first day is after its month. */
+      startLater: everyone.filter(startsLater).map((person) => ({
+        id: person.id,
+        name: `${person.firstName} ${person.lastName}`,
+        startDate: person.employmentStartDate.slice(0, 10),
+      })),
+      people: toFix.sort((a, b) => Number(b.leftOut) - Number(a.leftOut)),
+    };
+  }
+
   async calculatePayrollForCompany(
     user: User,
     payrollDate: string,
@@ -632,23 +694,54 @@ export class RunService {
     const allEmployees = await this.db
       .select({
         id: employees.id,
+        firstName: employees.firstName,
+        lastName: employees.lastName,
         employmentStatus: employees.employmentStatus,
         payGroupId: employees.payGroupId,
+        startDate: employees.employmentStartDate,
+        hasSalary: sql<boolean>`exists (
+          select 1 from employee_compensations c
+          where c.employee_id = employees.id
+        )`,
       })
       .from(employees)
       .where(and(...baseConditions))
       .execute();
 
     // Everyone still employed is paid, including people on probation or leave.
-    const employeesList = allEmployees.filter((e) =>
+    const current = allEmployees.filter((e) =>
       (CURRENT_EMPLOYMENT_STATUSES as readonly string[]).includes(
         e.employmentStatus,
       ),
     );
 
-    if (employeesList.length === 0) {
+    if (current.length === 0) {
       throw new BadRequestException(
         `No current employees found for company ${companyId}${groupId ? ` in group ${groupId}` : ''}`,
+      );
+    }
+
+    // Nobody is paid for a month before the one they start in.
+    const notStarted = current.filter((e) =>
+      startsAfterPayMonth(e.startDate, payrollDate),
+    );
+    const started = current.filter((e) => !notStarted.includes(e));
+    if (started.length === 0) {
+      throw new BadRequestException(
+        'Nobody has started by the end of this month, so there’s nobody to pay.',
+      );
+    }
+
+    // People can be added before their pay is agreed. They're left out, and
+    // listed before the run (see readiness), rather than stopping it.
+    const employeesList = started.filter((e) => e.hasSalary);
+    const leftOut = started
+      .filter((e) => !e.hasSalary)
+      .map((e) => ({ id: e.id, name: `${e.firstName} ${e.lastName}` }));
+
+    if (employeesList.length === 0) {
+      throw new BadRequestException(
+        'Nobody has a salary yet. Add at least one person’s salary, then run payroll.',
       );
     }
 
@@ -671,6 +764,15 @@ export class RunService {
       .execute();
 
     const payrollRunId = existingRun?.payrollRunId ?? uuidv4();
+
+    if (existingRun) {
+      await this.takeOutOfRun(
+        companyId,
+        payrollRunId,
+        payrollDate,
+        notStarted.map((e) => e.id),
+      );
+    }
 
     // 3) Approval workflow bootstrap (unchanged)
     let [workflow] = await this.db
@@ -877,12 +979,56 @@ export class RunService {
         payrollRunId,
         payrollDate,
         employeeCount: employeesList.length,
+        /** Current staff with no salary yet. */
+        leftOut,
         approvalWorkflowId: workflowId,
       };
     } finally {
       // Always clear to avoid cross-request bleed
       this.hot.clearRunCache();
     }
+  }
+
+  /**
+   * Removes people from a run worked out earlier, such as someone whose start
+   * date has since moved to a later month. What's been paid stays.
+   */
+  private async takeOutOfRun(
+    companyId: string,
+    payrollRunId: string,
+    payrollDate: string,
+    employeeIds: string[],
+  ) {
+    if (!employeeIds.length) return;
+    await this.db.transaction(async (trx) => {
+      // Their payslip, tax and year-to-date rows go with the payroll row.
+      const removed = await trx
+        .delete(payroll)
+        .where(
+          and(
+            eq(payroll.companyId, companyId),
+            eq(payroll.payrollRunId, payrollRunId),
+            eq(payroll.payrollDate, payrollDate),
+            inArray(payroll.employeeId, employeeIds),
+            sql`coalesce(${payroll.paymentStatus}, '') <> 'paid'`,
+          ),
+        )
+        .returning({ employeeId: payroll.employeeId })
+        .execute();
+      if (!removed.length) return;
+      await trx
+        .delete(payrollAllowances)
+        .where(
+          and(
+            eq(payrollAllowances.payrollId, payrollRunId),
+            inArray(
+              payrollAllowances.employeeId,
+              removed.map((row) => row.employeeId),
+            ),
+          ),
+        )
+        .execute();
+    });
   }
 
   async getPayrollSummaryByRunId(runId: string, companyId: string) {

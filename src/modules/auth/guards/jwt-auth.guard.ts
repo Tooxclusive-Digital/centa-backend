@@ -53,9 +53,12 @@ export class JwtAuthGuard implements CanActivate {
       this.handleUnauthorized(request, 'User does not exist');
     }
 
-    // Check permissions from metadata
-    const requiredPermissions =
-      this.reflector.get<string[]>('permissions', context.getHandler()) || [];
+    // A controller's permissions cover all its routes, except a route that
+    // sets its own: those replace the controller's.
+    const onRoute = this.permissionsSetOn(context.getHandler());
+    const { all: requiredPermissions, any: anyOf } = onRoute.set
+      ? onRoute
+      : this.permissionsSetOn(context.getClass());
 
     if (requiredPermissions.length > 0) {
       const hasPermission = requiredPermissions.every((perm) =>
@@ -70,9 +73,6 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     // 'permissions' needs every key; 'anyPermissions' needs just one.
-    const anyOf =
-      this.reflector.get<string[]>('anyPermissions', context.getHandler()) ||
-      [];
     if (
       anyOf.length > 0 &&
       !anyOf.some((perm) => user?.permissions.includes(perm))
@@ -96,6 +96,13 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     return true;
+  }
+
+  /** The permissions a route or a controller asks for, if it sets any. */
+  private permissionsSetOn(target: Parameters<Reflector['get']>[1]) {
+    const all = this.reflector.get<string[]>('permissions', target);
+    const any = this.reflector.get<string[]>('anyPermissions', target);
+    return { set: Boolean(all || any), all: all ?? [], any: any ?? [] };
   }
 
   /**

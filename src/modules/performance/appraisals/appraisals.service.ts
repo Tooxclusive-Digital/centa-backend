@@ -29,21 +29,44 @@ export class AppraisalsService {
     private readonly push: PushNotificationService,
   ) {}
 
+  /** The person, if they work at this company. */
+  private async employeeIn(companyId: string, employeeId: string) {
+    const [employee] = await this.db
+      .select({ id: employees.id, managerId: employees.managerId })
+      .from(employees)
+      .where(
+        and(eq(employees.id, employeeId), eq(employees.companyId, companyId)),
+      );
+    if (!employee) {
+      throw new NotFoundException(`Employee with ID ${employeeId} not found`);
+    }
+    return employee;
+  }
+
+  private async assertCycleIn(companyId: string, cycleId: string) {
+    const [cycle] = await this.db
+      .select({ id: performanceAppraisalCycles.id })
+      .from(performanceAppraisalCycles)
+      .where(
+        and(
+          eq(performanceAppraisalCycles.id, cycleId),
+          eq(performanceAppraisalCycles.companyId, companyId),
+        ),
+      );
+    if (!cycle) {
+      throw new NotFoundException(
+        `Appraisal cycle with ID ${cycleId} not found`,
+      );
+    }
+  }
+
   async create(
     createDto: CreateAppraisalDto,
     companyId: string,
     userId?: string,
   ) {
-    const [employee] = await this.db
-      .select({ managerId: employees.managerId })
-      .from(employees)
-      .where(eq(employees.id, createDto.employeeId));
-
-    if (!employee) {
-      throw new NotFoundException(
-        `Employee with ID ${createDto.employeeId} not found`,
-      );
-    }
+    const employee = await this.employeeIn(companyId, createDto.employeeId);
+    await this.assertCycleIn(companyId, createDto.cycleId);
 
     let managerId = employee.managerId;
 
@@ -298,6 +321,7 @@ export class AppraisalsService {
     if (!appraisal) {
       throw new NotFoundException(`Appraisal with ID ${appraisalId} not found`);
     }
+    await this.employeeIn(companyId, newManagerId);
 
     const [updated] = await this.db
       .update(appraisals)
@@ -322,7 +346,13 @@ export class AppraisalsService {
   }
 
   async update(id: string, updateDto: UpdateAppraisalDto, user: User) {
-    await this.findOne(id, user.companyId); // validates + warms cache
+    await this.findOne(id, user.companyId);
+    if (updateDto.employeeId) {
+      await this.employeeIn(user.companyId, updateDto.employeeId);
+    }
+    if (updateDto.cycleId) {
+      await this.assertCycleIn(user.companyId, updateDto.cycleId);
+    }
 
     const [updated] = await this.db
       .update(appraisals)
@@ -379,15 +409,7 @@ export class AppraisalsService {
   }
 
   async restartAppraisal(appraisalId: string, user: User) {
-    const existing = await this.db
-      .select({ id: appraisals.id, companyId: appraisals.companyId })
-      .from(appraisals)
-      .where(eq(appraisals.id, appraisalId));
-
-    // ✅ fix: check array length, not truthiness
-    if (existing.length === 0) {
-      throw new NotFoundException('Appraisal not found');
-    }
+    await this.findOne(appraisalId, user.companyId);
 
     // 1) Delete associated entries
     await this.db
@@ -418,7 +440,8 @@ export class AppraisalsService {
     return { message: 'Appraisal restarted successfully' };
   }
 
-  async sendReminder(employeeId: string) {
+  async sendReminder(employeeId: string, companyId: string) {
+    await this.employeeIn(companyId, employeeId);
     await this.push.createAndSendToEmployee(employeeId, {
       title: 'Self Appraisal Reminder',
       body: `Don't forget to complete your self appraisal.`,

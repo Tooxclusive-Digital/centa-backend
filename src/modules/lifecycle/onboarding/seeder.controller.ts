@@ -24,8 +24,11 @@ export class OnboardingSeederController extends BaseController {
   @Get('single-template/:templateId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['leave.types.manage'])
-  getGlobalTemplates(@Param('templateId') templateId: string) {
-    return this.seeder.getTemplateByIdWithDetails(templateId);
+  getGlobalTemplates(
+    @CurrentUser() user: User,
+    @Param('templateId') templateId: string,
+  ) {
+    return this.seeder.getTemplateByIdWithDetails(templateId, user.companyId);
   }
 
   @Post('clone-seed')
@@ -71,9 +74,10 @@ export class OnboardingSeederController extends BaseController {
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['leave.types.manage'])
   updateTemplate(
+    @CurrentUser() user: User,
     @Param('templateId') templateId: string,
     @Body() dto: CreateOnboardingTemplateDto,
   ) {
-    return this.seeder.updateTemplateById(templateId, dto);
+    return this.seeder.updateTemplateById(templateId, user.companyId, dto);
   }
 }

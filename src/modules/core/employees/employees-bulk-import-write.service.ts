@@ -1,4 +1,3 @@
-// src/modules/core/employees/services/employees-bulk-import-write.service.ts
 import {
   BadRequestException,
   Injectable,
@@ -9,8 +8,6 @@ import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { and, asc, eq, inArray, ne, notInArray } from 'drizzle-orm';
 import * as jwt from 'jsonwebtoken';
-import { plainToInstance } from 'class-transformer';
-import { validate, ValidationError } from 'class-validator';
 import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { CacheService } from 'src/common/cache/cache.service';
@@ -25,9 +22,6 @@ import {
   PasswordResetToken,
   companies,
 } from 'src/drizzle/schema';
-import { CreateEmployeeCoreDto } from './dto/create-employee-core.dto';
-import { CreateFinanceDto } from './finance/dto/create-finance.dto';
-import { CreateCompensationDto } from './compensation/dto/create-compensation.dto';
 import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
 import { payGroups } from 'src/modules/payroll/schema/pay-groups.schema';
 import type { User } from 'src/common/types/user.type';
@@ -36,34 +30,108 @@ import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
 import { SalesCentaService } from 'src/modules/integrations/salescenta/salescenta.service';
+import {
+  closestName,
+  isBlankRow,
+  MAX_IMPORT_ROWS,
+  norm,
+  normaliseRow,
+  parseDate,
+  parseMoney,
+  parseRole,
+  parseStatus,
+  parseYesNo,
+  tidy,
+  type ImportStatus,
+} from './employee-import-fields';
+import { reserveEmployeeNumbers } from './employee-numbers';
+import { isLeaver, LEAVER_EMPLOYMENT_STATUSES } from './employment-status';
 
-type Row = Record<string, any>;
+/** Lists a row can name that the upload adds when they don't exist yet. */
+export const NAME_LISTS = ['departments', 'jobRoles', 'locations'] as const;
+export type NameList = (typeof NAME_LISTS)[number];
 
-type ImportRow = {
-  rowIndex: number; // 1-based
-  empDto: CreateEmployeeCoreDto;
-  finDto: CreateFinanceDto;
-  compDto: CreateCompensationDto;
+/**
+ * What HR chose for names that don't exist yet: for each list, a new name
+ * (as typed, any case) and the existing name to use instead. A new name left
+ * out is added.
+ */
+export type ImportChoices = Partial<Record<NameList, Record<string, string>>>;
+
+type Existing = {
+  id: string;
   email: string;
-  managerEmail: string | null;
-  companyRoleKey: string; // e.g. 'employee', 'manager', 'admin'...
-  isHeadOfDepartment: boolean;
-  confirmed: boolean;
+  employeeNumber: string;
+  userId: string | null;
+  firstName: string;
+  lastName: string;
+  employmentStatus: string;
+  jobRoleId: string | null;
+  locationId: string | null;
+  employmentStartDate: string;
 };
 
-/** Statuses of people who no longer work there: never a stand-in manager. */
-const LEFT_STATUSES: Array<'resigned' | 'terminated' | 'inactive'> = [
-  'resigned',
-  'terminated',
-  'inactive',
-];
+type Warning = { rowIndex: number; field: string; message: string };
 
 type FailedRow = {
   rowIndex: number;
+  name?: string;
   employeeNumber?: string;
   email?: string;
   error: string;
 };
+
+/** A row that will be imported: new, or someone already on the staff. */
+type Planned = {
+  rowIndex: number;
+  email: string;
+  existing?: Existing;
+  firstName?: string;
+  lastName?: string;
+  employeeNumber?: string;
+  startDate?: string;
+  status?: ImportStatus;
+  confirmed?: boolean;
+  /** Names as typed, for the three lists. */
+  names: Partial<Record<NameList, string>>;
+  /** Ids of names that already exist. */
+  ids: Partial<Record<NameList, string>>;
+  payGroupId?: string;
+  grossSalary?: number;
+  roleKey?: string;
+  managerEmail?: string;
+  isHeadOfDepartment: boolean;
+};
+
+type NewName = { name: string; rows: number; suggestion?: string };
+
+type Plan = {
+  rows: Planned[];
+  failed: FailedRow[];
+  warnings: Warning[];
+  newNames: Record<NameList, NewName[]>;
+  roleIdByKey: Map<string, string>;
+  existingUserIdByEmail: Map<string, string>;
+  salaryOnFile: Set<string>;
+  defaultLocationId: string | null;
+  defaultPayGroupId: string | null;
+  managingDirectorJobRoleId: string | null;
+};
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const STATUS_LABEL: Record<ImportStatus, string> = {
+  active: 'Active',
+  probation: 'Probation',
+  on_leave: 'On leave',
+  onboarding: 'Onboarding',
+  resigned: 'Resigned',
+  terminated: 'Terminated',
+  inactive: 'Inactive',
+};
+
+const fullName = (first?: string | null, last?: string | null) =>
+  [first, last].filter(Boolean).join(' ').trim();
 
 @Injectable()
 export class EmployeesBulkImportWriteService {
@@ -74,8 +142,8 @@ export class EmployeesBulkImportWriteService {
     private readonly permissionService: PermissionsService,
     private readonly companySettingsService: CompanySettingsService,
     private readonly cacheService: CacheService,
-    @InjectQueue('emailQueue') private readonly emailQueue: Queue, // ✅ add
-    private readonly config: ConfigService, // if you don't already have it here
+    @InjectQueue('emailQueue') private readonly emailQueue: Queue,
+    private readonly config: ConfigService,
     private readonly salescenta: SalesCentaService,
   ) {}
 
@@ -83,151 +151,591 @@ export class EmployeesBulkImportWriteService {
     const jwtSecret = this.config.get('JWT_SECRET') || 'defaultSecret';
     return jwt.sign(payload, jwtSecret, { expiresIn: '1d' });
   }
+
   /**
-   * Bulk create employees + users (+ finance + compensation) from CSV rows.
-   * - Collects failed rows (skips them), imports valid rows in one transaction.
-   * - Manager resolution:
-   *    - If Manager Email is blank => no manager
-   *    - If provided => the employee with that email, in this import or
-   *      already in the company. When nobody has it, the Managing Director
-   *      (by job role) or else the company's super admin; failing both, no
-   *      manager. Either way the row gets a warning.
+   * What an upload would do, row by row, without saving anything: who is
+   * added, who is updated, which rows are skipped and why, and the names
+   * (departments, job roles, locations) it would add.
    */
-  async bulkCreate(user: User, rows: Row[]) {
+  async check(user: User, rows: unknown[], choices: ImportChoices = {}) {
+    const plan = await this.plan(user.companyId, rows, choices);
+    const warningsByRow = new Map<number, string[]>();
+    for (const w of plan.warnings) {
+      warningsByRow.set(w.rowIndex, [
+        ...(warningsByRow.get(w.rowIndex) ?? []),
+        w.message,
+      ]);
+    }
+    const results = [
+      ...plan.rows.map((row) => ({
+        rowIndex: row.rowIndex,
+        name:
+          fullName(row.firstName, row.lastName) ||
+          fullName(row.existing?.firstName, row.existing?.lastName),
+        email: row.email,
+        action: row.existing ? ('update' as const) : ('add' as const),
+        startDate: row.startDate,
+        department: row.names.departments,
+        jobRole: row.names.jobRoles,
+        location: row.names.locations,
+        warnings: warningsByRow.get(row.rowIndex) ?? [],
+      })),
+      ...plan.failed.map((row) => ({
+        rowIndex: row.rowIndex,
+        name: row.name ?? '',
+        email: row.email ?? '',
+        action: 'skip' as const,
+        error: row.error,
+        warnings: [] as string[],
+      })),
+    ].sort((a, b) => a.rowIndex - b.rowIndex);
+
+    return {
+      rows: results,
+      counts: {
+        add: plan.rows.filter((row) => !row.existing).length,
+        update: plan.rows.filter((row) => row.existing).length,
+        skip: plan.failed.length,
+      },
+      newNames: plan.newNames,
+    };
+  }
+
+  /**
+   * Adds the rows that can be added and updates people already on the staff
+   * (matched by email); rows with a problem are skipped and listed. Names
+   * that don't exist yet are added, unless `choices` maps them to existing
+   * ones. Blank cells never clear what someone already has.
+   */
+  async bulkCreate(user: User, rows: unknown[], choices: ImportChoices = {}) {
     const t0 = Date.now();
     const companyId = user.companyId;
+    const plan = await this.plan(companyId, rows, choices);
+    const { warnings, failed } = plan;
 
-    this.logger.log({
-      op: 'employees.bulkCreate.start',
-      companyId,
-      rowsCount: Array.isArray(rows) ? rows.length : 0,
-    });
-
-    if (!Array.isArray(rows) || rows.length === 0) {
-      this.logger.warn({ op: 'employees.bulkCreate.noRows', companyId });
-      throw new BadRequestException('No rows provided.');
+    if (!plan.rows.length) {
+      const first = failed[0];
+      throw new BadRequestException({
+        message: first
+          ? `No rows could be added. Row ${first.rowIndex}: ${first.error}`
+          : 'The file has no rows.',
+        failedRows: failed,
+      });
     }
 
-    // --- 0) Load reference data
-    const tRefs0 = Date.now();
-    const [allDepts, allRoles, allLocations, allPayGroups] = await Promise.all([
-      this.db
-        .select({ id: departments.id, name: departments.name })
-        .from(departments)
-        .where(eq(departments.companyId, companyId))
-        .execute(),
-      this.db
-        .select({ id: jobRoles.id, title: jobRoles.title })
-        .from(jobRoles)
-        .where(eq(jobRoles.companyId, companyId))
-        .execute(),
-      this.db
-        .select({ id: companyLocations.id, name: companyLocations.name })
-        .from(companyLocations)
-        .where(eq(companyLocations.companyId, companyId))
-        .execute(),
-      this.db
-        .select({ id: payGroups.id, name: payGroups.name })
-        .from(payGroups)
-        .where(eq(payGroups.companyId, companyId))
-        .execute(),
-    ]);
+    const toInsert = plan.rows.filter((row) => !row.existing);
+    const toUpdate = plan.rows.filter((row) => row.existing);
+    const toCreateUsers = toInsert.filter(
+      (row) => !plan.existingUserIdByEmail.has(row.email),
+    );
 
-    const permissionRoles =
-      await this.permissionService.getRolesByCompany(companyId);
+    const hashedPasswords = await Promise.all(
+      toCreateUsers.map(() => bcrypt.hash(randomBytes(12).toString('hex'), 6)),
+    );
 
-    console.log('[bulkCreate] refs loaded', {
-      ms: Date.now() - tRefs0,
-      departments: allDepts.length,
-      jobRoles: allRoles.length,
-      locations: allLocations.length,
-      payGroups: allPayGroups.length,
-      permissionRoles: permissionRoles.length,
+    const result = await this.db.transaction(async (trx) => {
+      // 1) Names that don't exist yet.
+      const createdIds = await this.addNewNames(trx, companyId, plan);
+      const idFor = (row: Planned, list: NameList) => {
+        if (row.ids[list]) return row.ids[list];
+        const typed = row.names[list];
+        return typed ? createdIds[list].get(norm(typed)) : undefined;
+      };
+
+      // 2) Employee IDs for new people without one.
+      const given = plan.rows
+        .map((row) => row.employeeNumber)
+        .filter(Boolean) as string[];
+      const needNumbers = toInsert.filter((row) => !row.employeeNumber);
+      const numbers = await reserveEmployeeNumbers(
+        trx,
+        companyId,
+        needNumbers.length,
+        given,
+      );
+      needNumbers.forEach((row, i) => (row.employeeNumber = numbers[i]));
+
+      const roleIdFor = (key?: string) =>
+        (key && plan.roleIdByKey.get(key)) || plan.roleIdByKey.get('employee')!;
+
+      // 3) Sign-ins for new people.
+      const createdUsers = toCreateUsers.length
+        ? await trx
+            .insert(users)
+            .values(
+              toCreateUsers.map((row, i) => ({
+                email: row.email,
+                firstName: row.firstName!,
+                lastName: row.lastName!,
+                password: hashedPasswords[i],
+                companyRoleId: roleIdFor(row.roleKey),
+                companyId,
+              })),
+            )
+            .returning({ id: users.id, email: users.email })
+            .execute()
+        : [];
+
+      const expires_at = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      const leavers = new Set(
+        toInsert.filter((row) => isLeaver(row.status)).map((row) => row.email),
+      );
+      const invited = createdUsers.filter(
+        (u) => !leavers.has(u.email.toLowerCase()),
+      );
+      const inviteTokens = invited.map((u) => ({
+        user_id: u.id,
+        token: this.generateToken({
+          sub: u.id,
+          email: u.email,
+          type: 'password_reset',
+        }),
+        expires_at,
+        is_used: false,
+      }));
+      if (inviteTokens.length) {
+        await trx.insert(PasswordResetToken).values(inviteTokens).execute();
+      }
+
+      const userIdByEmail = new Map(plan.existingUserIdByEmail);
+      createdUsers.forEach((u) =>
+        userIdByEmail.set(u.email.toLowerCase(), u.id),
+      );
+
+      // 4) New staff records.
+      const createdEmps = toInsert.length
+        ? await trx
+            .insert(employees)
+            .values(
+              toInsert.map((row) => {
+                const status = row.status ?? 'active';
+                return {
+                  companyId,
+                  userId: userIdByEmail.get(row.email)!,
+                  employeeNumber: row.employeeNumber!,
+                  firstName: row.firstName!,
+                  lastName: row.lastName!,
+                  email: row.email,
+                  employmentStatus: status,
+                  employmentStartDate: row.startDate!,
+                  confirmed:
+                    row.confirmed ??
+                    (status === 'active' || status === 'on_leave'),
+                  departmentId: idFor(row, 'departments') ?? null,
+                  jobRoleId: idFor(row, 'jobRoles') ?? null,
+                  locationId: idFor(row, 'locations') ?? plan.defaultLocationId,
+                  payGroupId: row.payGroupId ?? plan.defaultPayGroupId,
+                };
+              }),
+            )
+            .returning({ id: employees.id, email: employees.email })
+            .execute()
+        : [];
+
+      // 5) People already on the staff: only what the row fills in changes.
+      for (const row of toUpdate) {
+        const existing = row.existing!;
+        const set: Partial<typeof employees.$inferInsert> = {
+          updatedAt: new Date(),
+        };
+        if (row.employeeNumber) set.employeeNumber = row.employeeNumber;
+        if (row.firstName) set.firstName = row.firstName;
+        if (row.lastName) set.lastName = row.lastName;
+        if (row.startDate) set.employmentStartDate = row.startDate;
+        if (row.status) set.employmentStatus = row.status;
+        if (row.confirmed !== undefined) set.confirmed = row.confirmed;
+        const departmentId = idFor(row, 'departments');
+        const jobRoleId = idFor(row, 'jobRoles');
+        const locationId = idFor(row, 'locations');
+        if (departmentId) set.departmentId = departmentId;
+        if (jobRoleId) set.jobRoleId = jobRoleId;
+        if (locationId) set.locationId = locationId;
+        if (row.payGroupId) set.payGroupId = row.payGroupId;
+        const userId = userIdByEmail.get(row.email);
+        if (userId && !existing.userId) set.userId = userId;
+
+        await trx
+          .update(employees)
+          .set(set)
+          .where(eq(employees.id, existing.id))
+          .execute();
+
+        if (row.roleKey) {
+          await trx
+            .update(users)
+            .set({ companyRoleId: roleIdFor(row.roleKey) })
+            .where(
+              and(eq(users.companyId, companyId), eq(users.email, row.email)),
+            )
+            .execute();
+        }
+      }
+
+      const empIdByEmail = new Map(
+        createdEmps.map((e) => [e.email.toLowerCase(), e.id]),
+      );
+      for (const row of toUpdate) empIdByEmail.set(row.email, row.existing!.id);
+
+      // 6) Heads of department.
+      for (const row of plan.rows.filter((r) => r.isHeadOfDepartment)) {
+        const departmentId = idFor(row, 'departments');
+        const employeeId = empIdByEmail.get(row.email);
+        if (!departmentId || !employeeId) continue;
+        await trx
+          .update(departments)
+          .set({ headId: employeeId })
+          .where(
+            and(
+              eq(departments.id, departmentId),
+              eq(departments.companyId, companyId),
+            ),
+          )
+          .execute();
+      }
+
+      // 7) Managers, for rows that name one.
+      const withManager = plan.rows.filter((row) => row.managerEmail);
+      if (withManager.length) {
+        const managerEmails = [
+          ...new Set(withManager.map((row) => row.managerEmail!)),
+        ];
+        const onStaff = await trx
+          .select({ id: employees.id, email: employees.email })
+          .from(employees)
+          .where(
+            and(
+              eq(employees.companyId, companyId),
+              inArray(employees.email, managerEmails),
+            ),
+          )
+          .execute();
+        const staffIdByEmail = new Map(
+          onStaff.map((m) => [m.email.toLowerCase(), m.id]),
+        );
+
+        this.assertNoCircularManagerChains(
+          new Map(withManager.map((row) => [row.email, row.managerEmail!])),
+        );
+
+        const managerIdFor = (email: string) =>
+          empIdByEmail.get(email) ?? staffIdByEmail.get(email);
+        const standIn = withManager.some(
+          (row) => !managerIdFor(row.managerEmail!),
+        )
+          ? await this.standInManager(
+              trx,
+              companyId,
+              plan.rows.map((row) => ({
+                email: row.email,
+                firstName: row.firstName ?? row.existing?.firstName,
+                lastName: row.lastName ?? row.existing?.lastName,
+                jobRoleId:
+                  idFor(row, 'jobRoles') ?? row.existing?.jobRoleId ?? null,
+                status: row.status ?? row.existing?.employmentStatus ?? '',
+              })),
+              empIdByEmail,
+              plan.managingDirectorJobRoleId,
+              plan.roleIdByKey.get('super_admin') ?? null,
+            )
+          : null;
+
+        for (const row of withManager) {
+          const empId = empIdByEmail.get(row.email);
+          if (!empId) continue;
+          let managerId = managerIdFor(row.managerEmail!) ?? null;
+          if (!managerId) {
+            // Never their own manager, if they're the stand-in themselves.
+            managerId = standIn && standIn.id !== empId ? standIn.id : null;
+            warnings.push({
+              rowIndex: row.rowIndex,
+              field: 'Manager Email',
+              message: managerId
+                ? `Nobody has the email ${row.managerEmail}, so they report to ${standIn!.name} for now.`
+                : `Nobody has the email ${row.managerEmail}, so they have no manager for now.`,
+            });
+          }
+          await trx
+            .update(employees)
+            .set({ managerId })
+            .where(eq(employees.id, empId))
+            .execute();
+        }
+      }
+
+      // 8) Pay: an empty bank record for each new person, and the salary
+      // where the row gives one. Someone who already has a salary keeps it.
+      if (createdEmps.length) {
+        await trx
+          .insert(employeeFinancials)
+          .values(createdEmps.map((e) => ({ employeeId: e.id })))
+          .execute();
+      }
+      const salaries = plan.rows.filter(
+        (row) => row.grossSalary !== undefined && row.grossSalary > 0,
+      );
+      const salaryRows: (typeof employeeCompensations.$inferInsert)[] = [];
+      for (const row of salaries) {
+        const employeeId = empIdByEmail.get(row.email);
+        if (!employeeId) continue;
+        if (row.existing && plan.salaryOnFile.has(row.existing.id)) {
+          warnings.push({
+            rowIndex: row.rowIndex,
+            field: 'Gross Salary',
+            message:
+              'Their salary wasn’t changed: they already have one. Change it on their profile.',
+          });
+          continue;
+        }
+        salaryRows.push({
+          employeeId,
+          grossSalary: row.grossSalary!,
+          currency: 'NGN',
+          payFrequency: 'Monthly',
+          effectiveDate:
+            row.startDate ??
+            row.existing?.employmentStartDate ??
+            new Date().toISOString().slice(0, 10),
+        });
+      }
+      if (salaryRows.length) {
+        await trx.insert(employeeCompensations).values(salaryRows).execute();
+      }
+
+      await this.companySettingsService.setOnboardingTask(
+        companyId,
+        'employees',
+        'upload_employees',
+        'done',
+      );
+
+      return {
+        createdEmps,
+        /** The ones who can be given access to other apps. */
+        joined: createdEmps.filter((e) => !leavers.has(e.email.toLowerCase())),
+        createdUsers,
+        inviteTokens,
+        createdIds,
+        createdNames: {
+          departments: createdIds.departments.size,
+          jobRoles: createdIds.jobRoles.size,
+          locations: createdIds.locations.size,
+        },
+      };
     });
 
-    const deptMap = this.makeLookup(allDepts, (d) => d.name);
-    const jobRoleMap = this.makeLookup(allRoles, (r) => r.title);
-    const locationMap = this.makeLookup(allLocations, (l) => l.name);
-    const payGroupMap = new Map(
-      allPayGroups.map((g) => [this.norm(g.name), g.id]),
-    );
-    const companyRoleMap = new Map(
-      permissionRoles.map((r) => [this.norm(r.name), r.id]),
-    );
+    try {
+      await this.cacheService.bumpCompanyVersion(companyId);
+      await this.cacheService.invalidateTags([
+        'employees:list',
+        'employees:summary',
+      ]);
+    } catch {}
 
-    // Optional: only used to find who stands in for a manager nobody has.
-    const managingDirectorJobRoleId =
-      jobRoleMap.get(this.norm('Managing Director')) ?? null;
-
-    // --- 1) CSV internal duplicates
-    this.throwIfCsvInternalDuplicates(rows);
-
-    // --- 2) DB duplicates
-    const empNums = rows
-      .map((r) => this.asString(r['Employee Number']))
-      .filter(Boolean) as string[];
-    const emails = rows
-      .map((r) => this.asString(r['Email'])?.toLowerCase())
-      .filter(Boolean) as string[];
-
-    if (!empNums.length || !emails.length) {
-      throw new BadRequestException(
-        'CSV must include Employee Number and Email.',
+    // Existing staff the upload changed: a new job or office, or marked as
+    // left, is asked about in SalesCenta (never switched off from a CSV).
+    const linked =
+      toUpdate.length > 0 &&
+      (await this.salescenta.inUse(companyId).catch(() => false));
+    for (const row of linked ? toUpdate : []) {
+      const before = row.existing!;
+      await this.salescenta.employeeChanged(
+        companyId,
+        {
+          id: before.id,
+          employmentStatus: before.employmentStatus,
+          jobRoleId: before.jobRoleId,
+          locationId: before.locationId,
+        },
+        {
+          employmentStatus: row.status,
+          jobRoleId:
+            row.ids.jobRoles ??
+            (row.names.jobRoles &&
+              result.createdIds.jobRoles.get(norm(row.names.jobRoles))),
+          locationId:
+            row.ids.locations ??
+            (row.names.locations &&
+              result.createdIds.locations.get(norm(row.names.locations))),
+        },
+        'bulk',
       );
     }
 
-    console.log('[bulkCreate] checking DB duplicates', {
-      emailCount: emails.length,
-      empNumCount: empNums.length,
+    await this.sendInvites(companyId, plan.rows, result);
+
+    this.logger.log({
+      op: 'employees.bulkCreate.done',
+      companyId,
+      added: result.createdEmps.length,
+      updated: toUpdate.length,
+      skipped: failed.length,
+      durationMs: Date.now() - t0,
     });
 
-    const [existingUsers, existingEmpsByEmail, existingEmpsByEmpNo] =
+    return {
+      successCount: result.createdEmps.length,
+      updatedCount: toUpdate.length,
+      // For the step after an upload ("Who will use SalesCenta?").
+      createdEmployeeIds: result.joined.map((e) => e.id),
+      /** How many were emailed an invite: not people who have left. */
+      invitedCount: result.inviteTokens.length,
+      failedCount: failed.length,
+      failedRows: failed,
+      warnings,
+      /** How many departments, job roles and locations were added. */
+      addedNames: result.createdNames,
+      // Never the invite tokens: each one lets whoever holds it set that
+      // person's password. They only travel in the person's own email.
+      durationMs: Date.now() - t0,
+    };
+  }
+
+  // -----------------------------
+  // Planning
+  // -----------------------------
+
+  private async plan(
+    companyId: string,
+    input: unknown[],
+    choices: ImportChoices,
+  ): Promise<Plan> {
+    if (!Array.isArray(input)) {
+      throw new BadRequestException('No rows provided.');
+    }
+    const raw = input
+      .map((value, i) => ({
+        rowIndex: i + 1,
+        value: (value ?? {}) as Record<string, unknown>,
+      }))
+      .filter((row) => !isBlankRow(row.value));
+    if (!raw.length) throw new BadRequestException('The file has no rows.');
+    if (input.length > MAX_IMPORT_ROWS) {
+      throw new BadRequestException(
+        `Upload at most ${MAX_IMPORT_ROWS} people at a time.`,
+      );
+    }
+
+    const parsed = raw.map((row) => ({
+      rowIndex: row.rowIndex,
+      cells: normaliseRow(row.value),
+    }));
+
+    const [allDepts, allRoles, allLocations, allPayGroups, permissionRoles] =
       await Promise.all([
         this.db
-          .select({ id: users.id, email: users.email })
-          .from(users)
-          .where(
-            and(eq(users.companyId, companyId), inArray(users.email, emails)),
-          )
+          .select({ id: departments.id, name: departments.name })
+          .from(departments)
+          .where(eq(departments.companyId, companyId))
+          .execute(),
+        this.db
+          .select({ id: jobRoles.id, name: jobRoles.title })
+          .from(jobRoles)
+          .where(eq(jobRoles.companyId, companyId))
           .execute(),
         this.db
           .select({
-            id: employees.id,
-            email: employees.email,
-            employeeNumber: employees.employeeNumber,
-            userId: employees.userId,
-            // As they were, for SalesCenta's follow-up questions.
-            employmentStatus: employees.employmentStatus,
-            jobRoleId: employees.jobRoleId,
-            locationId: employees.locationId,
+            id: companyLocations.id,
+            name: companyLocations.name,
+            isActive: companyLocations.isActive,
+            isPrimary: companyLocations.isPrimary,
           })
-          .from(employees)
-          .where(
-            and(
-              eq(employees.companyId, companyId),
-              inArray(employees.email, emails),
-            ),
-          )
+          .from(companyLocations)
+          .where(eq(companyLocations.companyId, companyId))
           .execute(),
         this.db
-          .select({
-            id: employees.id,
-            email: employees.email,
-            employeeNumber: employees.employeeNumber,
-          })
-          .from(employees)
+          .select({ id: payGroups.id, name: payGroups.name })
+          .from(payGroups)
           .where(
             and(
-              eq(employees.companyId, companyId),
-              inArray(employees.employeeNumber, empNums),
+              eq(payGroups.companyId, companyId),
+              eq(payGroups.isDeleted, false),
             ),
           )
           .execute(),
+        this.permissionService.getRolesByCompany(companyId),
       ]);
 
-    // Emails are unique across companies; one in use elsewhere failed the
-    // whole import with a database error.
-    const [usersElsewhere, employeesElsewhere] = await Promise.all([
+    // Active locations win over closed ones with the same name.
+    const activeLocations = allLocations.filter((l) => l.isActive !== false);
+    const lists: Record<NameList, { id: string; name: string }[]> = {
+      departments: allDepts,
+      jobRoles: allRoles,
+      locations: [
+        ...allLocations.filter((l) => l.isActive === false),
+        ...activeLocations,
+      ],
+    };
+    const idByName = Object.fromEntries(
+      NAME_LISTS.map((list) => [
+        list,
+        new Map(lists[list].map((item) => [norm(item.name), item.id])),
+      ]),
+    ) as Record<NameList, Map<string, string>>;
+    const payGroupByName = new Map(
+      allPayGroups.map((g) => [norm(g.name), g.id]),
+    );
+    const roleIdByKey = new Map(
+      permissionRoles.map((r) => [norm(r.name), r.id]),
+    );
+    const primary =
+      activeLocations.find((l) => l.isPrimary) ??
+      (activeLocations.length === 1 ? activeLocations[0] : undefined);
+
+    const choiceFor = (list: NameList, typed: string) => {
+      const picks = choices?.[list] ?? {};
+      for (const [name, use] of Object.entries(picks)) {
+        if (norm(name) === norm(typed) && typeof use === 'string') {
+          return idByName[list].get(norm(use));
+        }
+      }
+      return undefined;
+    };
+
+    // Who and what the file names that already exists.
+    const emails = [
+      ...new Set(
+        parsed
+          .map((row) => row.cells.email?.toLowerCase())
+          .filter((email): email is string => !!email && EMAIL.test(email)),
+      ),
+    ];
+    // inArray needs at least one value; '' matches nobody.
+    if (!emails.length) emails.push('');
+    const [
+      existingUsers,
+      existingEmps,
+      usersElsewhere,
+      empsElsewhere,
+      numbers,
+    ] = await Promise.all([
+      this.db
+        .select({ id: users.id, email: users.email })
+        .from(users)
+        .where(
+          and(eq(users.companyId, companyId), inArray(users.email, emails)),
+        )
+        .execute(),
+      this.db
+        .select({
+          id: employees.id,
+          email: employees.email,
+          employeeNumber: employees.employeeNumber,
+          userId: employees.userId,
+          firstName: employees.firstName,
+          lastName: employees.lastName,
+          employmentStatus: employees.employmentStatus,
+          jobRoleId: employees.jobRoleId,
+          locationId: employees.locationId,
+          employmentStartDate: employees.employmentStartDate,
+        })
+        .from(employees)
+        .where(
+          and(
+            eq(employees.companyId, companyId),
+            inArray(employees.email, emails),
+          ),
+        )
+        .execute(),
       this.db
         .select({ email: users.email })
         .from(users)
@@ -245,550 +753,343 @@ export class EmployeesBulkImportWriteService {
           ),
         )
         .execute(),
+      this.db
+        .select({
+          number: employees.employeeNumber,
+          email: employees.email,
+        })
+        .from(employees)
+        .where(eq(employees.companyId, companyId))
+        .execute(),
     ]);
-    const takenElsewhere = new Set(
-      [...usersElsewhere, ...employeesElsewhere].map((r) =>
-        r.email.toLowerCase(),
-      ),
-    );
-    if (takenElsewhere.size) {
-      const taken = rows
-        .map((r, idx) => ({
-          email: this.asString(r['Email'])?.toLowerCase(),
-          row: idx + 1,
-        }))
-        .filter((r) => r.email && takenElsewhere.has(r.email))
-        .map((r) => `${r.email} (row ${r.row})`);
-      throw new BadRequestException(
-        `These emails already belong to another account: ${taken.join(', ')}. Use a different email for each.`,
-      );
-    }
-
-    console.log('[bulkCreate] existing records found', {
-      existingUsers: existingUsers.length,
-      existingEmpsByEmail: existingEmpsByEmail.length,
-      existingEmpsByEmpNo: existingEmpsByEmpNo.length,
-    });
 
     const existingUserIdByEmail = new Map(
       existingUsers.map((u) => [u.email.toLowerCase(), u.id]),
     );
-    const existingEmpByEmail = new Map(
-      existingEmpsByEmail.map((e) => [e.email.toLowerCase(), e]),
+    const existingByEmail = new Map(
+      existingEmps.map((e) => [e.email.toLowerCase(), e as Existing]),
     );
-    const empNoOwnerByEmpNo = new Map(
-      existingEmpsByEmpNo.map((e) => [e.employeeNumber, e.email.toLowerCase()]),
+    const takenElsewhere = new Set(
+      [...usersElsewhere, ...empsElsewhere].map((r) => r.email.toLowerCase()),
+    );
+    const numberOwner = new Map(
+      numbers.map((r) => [
+        r.number.trim().toUpperCase(),
+        r.email.toLowerCase(),
+      ]),
     );
 
-    rows.forEach((r, idx) => {
-      const rowIndex = idx + 1;
-      const email = this.asString(r['Email'])?.toLowerCase();
-      const empNo = this.asString(r['Employee Number']);
-      if (!email || !empNo) return;
-      const ownerEmail = empNoOwnerByEmpNo.get(empNo);
-      if (ownerEmail && ownerEmail !== email) {
-        throw new BadRequestException(
-          `Employee Number "${empNo}" is already assigned to ${ownerEmail} (row ${rowIndex}).`,
-        );
+    const salaryOnFile = new Set(
+      existingEmps.length
+        ? (
+            await this.db
+              .select({ employeeId: employeeCompensations.employeeId })
+              .from(employeeCompensations)
+              .where(
+                inArray(
+                  employeeCompensations.employeeId,
+                  existingEmps.map((e) => e.id),
+                ),
+              )
+              .execute()
+          ).map((r) => r.employeeId)
+        : [],
+    );
+
+    const rows: Planned[] = [];
+    const failed: FailedRow[] = [];
+    const warnings: Warning[] = [];
+    const rowOfEmail = new Map<string, number>();
+    const rowOfNumber = new Map<string, number>();
+    const headOf = new Map<string, number>();
+
+    for (const { rowIndex, cells } of parsed) {
+      const email = cells.email?.toLowerCase();
+      const existing = email ? existingByEmail.get(email) : undefined;
+      const skip = (error: string) =>
+        failed.push({
+          rowIndex,
+          name:
+            fullName(cells.firstName, cells.lastName) ||
+            fullName(existing?.firstName, existing?.lastName),
+          email: cells.email,
+          employeeNumber: cells.employeeNumber,
+          error,
+        });
+      const warn = (field: string, message: string) =>
+        warnings.push({ rowIndex, field, message });
+
+      if (!email) {
+        skip('Needs an email address.');
+        continue;
       }
-    });
+      if (!EMAIL.test(email)) {
+        skip(`“${cells.email}” isn’t an email address.`);
+        continue;
+      }
+      if (rowOfEmail.has(email)) {
+        skip(`Same email as row ${rowOfEmail.get(email)}.`);
+        continue;
+      }
+      if (takenElsewhere.has(email)) {
+        skip(
+          `${email} already has a Centa account with another company. Use a different email.`,
+        );
+        continue;
+      }
+      if (!existing && !cells.firstName) {
+        skip('Needs a first name.');
+        continue;
+      }
+      if (!existing && !cells.lastName) {
+        skip('Needs a last name.');
+        continue;
+      }
 
-    // --- 3) Parse + validate rows
-    const imports: ImportRow[] = [];
-    const failedRows: FailedRow[] = [];
-    const warnings: Array<{
-      rowIndex: number;
-      field: string;
-      message: string;
-    }> = [];
-    const hodByDepartment = new Map<string, string>();
-
-    console.log('[bulkCreate] parsing rows', { total: rows.length });
-
-    for (const [index, row] of rows.entries()) {
-      const rowIndex = index + 1;
-      try {
-        const email = this.asString(row['Email'])?.toLowerCase();
-        const employeeNumber = this.asString(row['Employee Number']);
-        if (!email) throw new BadRequestException('Email is required');
-        if (!employeeNumber)
-          throw new BadRequestException('Employee Number is required');
-
-        const managerEmailRaw =
-          this.asString(row['Manager Email'])?.toLowerCase() ?? null;
-        if (managerEmailRaw && managerEmailRaw === email) {
-          throw new BadRequestException(
-            'An employee cannot be their own manager.',
-          );
+      const employeeNumber = cells.employeeNumber?.trim();
+      if (employeeNumber) {
+        const key = employeeNumber.toUpperCase();
+        if (rowOfNumber.has(key)) {
+          skip(`Same employee ID as row ${rowOfNumber.get(key)}.`);
+          continue;
         }
-
-        const isHoDRaw =
-          this.asString(row['Is Head of Department'])?.toLowerCase() ?? 'no';
-        if (!['yes', 'no', 'true', 'false'].includes(isHoDRaw)) {
-          throw new BadRequestException(
-            'Is Head of Department must be Yes or No',
-          );
+        const owner = numberOwner.get(key);
+        if (owner && owner !== email) {
+          skip(`Employee ID ${employeeNumber} already belongs to ${owner}.`);
+          continue;
         }
-        const isHeadOfDepartment = isHoDRaw === 'yes' || isHoDRaw === 'true';
+      }
 
-        const rawRole = this.asString(row['Role'])?.toLowerCase() ?? '';
-        const companyRoleKey = this.mapCompanyRole(rawRole);
+      let startDate: string | undefined;
+      if (cells.startDate) {
+        const date = parseDate(cells.startDate);
+        if (!date) {
+          skip(
+            `Start date “${cells.startDate}” isn’t a date. Write it like 15/01/2024 or 2024-01-15.`,
+          );
+          continue;
+        }
+        startDate = date;
+      } else if (!existing) {
+        skip('Needs a start date.');
+        continue;
+      }
 
-        const depName = this.asString(row['Department']) ?? '';
-        const jobRoleTitle = this.asString(row['Job Role']) ?? '';
-        const locName = this.asString(row['Location']) ?? '';
-        const pgName = this.asString(row['Pay Group']) ?? '';
+      let grossSalary: number | undefined;
+      if (cells.grossSalary) {
+        const amount = parseMoney(cells.grossSalary);
+        if (amount === null || amount < 0) {
+          skip(`Gross salary “${cells.grossSalary}” isn’t an amount.`);
+          continue;
+        }
+        grossSalary = amount;
+      }
 
-        const departmentId = deptMap.get(this.norm(depName));
-        const jobRoleId = jobRoleMap.get(this.norm(jobRoleTitle));
-        const locationId = locationMap.get(this.norm(locName));
-        const payGroupId = payGroupMap.get(this.norm(pgName));
+      const managerEmail = cells.managerEmail?.toLowerCase();
+      if (managerEmail && managerEmail === email) {
+        skip('Someone can’t be their own manager.');
+        continue;
+      }
 
-        if (!departmentId)
-          throw new BadRequestException(`Unknown Department "${depName}"`);
-        if (!jobRoleId)
-          throw new BadRequestException(`Unknown Job Role "${jobRoleTitle}"`);
-        if (!locationId)
-          throw new BadRequestException(`Unknown Location "${locName}"`);
-        if (!payGroupId)
-          throw new BadRequestException(`Unknown Pay Group "${pgName}"`);
-
-        if (isHeadOfDepartment) {
-          if (hodByDepartment.has(departmentId)) {
-            throw new BadRequestException(
-              'Multiple Heads of Department specified for the same department.',
+      let isHeadOfDepartment = false;
+      if (cells.isHeadOfDepartment) {
+        isHeadOfDepartment = parseYesNo(cells.isHeadOfDepartment) === true;
+        const department = cells.department && norm(cells.department);
+        if (isHeadOfDepartment && department) {
+          if (headOf.has(department)) {
+            skip(
+              `Row ${headOf.get(department)} is already head of ${cells.department}.`,
             );
+            continue;
           }
-          hodByDepartment.set(departmentId, email);
+          headOf.set(department, rowIndex);
         }
+      }
 
-        const employmentStartDate = this.parseExcelOrDate(
-          row['Effective Date'],
-        );
-        if (!employmentStartDate)
-          throw new BadRequestException('Invalid Effective Date');
-
-        const confirmedRaw = this.asString(row['Confirmed'])?.toLowerCase();
-        if (!confirmedRaw)
-          throw new BadRequestException('Confirmed is required (Yes/No)');
-        const confirmed = confirmedRaw === 'yes' || confirmedRaw === 'true';
-
-        const empDto = plainToInstance(CreateEmployeeCoreDto, {
-          employeeNumber,
-          departmentId,
-          jobRoleId,
-          employmentStatus: this.mapEmploymentStatus(
-            this.asString(row['Employment Status']),
-          ),
-          firstName: this.asString(row['First Name']),
-          lastName: this.asString(row['Last Name']),
-          confirmed,
-          email,
-          companyId,
-          locationId,
-          payGroupId,
-          employmentStartDate: employmentStartDate.toISOString(),
-        });
-
-        const finDto = plainToInstance(CreateFinanceDto, {});
-
-        const grossSalaryRaw = this.asString(row['Gross Salary']);
-        if (!grossSalaryRaw)
-          throw new BadRequestException('Gross Salary is required');
-        const grossSalaryCleaned = grossSalaryRaw.replace(/[^0-9.-]/g, '');
-        const grossSalary = Number(grossSalaryCleaned);
-        if (!Number.isFinite(grossSalary))
-          throw new BadRequestException(
-            `Invalid Gross Salary "${grossSalaryRaw}"`,
+      let status: ImportStatus | undefined;
+      if (cells.employmentStatus) {
+        status = parseStatus(cells.employmentStatus) ?? undefined;
+        if (!status) {
+          warn(
+            'Employment Status',
+            existing
+              ? `“${cells.employmentStatus}” isn’t a status Centa knows, so theirs wasn’t changed.`
+              : `“${cells.employmentStatus}” isn’t a status Centa knows, so they’re ${STATUS_LABEL.active}.`,
           );
-        if (grossSalary < 0)
-          throw new BadRequestException('Gross Salary cannot be negative');
-
-        const compDto = plainToInstance(CreateCompensationDto, {
-          effectiveDate: employmentStartDate.toISOString(),
-          grossSalary,
-          currency: 'NGN',
-          payFrequency: 'Monthly',
-        });
-
-        const errors = await this.validate3(empDto, finDto, compDto);
-        if (errors.length) {
-          throw new BadRequestException(this.formatValidationErrors(errors));
+        } else if (isLeaver(status) && !isLeaver(existing?.employmentStatus)) {
+          warn(
+            'Employment Status',
+            existing
+              ? `${STATUS_LABEL[status]}, so they move to former staff.`
+              : `${STATUS_LABEL[status]}, so they’re kept as former staff and aren’t invited.`,
+          );
         }
-
-        console.log(`[bulkCreate] row ${rowIndex} parsed OK`, {
-          email,
-          employeeNumber,
-          isHeadOfDepartment,
-          companyRoleKey,
-        });
-
-        imports.push({
-          rowIndex,
-          empDto,
-          finDto,
-          compDto,
-          email,
-          managerEmail: managerEmailRaw,
-          companyRoleKey,
-          isHeadOfDepartment,
-          confirmed,
-        });
-      } catch (err: any) {
-        console.warn(`[bulkCreate] row ${rowIndex} FAILED`, {
-          error: err.message,
-          email: this.asString(row['Email']),
-          empNo: this.asString(row['Employee Number']),
-        });
-        failedRows.push({
-          rowIndex,
-          employeeNumber: this.asString(row['Employee Number']),
-          email: this.asString(row['Email']),
-          error: err.message,
-        });
       }
+
+      let confirmed: boolean | undefined;
+      if (cells.confirmed) {
+        confirmed = parseYesNo(cells.confirmed) ?? undefined;
+      }
+
+      let roleKey: string | undefined;
+      if (cells.role) {
+        const key = parseRole(cells.role);
+        if (key === 'super_admin') {
+          warn(
+            'Role',
+            'Super admin can’t be given in an upload. Change their role in Settings.',
+          );
+        } else if (key && roleIdByKey.has(key)) {
+          roleKey = key;
+        } else {
+          warn(
+            'Role',
+            existing
+              ? `No access role called “${cells.role}”, so theirs wasn’t changed.`
+              : `No access role called “${cells.role}”, so they get Employee.`,
+          );
+        }
+      }
+
+      let payGroupId: string | undefined;
+      if (cells.payGroup) {
+        payGroupId = payGroupByName.get(norm(cells.payGroup));
+        if (!payGroupId) {
+          warn(
+            'Pay Group',
+            `No pay group called “${cells.payGroup}”, so ${existing ? 'theirs wasn’t changed' : 'they have none for now'}. Pay groups are set up in Payroll settings.`,
+          );
+        }
+      }
+
+      const names: Planned['names'] = {};
+      const ids: Planned['ids'] = {};
+      const typedFor: Record<NameList, string | undefined> = {
+        departments: cells.department,
+        jobRoles: cells.jobRole,
+        locations: cells.location,
+      };
+      for (const list of NAME_LISTS) {
+        const typed = typedFor[list] && tidy(typedFor[list]);
+        if (!typed) continue;
+        names[list] = typed;
+        const id = idByName[list].get(norm(typed)) ?? choiceFor(list, typed);
+        if (id) ids[list] = id;
+      }
+
+      rowOfEmail.set(email, rowIndex);
+      if (employeeNumber)
+        rowOfNumber.set(employeeNumber.toUpperCase(), rowIndex);
+
+      rows.push({
+        rowIndex,
+        email,
+        existing,
+        firstName: cells.firstName && tidy(cells.firstName),
+        lastName: cells.lastName && tidy(cells.lastName),
+        employeeNumber,
+        startDate,
+        status,
+        confirmed,
+        names,
+        ids,
+        payGroupId,
+        grossSalary,
+        roleKey,
+        managerEmail,
+        isHeadOfDepartment,
+      });
     }
 
-    console.log('[bulkCreate] parse complete', {
-      total: rows.length,
-      imports: imports.length,
-      failed: failedRows.length,
-      failedRows,
-    });
-
-    if (!imports.length) {
-      throw new BadRequestException({
-        message: `All rows failed validation. Example error (row ${failedRows[0].rowIndex}): ${failedRows[0].error}`,
-        failedRows,
-      });
-    }
-
-    const importsToUpdateEmp = imports.filter((i) =>
-      existingEmpByEmail.has(i.email),
-    );
-    const importsToInsert = imports.filter(
-      (i) => !existingEmpByEmail.has(i.email),
-    );
-    const importsToCreateUsers = importsToInsert.filter(
-      (i) => !existingUserIdByEmail.has(i.email),
-    );
-
-    console.log('[bulkCreate] split', {
-      toInsert: importsToInsert.length,
-      toUpdate: importsToUpdateEmp.length,
-      toCreateUsers: importsToCreateUsers.length,
-    });
-
-    // --- 4) Passwords
-    const plainPasswords = importsToCreateUsers.map(() =>
-      randomBytes(12).toString('hex'),
-    );
-    const hashedPasswords = await Promise.all(
-      plainPasswords.map((pw) => bcrypt.hash(pw, 6)),
-    );
-
-    // --- 5) Transaction
-    console.log('[bulkCreate] starting transaction');
-
-    const result = await this.db.transaction(async (trx) => {
-      // users
-      console.log('[bulkCreate:tx] inserting users', {
-        count: importsToCreateUsers.length,
-      });
-      const createdUsers =
-        importsToCreateUsers.length > 0
-          ? await trx
-              .insert(users)
-              .values(
-                importsToCreateUsers.map((i, idx) => ({
-                  email: i.email,
-                  firstName: i.empDto.firstName,
-                  lastName: i.empDto.lastName,
-                  password: hashedPasswords[idx],
-                  companyRoleId:
-                    companyRoleMap.get(this.norm(i.companyRoleKey)) ??
-                    companyRoleMap.get('employee')!,
-                  companyId,
-                })),
-              )
-              .returning({ id: users.id, email: users.email })
-              .execute()
-          : [];
-
-      console.log('[bulkCreate:tx] users created', {
-        count: createdUsers.length,
-      });
-
-      const expires_at = new Date(Date.now() + 24 * 60 * 60 * 1000);
-      const inviteTokens = createdUsers.map((u) => ({
-        user_id: u.id,
-        token: this.generateToken({
-          sub: u.id,
-          email: u.email,
-          type: 'password_reset',
-        }),
-        expires_at,
-        is_used: false,
-      }));
-
-      if (inviteTokens.length > 0) {
-        await trx.insert(PasswordResetToken).values(inviteTokens).execute();
-        console.log('[bulkCreate:tx] invite tokens inserted', {
-          count: inviteTokens.length,
-        });
-      }
-
-      const userIdByEmail = new Map(existingUserIdByEmail);
-      createdUsers.forEach((u) =>
-        userIdByEmail.set(u.email.toLowerCase(), u.id),
-      );
-
-      // employees insert
-      console.log('[bulkCreate:tx] inserting employees', {
-        count: importsToInsert.length,
-      });
-      const createdEmps =
-        importsToInsert.length > 0
-          ? await trx
-              .insert(employees)
-              .values(
-                importsToInsert.map((i) => ({
-                  ...i.empDto,
-                  userId: userIdByEmail.get(i.email)!,
-                  companyId,
-                  employmentStatus: i.empDto.employmentStatus as any,
-                })),
-              )
-              .returning({ id: employees.id, email: employees.email })
-              .execute()
-          : [];
-
-      console.log('[bulkCreate:tx] employees inserted', {
-        count: createdEmps.length,
-      });
-
-      // employees update
-      console.log('[bulkCreate:tx] updating existing employees', {
-        count: importsToUpdateEmp.length,
-      });
-      for (const i of importsToUpdateEmp) {
-        const existing = existingEmpByEmail.get(i.email)!;
-        const uid = userIdByEmail.get(i.email) ?? existing.userId;
-
-        await trx
-          .update(employees)
-          .set({
-            employeeNumber: i.empDto.employeeNumber,
-            departmentId: i.empDto.departmentId,
-            jobRoleId: i.empDto.jobRoleId,
-            locationId: i.empDto.locationId,
-            payGroupId: i.empDto.payGroupId,
-            employmentStatus: i.empDto.employmentStatus as any,
-            employmentStartDate: i.empDto.employmentStartDate,
-            confirmed: i.confirmed,
-            firstName: i.empDto.firstName,
-            lastName: i.empDto.lastName,
-            userId: uid,
-            updatedAt: new Date(),
-          })
-          .where(eq(employees.id, existing.id))
-          .execute();
-
-        const newRoleId =
-          companyRoleMap.get(this.norm(i.companyRoleKey)) ??
-          companyRoleMap.get('employee')!;
-        await trx
-          .update(users)
-          .set({ companyRoleId: newRoleId })
-          .where(and(eq(users.companyId, companyId), eq(users.email, i.email)))
-          .execute();
-
-        console.log(`[bulkCreate:tx] updated employee`, { email: i.email });
-      }
-
-      const createdEmpIdByEmail = new Map(
-        createdEmps.map((e) => [e.email.toLowerCase(), e.id]),
-      );
-      for (const [email, emp] of existingEmpByEmail.entries()) {
-        createdEmpIdByEmail.set(email, emp.id);
-      }
-
-      // HoD
-      console.log('[bulkCreate:tx] assigning HoDs', {
-        count: hodByDepartment.size,
-      });
-      for (const [departmentId, email] of hodByDepartment.entries()) {
-        const employeeId = createdEmpIdByEmail.get(email.toLowerCase());
-        if (!employeeId) continue;
-        await trx
-          .update(departments)
-          .set({ headId: employeeId })
-          .where(
-            and(
-              eq(departments.id, departmentId),
-              eq(departments.companyId, companyId),
-            ),
-          )
-          .execute();
-        console.log(`[bulkCreate:tx] HoD assigned`, {
-          departmentId,
-          email,
-          employeeId,
-        });
-      }
-
-      // manager resolution
-      const managerEmailSet = new Set(
-        imports.map((i) => i.managerEmail).filter(Boolean) as string[],
-      );
-      const existingMgrs = managerEmailSet.size
-        ? await trx
-            .select({ id: employees.id, email: employees.email })
-            .from(employees)
-            .where(
-              and(
-                eq(employees.companyId, companyId),
-                inArray(employees.email, [...managerEmailSet]),
+    // The names the rows would add, with the existing one each may mean.
+    const newNames = Object.fromEntries(
+      NAME_LISTS.map((list) => {
+        const found = new Map<string, NewName>();
+        for (const row of rows) {
+          const typed = row.names[list];
+          if (!typed || row.ids[list]) continue;
+          const key = norm(typed);
+          const entry = found.get(key);
+          if (entry) entry.rows += 1;
+          else {
+            found.set(key, {
+              name: typed,
+              rows: 1,
+              suggestion: closestName(
+                typed,
+                lists[list].map((item) => item.name),
               ),
-            )
-            .execute()
-        : [];
-
-      const existingEmpIdByEmail = new Map(
-        existingMgrs.map((m) => [m.email.toLowerCase(), m.id]),
-      );
-
-      const managerEmailMap = new Map<string, string>();
-      for (const i of imports) {
-        if (i.managerEmail)
-          managerEmailMap.set(i.email.toLowerCase(), i.managerEmail);
-      }
-      this.assertNoCircularManagerChains(companyId, managerEmailMap);
-
-      const managerIdFor = (email: string) =>
-        createdEmpIdByEmail.get(email) ?? existingEmpIdByEmail.get(email);
-      // Looked up only when a Manager Email matches nobody.
-      const unknownManager = imports.some(
-        (i) => i.managerEmail && !managerIdFor(i.managerEmail),
-      );
-      const standIn = unknownManager
-        ? await this.standInManager(
-            trx,
-            companyId,
-            imports,
-            createdEmpIdByEmail,
-            managingDirectorJobRoleId,
-            companyRoleMap.get('super_admin') ?? null,
-          )
-        : null;
-
-      for (const imp of imports) {
-        const empId = createdEmpIdByEmail.get(imp.email.toLowerCase());
-        if (!empId) continue;
-
-        let managerId: string | null = null;
-        if (imp.managerEmail) {
-          managerId = managerIdFor(imp.managerEmail) ?? null;
-          if (!managerId) {
-            // Never their own manager, if they're the stand-in themselves.
-            managerId = standIn && standIn.id !== empId ? standIn.id : null;
-            warnings.push({
-              rowIndex: imp.rowIndex,
-              field: 'Manager Email',
-              message: managerId
-                ? `Nobody has the email ${imp.managerEmail}, so they report to ${standIn!.name} for now.`
-                : `Nobody has the email ${imp.managerEmail}, so they have no manager for now.`,
             });
           }
         }
+        return [list, [...found.values()]];
+      }),
+    ) as Record<NameList, NewName[]>;
 
-        console.log(`[bulkCreate:tx] setting manager`, {
-          email: imp.email,
-          managerId,
-        });
-        await trx
-          .update(employees)
-          .set({ managerId })
-          .where(eq(employees.id, empId))
-          .execute();
-      }
+    return {
+      rows,
+      failed,
+      warnings,
+      newNames,
+      roleIdByKey,
+      existingUserIdByEmail,
+      salaryOnFile,
+      defaultLocationId: primary?.id ?? null,
+      defaultPayGroupId: allPayGroups.length === 1 ? allPayGroups[0].id : null,
+      managingDirectorJobRoleId:
+        idByName.jobRoles.get(norm('Managing Director')) ?? null,
+    };
+  }
 
-      // finance + compensation
-      console.log('[bulkCreate:tx] inserting financials + compensations', {
-        count: createdEmps.length,
-      });
-      if (createdEmps.length > 0) {
-        await trx
-          .insert(employeeFinancials)
-          .values(
-            createdEmps.map((e, i) => ({
-              employeeId: e.id,
-              ...importsToInsert[i].finDto,
-            })),
-          )
-          .execute();
+  /** Adds the plan's new names; their ids by name (normalised). */
+  private async addNewNames(trx: db, companyId: string, plan: Plan) {
+    const ids = {
+      departments: new Map<string, string>(),
+      jobRoles: new Map<string, string>(),
+      locations: new Map<string, string>(),
+    } satisfies Record<NameList, Map<string, string>>;
 
-        await trx
-          .insert(employeeCompensations)
-          .values(
-            createdEmps.map((e, i) => ({
-              employeeId: e.id,
-              ...importsToInsert[i].compDto,
-            })),
-          )
-          .execute();
-
-        console.log('[bulkCreate:tx] financials + compensations inserted');
-      }
-
-      await this.companySettingsService.setOnboardingTask(
-        companyId,
-        'employees',
-        'upload_employees',
-        'done',
-      );
-
-      return { createdEmps, createdUsers, inviteTokens };
-    });
-
-    console.log('[bulkCreate] transaction complete', {
-      createdEmps: result.createdEmps.length,
-      createdUsers: result.createdUsers.length,
-      inviteTokens: result.inviteTokens.length,
-    });
-
-    try {
-      await this.cacheService.bumpCompanyVersion(companyId);
-      await this.cacheService.invalidateTags([
-        'employees:list',
-        'employees:summary',
-      ]);
-    } catch {}
-
-    // Existing staff the upload changed: a new job or office, or marked as
-    // left, is asked about in SalesCenta (never switched off from a CSV).
-    const linked =
-      importsToUpdateEmp.length > 0 &&
-      (await this.salescenta.inUse(companyId).catch(() => false));
-    for (const i of linked ? importsToUpdateEmp : []) {
-      const before = existingEmpByEmail.get(i.email)!;
-      await this.salescenta.employeeChanged(
-        companyId,
-        {
-          id: before.id,
-          employmentStatus: before.employmentStatus,
-          jobRoleId: before.jobRoleId,
-          locationId: before.locationId,
-        },
-        {
-          employmentStatus: i.empDto.employmentStatus,
-          jobRoleId: i.empDto.jobRoleId,
-          locationId: i.empDto.locationId,
-        },
-        'bulk',
-      );
+    const {
+      departments: newDepts,
+      jobRoles: newRoles,
+      locations: newLocs,
+    } = plan.newNames;
+    if (newDepts.length) {
+      const created = await trx
+        .insert(departments)
+        .values(newDepts.map((d) => ({ companyId, name: d.name })))
+        .returning({ id: departments.id, name: departments.name })
+        .execute();
+      created.forEach((d) => ids.departments.set(norm(d.name), d.id));
     }
+    if (newRoles.length) {
+      const created = await trx
+        .insert(jobRoles)
+        .values(newRoles.map((r) => ({ companyId, title: r.name })))
+        .returning({ id: jobRoles.id, name: jobRoles.title })
+        .execute();
+      created.forEach((r) => ids.jobRoles.set(norm(r.name), r.id));
+    }
+    if (newLocs.length) {
+      const created = await trx
+        .insert(companyLocations)
+        .values(newLocs.map((l) => ({ companyId, name: l.name })))
+        .returning({ id: companyLocations.id, name: companyLocations.name })
+        .execute();
+      created.forEach((l) => ids.locations.set(norm(l.name), l.id));
+    }
+    return ids;
+  }
 
+  private async sendInvites(
+    companyId: string,
+    rows: Planned[],
+    result: {
+      createdUsers: { id: string; email: string }[];
+      inviteTokens: { user_id: string; token: string }[];
+    },
+  ) {
+    if (!result.createdUsers.length) return;
     const [{ name: companyName }] = await this.db
       .select({ name: companies.name })
       .from(companies)
@@ -799,30 +1100,15 @@ export class EmployeesBulkImportWriteService {
       result.inviteTokens.map((t) => [t.user_id, t.token]),
     );
     const firstNameByEmail = new Map(
-      imports.map((i) => [i.email.toLowerCase(), i.empDto.firstName]),
+      rows.map((row) => [row.email, row.firstName ?? '']),
     );
     const baseUrl = this.config.get('EMPLOYEE_PORTAL_URL');
-
-    console.log('[bulkCreate] sending invite emails', {
-      count: result.createdUsers.length,
-      baseUrl,
-    });
 
     await Promise.all(
       result.createdUsers.map((u) => {
         const token = tokenByUserId.get(u.id);
-        if (!token) {
-          console.warn('[bulkCreate] no token for user', {
-            userId: u.id,
-            email: u.email,
-          });
-          return Promise.resolve();
-        }
-
-        const resetLink = `${baseUrl}/reset-password/${token}`;
-        // Never the link: it signs them in, and logs are read by others.
-        console.log('[bulkCreate] queuing email', { userId: u.id });
-
+        if (!token) return Promise.resolve();
+        // Never the link in a log: it signs them in, and logs are read by others.
         return this.emailQueue.add(
           'sendPasswordResetEmail',
           {
@@ -830,7 +1116,7 @@ export class EmployeesBulkImportWriteService {
             name: firstNameByEmail.get(u.email.toLowerCase()) ?? '',
             companyName,
             role: 'Employee',
-            resetLink,
+            resetLink: `${baseUrl}/reset-password/${token}`,
           },
           {
             attempts: 5,
@@ -841,155 +1127,13 @@ export class EmployeesBulkImportWriteService {
         );
       }),
     );
-
-    console.log('[bulkCreate] done', {
-      successCount: result.createdEmps.length,
-      failedCount: failedRows.length,
-      durationMs: Date.now() - t0,
-    });
-
-    return {
-      successCount: result.createdEmps.length,
-      // For the step after an upload ("Who will use SalesCenta?").
-      createdEmployeeIds: result.createdEmps.map((e) => e.id),
-      failedCount: failedRows.length,
-      failedRows,
-      warnings,
-      // Never the invite tokens: each one lets whoever holds it set that
-      // person's password. They only travel in the person's own email.
-      durationMs: Date.now() - t0,
-    };
   }
 
   // -----------------------------
   // Helpers
   // -----------------------------
 
-  private norm(v: string) {
-    return v.trim().replace(/\s+/g, ' ').toLowerCase();
-  }
-
-  private asString(v: any): string | undefined {
-    if (v === undefined || v === null) return undefined;
-    const s = String(v).trim();
-    return s.length ? s : undefined;
-  }
-
-  private makeLookup<T extends Record<string, any>>(
-    rows: T[],
-    getKey: (row: T) => string,
-  ) {
-    const m = new Map<string, string>();
-    for (const r of rows) {
-      m.set(this.norm(getKey(r) ?? ''), r.id);
-    }
-    return m;
-  }
-
-  private throwIfCsvInternalDuplicates(rows: Row[]) {
-    const emailToRow = new Map<string, number>();
-    const empNoToRow = new Map<string, number>();
-    const dupes: string[] = [];
-
-    rows.forEach((r, idx) => {
-      const rowIndex = idx + 1;
-      const email = this.asString(r['Email'])?.toLowerCase();
-      const empNo = this.asString(r['Employee Number']);
-
-      if (email) {
-        if (emailToRow.has(email)) {
-          dupes.push(
-            `Duplicate Email "${email}" (rows ${emailToRow.get(email)} & ${rowIndex})`,
-          );
-        } else {
-          emailToRow.set(email, rowIndex);
-        }
-      }
-
-      if (empNo) {
-        if (empNoToRow.has(empNo)) {
-          dupes.push(
-            `Duplicate Employee Number "${empNo}" (rows ${empNoToRow.get(empNo)} & ${rowIndex})`,
-          );
-        } else {
-          empNoToRow.set(empNo, rowIndex);
-        }
-      }
-    });
-
-    if (dupes.length) throw new BadRequestException(dupes.join('; '));
-  }
-
-  private mapCompanyRole(rawRoleLower: string) {
-    // CSV Role → internal key used to match permission role names (normalized)
-    // Unknown => employee
-    const map = new Map<string, string>([
-      ['hr manager', 'hr_manager'],
-      ['hr assistant', 'hr_assistant'],
-      ['recruiter', 'recruiter'],
-      ['payroll specialist', 'payroll_specialist'],
-      ['benefits admin', 'benefits_admin'],
-      ['finance manager', 'finance_manager'],
-      ['finance officer', 'finance_officer'],
-      ['admin', 'admin'],
-      ['manager', 'manager'],
-      ['employee', 'employee'],
-      // Keep super_admin mapping available (company owner account), but DO NOT use it for manager fallback:
-      ['super admin', 'super_admin'],
-      ['super_admin', 'super_admin'],
-      // CEO/MD labels should map to ADMIN (per your decision):
-      ['ceo', 'admin'],
-      ['managing director', 'admin'],
-      ['md', 'admin'],
-    ]);
-
-    const key = map.get(this.norm(rawRoleLower));
-    return key ?? 'employee';
-  }
-
-  private parseExcelOrDate(value: any): Date | null {
-    if (value === undefined || value === null) return null;
-
-    // Excel serial date
-    const asNum = Number(String(value).trim());
-    if (!Number.isNaN(asNum) && Number.isFinite(asNum) && asNum > 0) {
-      const excelEpoch = new Date(Date.UTC(1899, 11, 30));
-      const ms = excelEpoch.getTime() + asNum * 86400000;
-      const d = new Date(ms);
-      return Number.isNaN(d.getTime()) ? null : d;
-    }
-
-    // Date string
-    const d = new Date(String(value).trim());
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-
-  private async validate3(a: any, b: any, c: any) {
-    const errors: ValidationError[] = [];
-    errors.push(
-      ...(await validate(a, { whitelist: true, forbidNonWhitelisted: false })),
-    );
-    errors.push(
-      ...(await validate(b, { whitelist: true, forbidNonWhitelisted: false })),
-    );
-    errors.push(
-      ...(await validate(c, { whitelist: true, forbidNonWhitelisted: false })),
-    );
-    return errors;
-  }
-
-  private formatValidationErrors(errors: ValidationError[]) {
-    return errors.map((e) => ({
-      property: e.property,
-      constraints: e.constraints,
-      children: e.children?.length ? e.children : undefined,
-    }));
-  }
-
-  private assertNoCircularManagerChains(
-    companyId: string,
-    mgrMap: Map<string, string>,
-  ) {
+  private assertNoCircularManagerChains(mgrMap: Map<string, string>) {
     function hasCycle(start: string) {
       let cur = start;
       const visited = new Set<string>();
@@ -1005,7 +1149,7 @@ export class EmployeesBulkImportWriteService {
     for (const [email] of mgrMap.entries()) {
       if (hasCycle(email)) {
         throw new BadRequestException(
-          `Circular reference detected for ${email}`,
+          `${email} and their manager report to each other. Fix the Manager Email column and upload again.`,
         );
       }
     }
@@ -1020,24 +1164,26 @@ export class EmployeesBulkImportWriteService {
   private async standInManager(
     trx: db,
     companyId: string,
-    imports: ImportRow[],
-    createdEmpIdByEmail: Map<string, string>,
+    people: {
+      email: string;
+      firstName?: string | null;
+      lastName?: string | null;
+      jobRoleId: string | null;
+      status: string;
+    }[],
+    empIdByEmail: Map<string, string>,
     managingDirectorJobRoleId: string | null,
     superAdminRoleId: string | null,
   ): Promise<{ id: string; name: string } | null> {
     const name = (first?: string | null, last?: string | null) =>
-      [first, last].filter(Boolean).join(' ').trim() || 'the account owner';
+      fullName(first, last) || 'the account owner';
 
     if (managingDirectorJobRoleId) {
-      const md = imports.find(
-        (i) =>
-          i.empDto.jobRoleId === managingDirectorJobRoleId &&
-          !(LEFT_STATUSES as string[]).includes(i.empDto.employmentStatus),
+      const md = people.find(
+        (p) => p.jobRoleId === managingDirectorJobRoleId && !isLeaver(p.status),
       );
-      const id = md && createdEmpIdByEmail.get(md.email.toLowerCase());
-      if (md && id) {
-        return { id, name: name(md.empDto.firstName, md.empDto.lastName) };
-      }
+      const id = md && empIdByEmail.get(md.email);
+      if (md && id) return { id, name: name(md.firstName, md.lastName) };
 
       const [onStaff] = await trx
         .select({
@@ -1050,7 +1196,7 @@ export class EmployeesBulkImportWriteService {
           and(
             eq(employees.companyId, companyId),
             eq(employees.jobRoleId, managingDirectorJobRoleId),
-            notInArray(employees.employmentStatus, LEFT_STATUSES),
+            notInArray(employees.employmentStatus, LEAVER_EMPLOYMENT_STATUSES),
           ),
         )
         .orderBy(asc(employees.createdAt))
@@ -1078,7 +1224,7 @@ export class EmployeesBulkImportWriteService {
           eq(users.companyId, companyId),
           eq(users.companyRoleId, superAdminRoleId),
           eq(employees.companyId, companyId),
-          notInArray(employees.employmentStatus, LEFT_STATUSES),
+          notInArray(employees.employmentStatus, LEAVER_EMPLOYMENT_STATUSES),
         ),
       )
       .orderBy(asc(users.createdAt))
@@ -1087,9 +1233,5 @@ export class EmployeesBulkImportWriteService {
     return owner
       ? { id: owner.id, name: name(owner.firstName, owner.lastName) }
       : null;
-  }
-
-  private mapEmploymentStatus(raw?: string): string {
-    return this.norm(raw ?? '');
   }
 }

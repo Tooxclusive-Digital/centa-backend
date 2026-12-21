@@ -1,18 +1,27 @@
 import { JwtAuthGuard } from './jwt-auth.guard';
 
-/** The permission part of the guard, with sign-in already passed. */
-async function check(permissions: string[], meta: Record<string, string[]>) {
+/**
+ * The permission part of the guard, with sign-in already passed. `meta` is
+ * what the route sets, `onController` what its controller sets.
+ */
+async function check(
+  permissions: string[],
+  meta: Record<string, string[]>,
+  onController: Record<string, string[]> = {},
+) {
   const guard = Object.assign(Object.create(JwtAuthGuard.prototype), {
     jwtGuard: { canActivate: () => Promise.resolve(true) },
     logger: { error: () => undefined, warn: () => undefined },
-    reflector: { get: (key: string) => meta[key] },
+    reflector: {
+      get: (key: string, target: typeof meta) => target[key],
+    },
     reject: () => {
       throw new Error('denied');
     },
   }) as JwtAuthGuard;
   const context = {
-    getHandler: () => ({}),
-    getClass: () => ({}),
+    getHandler: () => meta,
+    getClass: () => onController,
     switchToHttp: () => ({
       getRequest: () => ({ user: { permissions }, headers: {} }),
       getResponse: () => ({}),
@@ -51,6 +60,27 @@ describe('permission guard', () => {
   });
   it('passes a route with no permission metadata', async () => {
     expect(await check(employee, {})).toBe(true);
+  });
+  it('applies the controller’s permissions to a route that sets none', async () => {
+    const hr = { permissions: ['employees.manage'] };
+    expect(await check(employee, {}, hr)).toBe('denied');
+    expect(await check(['employees.manage'], {}, hr)).toBe(true);
+    const some = { anyPermissions: SEND_FEEDBACK };
+    expect(await check(['x'], {}, some)).toBe('denied');
+    expect(await check(employee, {}, some)).toBe(true);
+  });
+  it('lets a route’s own permissions replace the controller’s', async () => {
+    const hr = { permissions: ['performance.settings'] };
+    expect(await check(employee, { anyPermissions: SEND_FEEDBACK }, hr)).toBe(
+      true,
+    );
+    expect(
+      await check(
+        ['performance.settings'],
+        { anyPermissions: SEND_FEEDBACK },
+        hr,
+      ),
+    ).toBe('denied');
   });
 });
 

@@ -924,10 +924,7 @@ export class GoalsService {
         performanceCycles,
         eq(performanceCycles.id, performanceGoals.cycleId),
       )
-      .innerJoin(
-        companyLocations,
-        eq(companyLocations.id, employees.locationId),
-      )
+      .leftJoin(companyLocations, eq(companyLocations.id, employees.locationId))
       .leftJoin(departments, eq(departments.id, employees.departmentId))
       .where(
         and(

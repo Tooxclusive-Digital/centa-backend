@@ -1,7 +1,7 @@
 import { IsOptional, IsString } from 'class-validator';
 
 export class CreateProfileDto {
-  @IsString() dateOfBirth?: string;
+  @IsString() @IsOptional() dateOfBirth?: string;
   @IsString() @IsOptional() gender?: string;
   @IsString() @IsOptional() maritalStatus?: string;
   @IsString() @IsOptional() address?: string;

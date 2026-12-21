@@ -1,4 +1,9 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import {
@@ -16,6 +21,7 @@ import {
   employees,
 } from 'src/drizzle/schema';
 import { desc, eq, sql, and, ne, inArray } from 'drizzle-orm';
+import { hasSecret } from 'src/modules/core/employees/employee-gaps';
 import { EmployeeOnboardingInputDto } from './dto/employee-onboarding-input.dto';
 
 type Tx = Parameters<Parameters<db['transaction']>[0]>[0];
@@ -254,7 +260,6 @@ export class OnboardingService {
       phone: payload.phone,
       emergencyName: payload.emergencyName,
       emergencyPhone: payload.emergencyPhone,
-      employeeId,
     };
 
     const financialFields = {
@@ -266,14 +271,11 @@ export class OnboardingService {
       tin: payload.tin,
       pensionPin: payload.pensionPin,
       nhfNumber: payload.nhfNumber,
-      employeeId,
     };
 
-    /* 2) Upsert profile */
-    await this.db.insert(employeeProfiles).values(profileFields).execute();
-
-    /* 3) Upsert financials */
-    await this.db.insert(employeeFinancials).values(financialFields).execute();
+    /* 2) Save both. HR may have filled some in when adding them, so what's
+       there is updated, and anything left blank keeps what HR put. */
+    await this.saveOwnDetails(employeeId, profileFields, financialFields);
 
     /* 4) Optional attachment (image or PDF) */
     if (payload.idUpload) {
@@ -365,6 +367,44 @@ export class OnboardingService {
     await this.cacheService.bumpCompanyVersion(onboardingRow.companyId);
 
     return { success: true };
+  }
+
+  private async saveOwnDetails(
+    employeeId: string,
+    profile: Omit<typeof employeeProfiles.$inferInsert, 'employeeId'>,
+    // Encrypted by the DTO, blanks included.
+    finance: Omit<typeof employeeFinancials.$inferInsert, 'employeeId'>,
+  ) {
+    const profileGiven = Object.fromEntries(
+      Object.entries(profile).filter(([, value]) => value),
+    );
+    const financeGiven = Object.fromEntries(
+      Object.entries(finance).filter(([, value]) => hasSecret(value as string)),
+    );
+    const updatedAt = new Date();
+
+    await this.db.transaction(async (tx) => {
+      const updated = await tx
+        .update(employeeProfiles)
+        .set({ ...profileGiven, updatedAt })
+        .where(eq(employeeProfiles.employeeId, employeeId))
+        .returning({ id: employeeProfiles.id })
+        .execute();
+      if (!updated.length) {
+        await tx
+          .insert(employeeProfiles)
+          .values({ ...profileGiven, employeeId })
+          .execute();
+      }
+      await tx
+        .insert(employeeFinancials)
+        .values({ ...financeGiven, employeeId })
+        .onConflictDoUpdate({
+          target: employeeFinancials.employeeId,
+          set: { ...financeGiven, updatedAt },
+        })
+        .execute();
+    });
   }
 
   async upsertChecklistProgress(
@@ -505,6 +545,9 @@ export class OnboardingService {
           ),
         )
         .returning();
+      // Not one of their tasks: without this, someone with no tasks at all
+      // would count as finished.
+      if (!updated) throw new NotFoundException('Task not found.');
 
       /* ── 2. Count any remaining non-completed items for this employee ─── */
       const [{ remaining }] = await tx
@@ -540,7 +583,8 @@ export class OnboardingService {
    * A new joiner becomes Active once every onboarding step assigned to them
    * is done. Tasks for HR, IT or their manager, such as a 30-day check-in,
    * don't hold that up. Only people still onboarding change, so a status HR
-   * has set, such as Probation, stays.
+   * has set, such as Probation, stays. With a probation end date still to
+   * come they go to Probation, not Active, and are confirmed when it's passed.
    */
   private async activateWhenOwnStepsDone(tx: Tx, employeeId: string) {
     const [stillToDo] = await tx
@@ -564,9 +608,14 @@ export class OnboardingService {
       .execute();
     if (stillToDo) return;
 
+    const today = new Date().toISOString().slice(0, 10);
+    const onProbation = sql`(coalesce(left(${employees.probationEndDate}, 10), '') > ${today})`;
     await tx
       .update(employees)
-      .set({ employmentStatus: 'active' })
+      .set({
+        employmentStatus: sql`(case when ${onProbation} then 'probation' else 'active' end)::employee_status`,
+        confirmed: sql`not ${onProbation}`,
+      })
       .where(
         and(
           eq(employees.id, employeeId),

@@ -564,7 +564,7 @@ export class ReportService {
     return await this.db
       .select({
         payGroupId: payGroups.id,
-        payGroupName: payGroups.name,
+        payGroupName: sql<string>`COALESCE(${payGroups.name}, 'No pay group')`,
         totalGross: sql<number>`
         SUM(${payroll.grossSalary})
       `.as('totalGross'),
@@ -578,8 +578,8 @@ export class ReportService {
       .from(payroll)
       // join to employees to get each record’s payGroupId
       .innerJoin(employees, eq(payroll.employeeId, employees.id))
-      // then join to payGroups
-      .innerJoin(payGroups, eq(employees.payGroupId, payGroups.id))
+      // then to payGroups, which not everyone has
+      .leftJoin(payGroups, eq(employees.payGroupId, payGroups.id))
       .where(
         and(eq(payroll.companyId, companyId), eq(payroll.payrollMonth, month)),
       )
@@ -591,7 +591,7 @@ export class ReportService {
   async getCostByDepartment(companyId: string, month: string) {
     return await this.db
       .select({
-        departmentName: departments.name,
+        departmentName: sql<string>`COALESCE(${departments.name}, 'No department')`,
         totalGross: sql<number>`SUM(${payroll.grossSalary})`.as('totalGross'),
         totalNet: sql<number>`SUM(${payroll.netSalary})`.as('totalNet'),
         headcount: sql<number>`COUNT(DISTINCT ${payroll.employeeId})`.as(
@@ -600,7 +600,7 @@ export class ReportService {
       })
       .from(payroll)
       .innerJoin(employees, eq(payroll.employeeId, employees.id))
-      .innerJoin(departments, eq(employees.departmentId, departments.id))
+      .leftJoin(departments, eq(employees.departmentId, departments.id))
       .where(
         and(eq(payroll.companyId, companyId), eq(payroll.payrollMonth, month)),
       )
@@ -703,12 +703,12 @@ export class ReportService {
 
     const byDepartment = await this.db
       .select({
-        departmentName: departments.name,
+        departmentName: sql<string>`COALESCE(${departments.name}, 'No department')`,
         totalNetSalary: sum(payroll.netSalary),
       })
       .from(payroll)
       .innerJoin(employees, eq(payroll.employeeId, employees.id))
-      .innerJoin(departments, eq(employees.departmentId, departments.id))
+      .leftJoin(departments, eq(employees.departmentId, departments.id))
       .where(eq(payroll.companyId, companyId))
       .groupBy(departments.name)
       .execute();

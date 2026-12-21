@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   IsString,
   IsNotEmpty,
@@ -13,28 +14,38 @@ export enum EmploymentStatus {
   ON_LEAVE = 'on_leave',
   RESIGNED = 'resigned',
   TERMINATED = 'terminated',
+  ONBOARDING = 'onboarding',
 }
+
+/** An empty choice clears what was there. */
+const blankClears = ({ value }: { value: unknown }) =>
+  value === '' ? null : value;
 
 export class EmployeeProfileDto {
   @IsString()
   @IsNotEmpty()
   employeeNumber: string;
 
+  // Not everyone has these yet: people can be added without them.
+  @Transform(blankClears)
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  departmentId: string;
+  departmentId?: string | null;
 
+  @Transform(blankClears)
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  locationId: string;
+  locationId?: string | null;
 
+  @Transform(blankClears)
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  payGroupId: string;
+  payGroupId?: string | null;
 
+  @Transform(blankClears)
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  jobRoleId: string;
+  jobRoleId?: string | null;
 
   @IsString()
   @IsNotEmpty()

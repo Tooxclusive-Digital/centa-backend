@@ -27,7 +27,7 @@ export class AssetsController extends BaseController {
 
   @Post()
   @UseGuards(JwtAuthGuard)
-  // @SetMetadata('permissions', ['assets.manage'])
+  @SetMetadata('permissions', ['assets.manage'])
   create(@Body() createAssetDto: CreateAssetDto, @CurrentUser() user: User) {
     return this.assetsService.create(createAssetDto, user);
   }

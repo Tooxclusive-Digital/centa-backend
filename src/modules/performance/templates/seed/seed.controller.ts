@@ -82,11 +82,6 @@ export class SeedController extends BaseController {
   }
 
   // Competency Levels
-  @Post('competency-levels')
-  seedLevels() {
-    return this.performanceCompetencyService.seedSystemLevels();
-  }
-
   @Get('competency-levels')
   @SetMetadata('permissions', ['performance.cycles.read'])
   async getLevels() {

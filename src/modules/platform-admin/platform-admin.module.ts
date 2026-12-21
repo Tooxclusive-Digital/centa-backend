@@ -11,6 +11,7 @@ import { PlatformNoteService } from './services/platform-note.service';
 import { PlatformProfileService } from './services/platform-profile.service';
 import { PlatformProfileController } from './platform-profile.controller';
 import { PlatformBillingController } from './platform-billing.controller';
+import { PlatformNewsletterController } from './platform-newsletter.controller';
 import { AwsService } from 'src/common/aws/aws.service';
 import { PlatformAuthGuard } from './guards/platform-auth.guard';
 
@@ -27,6 +28,7 @@ import { PlatformAuthGuard } from './guards/platform-auth.guard';
     PlatformFilingController,
     PlatformProfileController,
     PlatformBillingController,
+    PlatformNewsletterController,
   ],
   providers: [
     PlatformAuthService,

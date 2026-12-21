@@ -2,9 +2,10 @@ import { Injectable, Inject } from '@nestjs/common';
 import * as Pusher from 'pusher';
 import { ConfigService } from '@nestjs/config';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq, desc, and } from 'drizzle-orm';
+import { eq, desc, and, inArray } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { notification } from '../schema/notification.schema';
+import { employees } from 'src/drizzle/schema';
 
 @Injectable()
 export class PusherService {
@@ -158,11 +159,29 @@ export class PusherService {
       .orderBy(desc(notification.created_at));
   }
 
-  // Mark a notification as read
-  async markAsRead(notificationId: string) {
+  // Mark a notification as read: any of the company's, or only one's own
+  async markAsRead(
+    notificationId: string,
+    companyId: string,
+    ownerUserId?: string,
+  ) {
     return this.db
       .update(notification)
       .set({ read: 'true' })
-      .where(eq(notification.id, notificationId));
+      .where(
+        and(
+          eq(notification.id, notificationId),
+          eq(notification.company_id, companyId),
+          ownerUserId
+            ? inArray(
+                notification.employee_id,
+                this.db
+                  .select({ id: employees.id })
+                  .from(employees)
+                  .where(eq(employees.userId, ownerUserId)),
+              )
+            : undefined,
+        ),
+      );
   }
 }

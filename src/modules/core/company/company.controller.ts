@@ -19,6 +19,7 @@ import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { UpdateCompanyDto } from './dto/update-company.dto';
+import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
 import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays.service';
 
 @UseInterceptors(AuditInterceptor)
@@ -27,6 +28,7 @@ export class CompanyController extends BaseController {
   constructor(
     private readonly companyService: CompanyService,
     private readonly birthdaysService: BirthdaysService,
+    private readonly permissions: PermissionsService,
   ) {
     super();
   }
@@ -83,8 +85,14 @@ export class CompanyController extends BaseController {
 
   @Get('employee-summary/:employeeId')
   @UseGuards(JwtAuthGuard)
-  // @SetMetadata('permissions', ['company.summary'])
-  getEmployeeSummary(@Param('employeeId') employeeId: string) {
+  async getEmployeeSummary(
+    @Param('employeeId') employeeId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.permissions.assertEmployeeAccess(user, employeeId, {
+      self: 'employees.read_self',
+      any: 'employees.read_full',
+    });
     return this.companyService.getEmployeeSummary(employeeId);
   }
 

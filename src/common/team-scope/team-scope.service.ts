@@ -118,6 +118,12 @@ export class TeamScopeService {
     return rows.find((row) => row.userId === user.id)?.id ?? null;
   }
 
+  /** Whether this employee record is the user's own. */
+  async isOwnRecord(user: User, employeeId: string): Promise<boolean> {
+    const rows = await this.lines(user.companyId);
+    return rows.some((row) => row.id === employeeId && row.userId === user.id);
+  }
+
   /** Everyone below an employee, at any depth, not including them. */
   async below(companyId: string, employeeId: string): Promise<Set<string>> {
     const rows = await this.lines(companyId);

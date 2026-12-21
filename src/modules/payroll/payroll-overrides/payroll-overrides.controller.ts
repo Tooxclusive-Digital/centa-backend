@@ -16,14 +16,15 @@ import type { User } from 'src/common/types/user.type';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 
 @Controller('payroll-overrides')
+@UseGuards(JwtAuthGuard)
+@SetMetadata('permissions', ['payroll.overrides.read'])
 export class PayrollOverridesController {
   constructor(
     private readonly payrollOverridesService: PayrollOverridesService,
   ) {}
 
   @Post()
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
+  @SetMetadata('permissions', ['payroll.overrides.manage'])
   create(
     @CurrentUser() user: User,
     @Body() createPayrollOverrideDto: CreatePayrollOverrideDto,
@@ -32,22 +33,17 @@ export class PayrollOverridesController {
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
   findAll(@CurrentUser() user: User) {
     return this.payrollOverridesService.findAll(user.companyId);
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
   findOne(@Param('id') id: string, @CurrentUser() user: User) {
     return this.payrollOverridesService.findOne(id, user.companyId);
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'admin'])
+  @SetMetadata('permissions', ['payroll.overrides.manage'])
   update(
     @Param('id') id: string,
     @Body() updatePayrollOverrideDto: UpdatePayrollOverrideDto,

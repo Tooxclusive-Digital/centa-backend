@@ -6,6 +6,7 @@ import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { eq } from 'drizzle-orm';
 import { employeeHistory } from '../schema/history.schema';
+import { employeeIdOfRecord } from '../record-access';
 
 @Injectable()
 export class HistoryService {
@@ -15,6 +16,11 @@ export class HistoryService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly auditService: AuditService,
   ) {}
+
+  /** Whose record it is, for checking who may reach it. */
+  employeeIdOf(recordId: string) {
+    return employeeIdOfRecord(this.db, this.table, recordId);
+  }
 
   async create(
     employeeId: string,

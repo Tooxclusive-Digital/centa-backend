@@ -1,4 +1,5 @@
 import {
+  IsArray,
   IsString,
   IsUUID,
   IsOptional,
@@ -97,5 +98,7 @@ export class CreateGroupMemberDto {
 
 /** Bulk add members to an existing group */
 export class AddGroupMembersDto {
+  // Undecorated properties are dropped from the request.
+  @IsArray()
   members!: CreateGroupMemberDto[];
 }

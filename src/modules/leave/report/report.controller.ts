@@ -26,7 +26,6 @@ export class ReportController extends BaseController {
   @Get('leave-management')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['leave.reports'])
-  @SetMetadata('roles', ['admin', 'hr', 'super_admin'])
   async getLeaveManagement(@CurrentUser() user: User) {
     const data = await this.reportService.leaveManagement(user.companyId, 'NG');
     const [leaveRequests, leaveBalances] = await Promise.all([

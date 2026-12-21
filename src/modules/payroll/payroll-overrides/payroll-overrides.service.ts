@@ -10,6 +10,7 @@ import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { and, eq } from 'drizzle-orm';
 import { payrollOverrides } from '../schema/payroll-overrides.schema';
+import { employees } from 'src/drizzle/schema';
 import type { User } from 'src/common/types/user.type';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { CacheService } from 'src/common/cache/cache.service';
@@ -26,6 +27,19 @@ export class PayrollOverridesService {
   // Create
   // -----------------------------
   async create(dto: CreatePayrollOverrideDto, user: User) {
+    const [employee] = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, dto.employeeId),
+          eq(employees.companyId, user.companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!employee) throw new NotFoundException('Employee not found.');
+
     const [created] = await this.db
       .insert(payrollOverrides)
       .values({

@@ -20,61 +20,75 @@ import type { User } from 'src/common/types/user.type';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { BaseController } from 'src/common/interceptor/base.controller';
+import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
+import { HR_RECORDS, OWN_OR_HR } from '../record-access';
 
 @UseInterceptors(AuditInterceptor)
 @Controller('employee-history')
 export class HistoryController extends BaseController {
-  constructor(private readonly historyService: HistoryService) {
+  constructor(
+    private readonly historyService: HistoryService,
+    private readonly permissions: PermissionsService,
+  ) {
     super();
   }
 
   @Post(':employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
-  create(
+  async create(
     @Param('employeeId') employeeId: string,
     @Body() dto: CreateHistoryDto,
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
+    await this.permissions.assertEmployeeAccess(user, employeeId, OWN_OR_HR);
     return this.historyService.create(employeeId, dto, user.id, ip);
   }
 
   @Get(':id/all-history')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
-  findAll(@Param('id') id: string) {
+  async findAll(@Param('id') id: string, @CurrentUser() user: User) {
+    await this.permissions.assertEmployeeAccess(user, id, OWN_OR_HR);
     return this.historyService.findAll(id);
   }
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
-  findOne(@Param('id') id: string) {
+  async findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    await this.assertAccess(user, id);
     return this.historyService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
-  update(
+  async update(
     @Param('id') id: string,
     @Body() dto: UpdateHistoryDto,
     @CurrentUser() user: User,
     @Ip() ip: string,
   ) {
+    await this.assertAccess(user, id);
     return this.historyService.update(id, dto, user.id, ip);
   }
 
   @Delete(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager'])
+  @SetMetadata('permissions', HR_RECORDS)
   @Audit({
     action: 'Delete',
     entity: 'EmployeeProfile',
     getEntityId: (req) => req.params.id,
   })
-  remove(@Param('id') id: string) {
+  async remove(@Param('id') id: string, @CurrentUser() user: User) {
+    await this.assertAccess(user, id);
     return this.historyService.remove(id);
+  }
+
+  private async assertAccess(user: User, recordId: string) {
+    await this.permissions.assertEmployeeAccess(
+      user,
+      await this.historyService.employeeIdOf(recordId),
+      OWN_OR_HR,
+    );
   }
 }

@@ -6,6 +6,7 @@ import { AuditService } from 'src/modules/audit/audit.service';
 import { eq } from 'drizzle-orm';
 import { employeeDependents } from '../schema/dependents.schema';
 import { UpdateDependentDto } from './dto/update-dependent.dto';
+import { employeeIdOfRecord } from '../record-access';
 
 @Injectable()
 export class DependentsService {
@@ -15,6 +16,11 @@ export class DependentsService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly auditService: AuditService,
   ) {}
+
+  /** Whose record it is, for checking who may reach it. */
+  employeeIdOf(recordId: string) {
+    return employeeIdOfRecord(this.db, this.table, recordId);
+  }
 
   async create(
     employeeId: string,

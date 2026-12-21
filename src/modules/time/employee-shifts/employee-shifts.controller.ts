@@ -151,7 +151,7 @@ export class EmployeeShiftsController extends BaseController {
 
   @Get('employee/:employeeId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager', 'employee'])
+  @SetMetadata('permissions', ['employee_shifts.read'])
   async getEmployeeShifts(
     @Param('employeeId') employeeId: string,
     @CurrentUser() user: User,
@@ -165,12 +165,16 @@ export class EmployeeShiftsController extends BaseController {
 
   @Get('shift/:shiftId')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin', 'hr_manager', 'employee'])
+  @SetMetadata('permissions', ['employee_shifts.read'])
   async getShiftEmployees(
     @Param('shiftId') shiftId: string,
     @CurrentUser() user: User,
   ) {
-    return this.employeeShiftsService.listByShift(user.companyId, shiftId);
+    const rows = await this.employeeShiftsService.listByShift(
+      user.companyId,
+      shiftId,
+    );
+    return this.scope.filter(user, 'attendance', rows, (row) => row.employeeId);
   }
 
   @Post('bulk-remove')

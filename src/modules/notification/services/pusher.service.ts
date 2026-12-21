@@ -93,6 +93,7 @@ export class PusherService {
       one_on_one: `${baseUrl}/performance/one-on-ones`,
       feedback: `${baseUrl}/performance/feedback`,
       shoutout: `${baseUrl}/announcement`,
+      learning: `${baseUrl}/learning`,
     };
 
     const url = urlMap[type] ?? `${baseUrl}/notifications`;

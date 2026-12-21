@@ -63,6 +63,7 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
     NotificationEngineService,
   ],
   exports: [
+    ContactEmailService,
     SupportAccessEmailService,
     PasswordResetEmailService,
     InvitationService,

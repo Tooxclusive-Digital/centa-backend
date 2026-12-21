@@ -8,6 +8,7 @@ import { DepartmentPermissions } from '../permission-keys/departments';
 import { EmployeePermissions } from '../permission-keys/employees';
 import { ExpensePermissions } from '../permission-keys/expenses';
 import { JobRolePermissions } from '../permission-keys/job_roles';
+import { LearningPermissions } from '../permission-keys/learning';
 import { LeavePermissions } from '../permission-keys/leave';
 import { LocationPermissions } from '../permission-keys/locations';
 import { OrgChartPermissions } from '../permission-keys/org_chart';
@@ -32,6 +33,7 @@ export const AdminPermissions = [
   ...AttendancePermissions,
   ...ShiftPermissions,
   ...ExpensePermissions,
+  ...LearningPermissions,
   ...LeavePermissions,
   ...CompanyPermissions,
   ...BillingPermissions,

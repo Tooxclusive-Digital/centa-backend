@@ -1,0 +1,1 @@
+ALTER TABLE "learning_enrolments" ALTER COLUMN "due_on" DROP NOT NULL;

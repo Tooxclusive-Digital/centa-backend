@@ -20,6 +20,7 @@ import { AttendanceCorrectionsModule } from './time/corrections/corrections.modu
 import { AssetsModule } from './assets/assets.module';
 import { AnnouncementModule } from './announcement/announcement.module';
 import { ChatModule } from './chat/chat.module';
+import { LearningModule } from './learning/learning.module';
 import { ExportCleanupService } from 'src/common/services/export-clean.service';
 import { RecruitmentModule } from './recruitment/recruitment.module';
 import { IntegrationsModule } from './integrations/integrations.module';
@@ -53,6 +54,7 @@ import { BillingModule } from './billing/billing.module';
     AssetsModule,
     AnnouncementModule,
     ChatModule,
+    LearningModule,
     RecruitmentModule,
     IntegrationsModule,
     SeederModule,

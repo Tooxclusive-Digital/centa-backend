@@ -39,6 +39,7 @@ export type Slide =
     }
   | { kind: 'never'; items: string[] }
   | { kind: 'trouble'; items: { problem: string; fix: string }[] }
+  | { kind: 'remember'; rule: string; turn: string }
   | { kind: 'rules'; lines: RulePart[][]; missing: boolean };
 
 export type Question = {
@@ -129,6 +130,7 @@ export function slidesOf(
       items: lesson.trouble.map(([problem, fix]) => ({ problem, fix })),
     });
   }
+  if (lesson.remember) slides.push({ kind: 'remember', ...lesson.remember });
   if (lesson.rules?.length) {
     slides.push({
       kind: 'rules',

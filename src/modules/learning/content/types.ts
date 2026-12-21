@@ -1,7 +1,7 @@
 /**
  * Courses are written by Centa and ship with the code: there is no course
  * builder. A course is a list of short lessons, each a run of slides and two
- * questions. What a company adds is its own rules, in the blanks we leave.
+ * or three questions. What a company adds is its own rules, in the blanks we leave.
  */
 
 import type { Picture } from './draw';
@@ -56,6 +56,11 @@ export type LessonSource = {
    * {key|what it is|an example}. Keys are never reused within a lesson.
    */
   rules?: string[];
+  /**
+   * What to take away, on a slide of its own: a rule short enough to say out
+   * loud, and something to try with it today.
+   */
+  remember?: { rule: string; turn: string };
   questions: LessonQuestion[];
   /**
    * Raise this when the lesson changes enough that people who have done it
@@ -68,14 +73,14 @@ export type CourseSource = {
   /** In links and in the database. Never changes. */
   slug: string;
   title: string;
-  category: 'Sales' | 'Inventory';
+  category: 'Sales' | 'Inventory' | 'Customer service';
   summary: string;
   /** Who it's written for, in words. */
   audience: string;
   /** Job titles it usually suits, to suggest when assigning. */
   suggestedRoles: string[];
   /** The ground its first slides sit on, so courses are told apart. */
-  colour: 'teal' | 'blue' | 'plum' | 'green';
+  colour: 'teal' | 'blue' | 'plum' | 'green' | 'clay' | 'indigo';
   /** The latest course is shown first, in full. */
   addedOn: string;
   /** The lesson whose first picture stands for the course. */

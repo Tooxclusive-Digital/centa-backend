@@ -75,7 +75,13 @@ export type Draw =
     }
   | {
       is: 'chat';
-      items: { from: 'them' | 'temi' | 'us' | 'note'; text: string }[];
+      items: {
+        from: 'them' | 'temi' | 'us' | 'note';
+        text: string;
+        /** Who's speaking, for people face to face or on the phone. */
+        who?: string;
+        mark?: number;
+      }[];
     }
   | { is: 'note'; text: string; tone?: Tone; mark?: number }
   | {
@@ -83,7 +89,14 @@ export type Draw =
       items: { name: string; price: string; stock: number }[];
       mark?: number;
     }
-  | { is: 'card'; title?: string; body: Draw[]; mark?: number }
+  | {
+      is: 'card';
+      title?: string;
+      body: Draw[];
+      mark?: number;
+      /** Two ways to do something: the one that goes wrong, and the one that works. */
+      way?: 'wrong' | 'right';
+    }
   | { is: 'split'; left: Draw[]; right: Draw[] };
 
 /** Something open over a screen. */
@@ -103,8 +116,8 @@ export type Over =
 export type SideMenu = { items: string[]; on: string; mark?: number };
 
 export type Picture = {
-  /** A screen in the browser, a sheet of paper, or a phone. */
-  on: 'web' | 'paper' | 'phone';
+  /** A screen in the browser, a sheet of paper, a phone, or people talking. */
+  on: 'web' | 'paper' | 'phone' | 'scene';
   /** What it shows, in words, for people who can't see it. */
   alt: string;
   /** The address bar, after app.salescenta.com. */
@@ -131,6 +144,13 @@ export const paper = (alt: string, body: Draw[]): Picture => ({
 
 export const phone = (alt: string, body: Draw[]): Picture => ({
   on: 'phone',
+  alt,
+  body,
+});
+
+/** People talking: at a counter, on the phone, across a desk. */
+export const scene = (alt: string, body: Draw[]): Picture => ({
+  on: 'scene',
   alt,
   body,
 });
@@ -340,6 +360,29 @@ export const chat = (
   is: 'chat',
   items: items.map(([from, text]) => ({ from, text })),
 });
+
+type Said = Extract<Draw, { is: 'chat' }>['items'][number];
+/** A conversation, with who says what. */
+export const talk = (...items: Said[]): Draw => ({ is: 'chat', items });
+export const them = (who: string, text: string, mark?: number): Said => ({
+  from: 'them',
+  who,
+  text,
+  mark,
+});
+export const us = (who: string, text: string, mark?: number): Said => ({
+  from: 'us',
+  who,
+  text,
+  mark,
+});
+/** What happens, between the words. */
+export const then = (text: string, mark?: number): Said => ({
+  from: 'note',
+  text,
+  mark,
+});
+
 export const note = (text: string, tone?: Tone, mark?: number): Draw => ({
   is: 'note',
   text,
@@ -359,6 +402,21 @@ export const card = (
   body: Draw[],
   mark?: number,
 ): Draw => ({ is: 'card', title, body, mark });
+/** The same moment handled badly, then well. */
+export const wrong = (title: string, body: Draw[], mark?: number): Draw => ({
+  is: 'card',
+  title,
+  body,
+  mark,
+  way: 'wrong',
+});
+export const right = (title: string, body: Draw[], mark?: number): Draw => ({
+  is: 'card',
+  title,
+  body,
+  mark,
+  way: 'right',
+});
 export const split = (left: Draw[], right: Draw[]): Draw => ({
   is: 'split',
   left,

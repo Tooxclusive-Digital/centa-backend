@@ -192,7 +192,7 @@ export class MyLearningService {
           throw new BadRequestException(UPDATED);
         }
         if (!answer?.gotIt) {
-          throw new BadRequestException('Answer both questions first.');
+          throw new BadRequestException('Answer every question first.');
         }
       }
       await this.db

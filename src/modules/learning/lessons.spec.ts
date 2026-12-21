@@ -37,7 +37,7 @@ const tablesIn = (picture: Picture) => {
 };
 
 describe('course content', () => {
-  it('has the four SalesCenta courses, 44 lessons in all', () => {
+  it('has the four SalesCenta courses and two on customer service, 69 lessons in all', () => {
     expect(
       COURSES.map((course) => [course.slug, course.lessons.length]),
     ).toEqual([
@@ -45,6 +45,8 @@ describe('course content', () => {
       ['salescenta-till', 9],
       ['salescenta-sales-lead', 9],
       ['salescenta-inventory', 13],
+      ['customer-service-essentials', 14],
+      ['customer-service-difficult', 11],
     ]);
   });
 
@@ -66,7 +68,12 @@ describe('course content', () => {
       expect(lesson.facts).toHaveLength(4);
       if (lesson.flow) expect(lesson.flow.stages).toContain(lesson.flow.to);
       if (lesson.beforeNote) expect(lesson.before?.length).toBeTruthy();
-      expect(lesson.questions).toHaveLength(2);
+      expect([2, 3]).toContain(lesson.questions.length);
+      // Short enough to say out loud, and to fill a slide.
+      if (lesson.remember) {
+        expect(lesson.remember.rule.length).toBeLessThanOrEqual(50);
+        expect(lesson.remember.turn.length).toBeLessThanOrEqual(150);
+      }
       for (const question of lesson.questions) {
         expect(new Set(question.options).size).toBe(3);
         expect(question.why).toBeTruthy();

@@ -17,6 +17,22 @@ export function paragraphs(text: string): string {
     .join('');
 }
 
+/** An HTML body as the text someone reads, a line per paragraph. */
+export function plainText(html: string): string {
+  return html
+    .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 /** The first `max` characters, cut at a word where possible. */
 export function preview(text: string, max = 120): string {
   const flat = text.replace(/\s+/g, ' ').trim();

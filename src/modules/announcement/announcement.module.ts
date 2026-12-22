@@ -5,6 +5,8 @@ import { CommentService } from './comment.service';
 import { ReactionService } from './reaction.service';
 import { CategoryService } from './category.service';
 import { BullModule } from '@nestjs/bullmq';
+import { ChatModule } from '../chat/chat.module';
+import { FeedModerationService } from './moderation.service';
 import { FeedbackModule } from '../performance/feedback/feedback.module';
 import { FeedController } from './feed/feed.controller';
 import { FeedSettingsService } from './feed/feed-settings.service';
@@ -20,11 +22,14 @@ import { CelebrationsService } from './feed/celebrations.service';
     }),
     // A shoutout is also praise in the person's feedback.
     FeedbackModule,
+    // Reported comments and posts go where reported messages do.
+    ChatModule,
   ],
   controllers: [AnnouncementController, FeedController],
   providers: [
     AnnouncementService,
     CommentService,
+    FeedModerationService,
     ReactionService,
     CategoryService,
     FeedSettingsService,

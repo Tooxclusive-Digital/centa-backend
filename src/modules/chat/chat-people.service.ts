@@ -7,6 +7,7 @@ import {
   inArray,
   isNull,
   ne,
+  notExists,
   notInArray,
   or,
   sql,
@@ -20,6 +21,8 @@ import {
   isLeaver,
   LEAVER_EMPLOYMENT_STATUSES,
 } from 'src/modules/core/employees/employment-status';
+
+import { chatBlocks } from './schema/chat.schema';
 
 /** Someone as chat shows them. */
 export type ChatProfile = {
@@ -129,7 +132,7 @@ export class ChatPeopleService {
     };
   }
 
-  /** People you can start a chat with, by name. */
+  /** People you can start a chat with, by name. Not those you've blocked. */
   async people(user: User, search?: string): Promise<ChatProfile[]> {
     const term = search?.trim();
     // Typed % and _ match themselves, not anything.
@@ -140,6 +143,17 @@ export class ChatPeopleService {
           eq(users.companyId, user.companyId),
           ne(users.id, user.id),
           canBeMessaged,
+          notExists(
+            this.db
+              .select({ one: sql`1` })
+              .from(chatBlocks)
+              .where(
+                and(
+                  eq(chatBlocks.blockerId, user.id),
+                  eq(chatBlocks.blockedId, users.id),
+                ),
+              ),
+          ),
           term
             ? or(ilike(fullName, like), ilike(users.email, like))
             : undefined,

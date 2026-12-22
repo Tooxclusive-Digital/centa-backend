@@ -17,14 +17,16 @@ import { BaseController } from 'src/common/interceptor/base.controller';
 import type { User } from 'src/common/types/user.type';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
-import { Permission } from 'src/modules/auth/permissions/permission-keys';
 
 import { ChatPeopleService } from './chat-people.service';
 import { chatChannel, ChatRealtimeService } from './chat-realtime.service';
-import { ChatReportsService } from './chat-reports.service';
+import { ChatReportsService, HANDLES_REPORTS } from './chat-reports.service';
+import { ChatSafetyService } from './chat-safety.service';
 import { ChatService } from './chat.service';
 import {
+  AcceptChatRulesDto,
   AddChatMembersDto,
+  BlockPersonDto,
   ChatMessagesQueryDto,
   ChatPeopleQueryDto,
   ChatRealtimeAuthDto,
@@ -34,18 +36,16 @@ import {
   MuteChatDto,
   RenameChatDto,
   ReportChatMessageDto,
+  ReportPersonDto,
   SendChatMessageDto,
   UploadChatAttachmentDto,
   StartDirectChatDto,
   UpdateChatReportDto,
 } from './dto/chat.dto';
 
-/** HR, admins and super admins: the people who run the feed. */
-const HANDLES_REPORTS = [Permission.AnnouncementsManage, 'company.manage'];
-
 /**
  * Staff chat. Open to everyone signed in who works here; each route checks
- * you're in the chat. Reported messages are HR's.
+ * you're in the chat. Reports are HR's.
  */
 @Controller('chat')
 export class ChatController extends BaseController {
@@ -54,6 +54,7 @@ export class ChatController extends BaseController {
     private readonly reports: ChatReportsService,
     private readonly people: ChatPeopleService,
     private readonly realtime: ChatRealtimeService,
+    private readonly safety: ChatSafetyService,
   ) {
     super();
   }
@@ -63,6 +64,52 @@ export class ChatController extends BaseController {
   @UseGuards(JwtAuthGuard)
   directory(@CurrentUser() user: User, @Query() q: ChatPeopleQueryDto) {
     return this.chat.directory(user, q.search);
+  }
+
+  /** Tells HR about a person, in your own words. */
+  @Post('people/:userId/report')
+  @UseGuards(JwtAuthGuard)
+  reportPerson(
+    @CurrentUser() user: User,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Body() dto: ReportPersonDto,
+  ) {
+    return this.reports.reportPerson(user, userId, dto.reason);
+  }
+
+  /** The rules for messages and comments, and when you agreed to them. */
+  @Get('rules')
+  @UseGuards(JwtAuthGuard)
+  rules(@CurrentUser() user: User) {
+    return this.safety.rules(user);
+  }
+
+  @Post('rules/accept')
+  @UseGuards(JwtAuthGuard)
+  acceptRules(@CurrentUser() user: User, @Body() dto: AcceptChatRulesDto) {
+    return this.safety.acceptRules(user, dto.version);
+  }
+
+  /** People you've blocked. Only you can see this. */
+  @Get('blocks')
+  @UseGuards(JwtAuthGuard)
+  blocks(@CurrentUser() user: User) {
+    return this.safety.blocks(user);
+  }
+
+  @Post('blocks')
+  @UseGuards(JwtAuthGuard)
+  block(@CurrentUser() user: User, @Body() dto: BlockPersonDto) {
+    return this.safety.block(user, dto.userId);
+  }
+
+  @Delete('blocks/:userId')
+  @UseGuards(JwtAuthGuard)
+  unblock(
+    @CurrentUser() user: User,
+    @Param('userId', ParseUUIDPipe) userId: string,
+  ) {
+    return this.safety.unblock(user, userId);
   }
 
   @Get('unread')
@@ -225,6 +272,17 @@ export class ChatController extends BaseController {
     @Body() dto: UpdateChatReportDto,
   ) {
     return this.reports.update(user, id, dto.status);
+  }
+
+  /** Takes a reported message or comment down for everyone. */
+  @Delete('reports/:id/content')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', HANDLES_REPORTS)
+  removeReported(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.reports.removeContent(user, id);
   }
 
   /** Lets pusher-js join your own private channel, and no one else's. */

@@ -95,6 +95,8 @@ export class PusherService {
       feedback: `${baseUrl}/performance/feedback`,
       shoutout: `${baseUrl}/announcement`,
       learning: `${baseUrl}/learning`,
+      // HR's, so in the main dashboard.
+      chat_report: `${this.config.get('CLIENT_DASHBOARD_URL') || '/dashboard'}/culture/reported-messages`,
     };
 
     const url = urlMap[type] ?? `${baseUrl}/notifications`;

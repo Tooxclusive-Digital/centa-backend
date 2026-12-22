@@ -15,10 +15,12 @@ import {
   isNotNull,
   isNull,
   lt,
+  notExists,
   or,
   sql,
 } from 'drizzle-orm';
 
+import { assertDecent } from 'src/common/text/offensive-words';
 import type { User } from 'src/common/types/user.type';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
@@ -33,6 +35,7 @@ import {
   type ChatProfile,
 } from './chat-people.service';
 import { ChatRealtimeService } from './chat-realtime.service';
+import { ChatSafetyService } from './chat-safety.service';
 import {
   AddChatMembersDto,
   ChatMessagesQueryDto,
@@ -42,6 +45,7 @@ import {
   UploadChatAttachmentDto,
 } from './dto/chat.dto';
 import {
+  chatBlocks,
   chatConversations,
   chatMembers,
   chatMessageReports,
@@ -133,6 +137,7 @@ export class ChatService {
     private readonly people: ChatPeopleService,
     private readonly realtime: ChatRealtimeService,
     private readonly attachments: ChatAttachmentsService,
+    private readonly safety: ChatSafetyService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -219,6 +224,19 @@ export class ChatService {
     }
 
     const directKey = [user.id, otherId].sort().join(':');
+    const [existing] = await this.db
+      .select({ id: chatConversations.id })
+      .from(chatConversations)
+      .where(
+        and(
+          eq(chatConversations.companyId, user.companyId),
+          eq(chatConversations.directKey, directKey),
+        ),
+      );
+    // A block stops new chats. An old one still opens, to read or unblock.
+    if (existing) return this.get(user, existing.id);
+    await this.safety.assertNotBlocked(user.id, otherId);
+
     const now = new Date();
     const [created] = await this.db
       .insert(chatConversations)
@@ -262,12 +280,14 @@ export class ChatService {
 
   async createGroup(user: User, dto: CreateGroupChatDto) {
     await this.people.assertCanChat(user);
+    await this.safety.assertAcceptedRules(user);
     const name = clean(dto.name, 'Give the group a name.');
+    assertDecent(name, 'That name');
     const others = [...new Set(dto.userIds)].filter((id) => id !== user.id);
     if (!others.length) {
       throw new BadRequestException('Add at least one person to the group.');
     }
-    await this.assertMessageable(user.companyId, others);
+    await this.assertMessageable(user, others);
 
     const now = new Date();
     const me = await this.profileOf(user);
@@ -329,7 +349,9 @@ export class ChatService {
       throw new BadRequestException('Only groups have a name.');
     }
     const name = clean(rawName, 'Give the group a name.');
+    assertDecent(name, 'That name');
     if (name !== c.name) {
+      await this.safety.assertAcceptedRules(user);
       const now = new Date();
       const me = await this.profileOf(user);
       await this.db
@@ -361,7 +383,7 @@ export class ChatService {
         `A group can have up to ${MAX_GROUP_MEMBERS} people.`,
       );
     }
-    await this.assertMessageable(user.companyId, adding);
+    await this.assertMessageable(user, adding);
 
     const now = new Date();
     // Someone added back reads from now, like anyone new.
@@ -559,6 +581,7 @@ export class ChatService {
 
   async send(user: User, conversationId: string, dto: SendChatMessageDto) {
     await this.people.assertCanChat(user);
+    await this.safety.assertAcceptedRules(user);
     const { c } = await this.membership(user, conversationId);
 
     // Sent before: the device retried. Nothing new to tell anyone.
@@ -576,6 +599,7 @@ export class ChatService {
     if (!body && !files.length) {
       throw new BadRequestException('Write a message first.');
     }
+    assertDecent(body);
 
     const now = new Date();
     const [created] = await this.db
@@ -640,8 +664,13 @@ export class ChatService {
       },
     );
 
+    // In a group, no push from someone you've blocked.
+    const { byThem } = await this.safety.blocksBetween(
+      user.id,
+      current.map((m) => m.userId),
+    );
     const phones = current
-      .filter((m) => m.userId !== user.id && !m.muted)
+      .filter((m) => m.userId !== user.id && !m.muted && !byThem.has(m.userId))
       .map((m) => profiles.get(m.userId)?.employeeId)
       .filter((id): id is string => Boolean(id));
     if (c.kind === 'direct') {
@@ -666,6 +695,15 @@ export class ChatService {
     if (!body && !files.get(message.id)?.length) {
       throw new BadRequestException('Write a message first.');
     }
+    assertDecent(body);
+    // Editing an old message would be a way round a block.
+    const { c } = await this.membership(user, message.conversationId);
+    if (c.kind === 'direct') {
+      const otherId = (await this.currentMembers(c.id)).find(
+        (m) => m.userId !== user.id,
+      )?.userId;
+      if (otherId) await this.safety.assertNotBlocked(user.id, otherId);
+    }
     const [updated] = await this.db
       .update(chatMessages)
       .set({ body, editedAt: new Date() })
@@ -678,19 +716,38 @@ export class ChatService {
   async remove(user: User, messageId: string) {
     await this.people.assertCanChat(user);
     const message = await this.ownMessage(user, messageId);
+    return toMessage(await this.clear(message.id));
+  }
+
+  /** HR takes a reported message out of its chat. They keep the copy. */
+  async removeReported(companyId: string, messageId: string) {
+    const [message] = await this.db
+      .select({ id: chatMessages.id, deletedAt: chatMessages.deletedAt })
+      .from(chatMessages)
+      .where(
+        and(
+          eq(chatMessages.id, messageId),
+          eq(chatMessages.companyId, companyId),
+        ),
+      );
+    if (message && !message.deletedAt) await this.clear(message.id);
+  }
+
+  /** Empties a message for everyone. Its files go too, unless it was reported. */
+  private async clear(messageId: string) {
     const [updated] = await this.db
       .update(chatMessages)
       .set({ body: '', deletedAt: new Date() })
-      .where(eq(chatMessages.id, message.id))
+      .where(eq(chatMessages.id, messageId))
       .returning();
     const [reported] = await this.db
       .select({ id: chatMessageReports.id })
       .from(chatMessageReports)
-      .where(eq(chatMessageReports.messageId, message.id))
+      .where(eq(chatMessageReports.messageId, messageId))
       .limit(1);
-    await this.attachments.discard(message.id, Boolean(reported));
+    await this.attachments.discard(messageId, Boolean(reported));
     await this.announceChange(updated);
-    return toMessage(updated);
+    return updated;
   }
 
   // ---------------------------------------------------------------------------
@@ -704,6 +761,7 @@ export class ChatService {
     dto: UploadChatAttachmentDto,
   ) {
     await this.people.assertCanChat(user);
+    await this.safety.assertAcceptedRules(user);
     const { c } = await this.membership(user, conversationId);
     await this.assertCanSend(user, c, await this.currentMembers(c.id));
     return this.attachments.upload(user, c.id, dto.file, dto.fileName);
@@ -771,7 +829,7 @@ export class ChatService {
     return row;
   }
 
-  /** Nobody can send to a direct chat with someone who has left. */
+  /** Not to a direct chat with someone who has left, or past a block. */
   private async assertCanSend(user: User, c: Conversation, current: Member[]) {
     if (c.kind !== 'direct') return;
     const otherId = current.find((m) => m.userId !== user.id)?.userId;
@@ -783,6 +841,7 @@ export class ChatService {
         'This person no longer works here, so they can’t get messages.',
       );
     }
+    await this.safety.assertNotBlocked(user.id, otherId);
   }
 
   /** The message this device already sent with this client id, if any. */
@@ -886,10 +945,22 @@ export class ChatService {
     return profiles.get(user.id) ?? { userId: user.id, ...FORMER_COLLEAGUE };
   }
 
-  private async assertMessageable(companyId: string, userIds: string[]) {
-    const allowed = await this.people.messageable(companyId, userIds);
+  private async assertMessageable(user: User, userIds: string[]) {
+    const allowed = await this.people.messageable(user.companyId, userIds);
     if (userIds.some((id) => !allowed.has(id))) {
       throw new BadRequestException('Some of these people can’t be messaged.');
+    }
+    // Nor can a group be a way round a block, whoever made it.
+    const { byMe, byThem } = await this.safety.blocksBetween(user.id, userIds);
+    const blocked = userIds.filter((id) => byMe.has(id) || byThem.has(id));
+    if (blocked.length) {
+      const profiles = await this.people.profiles(user.companyId, blocked);
+      const names = blocked.map(
+        (id) => profiles.get(id)?.name ?? FORMER_COLLEAGUE.name,
+      );
+      throw new BadRequestException(
+        `You can’t add ${listNames(names)} to a group.`,
+      );
     }
   }
 
@@ -907,7 +978,7 @@ export class ChatService {
     this.realtime.notify(phones, title, body, conversationId);
   }
 
-  /** Messages after your last read, since you joined, from someone else. */
+  /** Messages after your last read, since you joined, from someone else you haven't blocked. */
   private unreadFor(userId: string) {
     return and(
       gte(chatMessages.createdAt, chatMembers.joinedAt),
@@ -917,6 +988,17 @@ export class ChatService {
       ),
       sql`${chatMessages.senderId} is distinct from ${userId}`,
       isNull(chatMessages.deletedAt),
+      notExists(
+        this.db
+          .select({ one: sql`1` })
+          .from(chatBlocks)
+          .where(
+            and(
+              eq(chatBlocks.blockerId, userId),
+              eq(chatBlocks.blockedId, chatMessages.senderId),
+            ),
+          ),
+      ),
     );
   }
 

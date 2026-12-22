@@ -1,4 +1,5 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { assertDecent } from 'src/common/text/offensive-words';
 import type { User } from 'src/common/types/user.type';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
@@ -69,6 +70,7 @@ export class CommentService {
     if (companyId !== user.companyId) {
       throw new BadRequestException('Announcement not found');
     }
+    assertDecent(dto.comment, 'Your comment');
 
     const [newComment] = await this.db
       .insert(announcementComments)
@@ -105,7 +107,7 @@ export class CommentService {
 
     return this.cache.getOrSetVersioned(
       companyId,
-      ['announcement', announcementId, 'comments', 'forUser', userId],
+      ['announcement', announcementId, 'comments-v2', 'forUser', userId],
       async () => {
         const comments = await this.db
           .select({
@@ -117,6 +119,7 @@ export class CommentService {
                 'createdBy',
               ),
             avatarUrl: users.avatar,
+            // To report or block whoever wrote it.
             authorId: announcementComments.createdBy,
           })
           .from(announcementComments)
@@ -173,10 +176,10 @@ export class CommentService {
           reactionCountMap.set(rc.commentId, arr);
         }
 
-        return comments.map(({ authorId, ...c }) => ({
+        return comments.map((c) => ({
           ...c,
           // The list is cached per reader, so this can say whose it is.
-          mine: authorId === userId,
+          mine: c.authorId === userId,
           reactions: reactionCountMap.get(c.id) || [],
           userReactions: userReactionMap.get(c.id) || [],
         }));

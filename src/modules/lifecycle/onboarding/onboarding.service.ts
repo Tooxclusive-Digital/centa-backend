@@ -467,18 +467,12 @@ export class OnboardingService {
             return v !== undefined && v !== null && String(v).trim() !== '';
           });
 
-        const newStatus: 'pending' | 'completed' = satisfied
-          ? 'completed'
-          : 'pending';
-
-        // Only write if status changed OR we need to set completedAt
-        if (statusRow.status !== newStatus) {
+        // The form only ever ticks steps. One HR has ticked, such as an
+        // induction call, has nothing in the form and stays as HR left it.
+        if (satisfied && statusRow.status !== 'completed') {
           await tx
             .update(employeeChecklistStatus)
-            .set({
-              status: newStatus,
-              completedAt: satisfied ? now : (statusRow.completedAt ?? null),
-            })
+            .set({ status: 'completed', completedAt: now })
             .where(
               and(
                 eq(employeeChecklistStatus.employeeId, employeeId),

@@ -131,7 +131,8 @@ export class SendOffersService {
       offer.jobTitle,
       offer.companyName,
       offerUrl,
-      offer.companyLogo || 'https://centahr.com/logo.png', // Fallback logo if not provided
+      // Without a logo, the company's name heads the email.
+      offer.companyLogo ?? undefined,
     );
 
     // 2. Update the offer status to 'sent'

@@ -119,6 +119,24 @@ export class ReportChatMessageDto {
   reason?: string;
 }
 
+export class ReportPersonDto {
+  /** Needed: with no message to go by, it's all HR has. */
+  @IsString()
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class BlockPersonDto {
+  @IsUUID()
+  userId!: string;
+}
+
+export class AcceptChatRulesDto {
+  @IsInt()
+  @Min(1)
+  version!: number;
+}
+
 export class ChatReportsQueryDto {
   @IsOptional()
   @IsIn(['open', 'resolved', 'all'])

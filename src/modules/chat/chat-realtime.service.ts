@@ -14,8 +14,14 @@ export const chatChannel = (userId: string) => `private-chat-${userId}`;
  * - `message-updated`: edited or deleted, `{ conversationId, message }`.
  * - `read`: someone read up to a time, `{ conversationId, userId, lastReadAt }`.
  * - `conversation`: created, renamed or people changed, `{ conversationId }`.
+ * - `blocks`: you blocked or unblocked someone, on another device.
  */
-export type ChatEvent = 'message' | 'message-updated' | 'read' | 'conversation';
+export type ChatEvent =
+  | 'message'
+  | 'message-updated'
+  | 'read'
+  | 'conversation'
+  | 'blocks';
 
 // Pusher refuses events over 10KB; a long message makes the app fetch it.
 const MAX_EVENT_BYTES = 9000;
@@ -37,7 +43,7 @@ export class ChatRealtimeService {
   emit(
     userIds: string[],
     event: ChatEvent,
-    data: { conversationId: string } & Record<string, unknown>,
+    data: { conversationId?: string } & Record<string, unknown>,
   ) {
     const ids = [...new Set(userIds)];
     if (!ids.length) return;

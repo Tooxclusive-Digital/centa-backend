@@ -93,6 +93,12 @@ const CHECKED_ROUTES: Record<string, string[]> = {
   PayslipController: ['getEmployeePayslipSummary'],
   ChatController: [
     'directory',
+    'reportPerson',
+    'rules',
+    'acceptRules',
+    'blocks',
+    'block',
+    'unblock',
     'unread',
     'list',
     'startDirect',

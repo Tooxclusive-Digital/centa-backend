@@ -3,8 +3,11 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PushNotificationService } from 'src/modules/notification/services/push-notification.service';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
 
-/** Where a tap opens in the app. */
-export const LEARNING_SCREEN = '/screens/dashboard/learning';
+/**
+ * Where a tap opens in the app. App 2.0 has no Learn screens, so it's the
+ * notifications list there; from 2.1 the app follows `opens` to the course.
+ */
+export const LEARNING_SCREEN = '/screens/dashboard/notifications';
 
 export type LearningNotice = {
   title: string;
@@ -50,7 +53,7 @@ export class LearningNoticesService {
           body: notice.body,
           type: 'message',
           route: LEARNING_SCREEN,
-          data: { id: notice.courseSlug },
+          data: { opens: 'course', id: notice.courseSlug },
         },
         { employeeIds },
       );

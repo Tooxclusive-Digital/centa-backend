@@ -10,6 +10,7 @@ import { and, eq, gte, sql } from 'drizzle-orm';
 
 import { CacheService } from 'src/common/cache/cache.service';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
+import { assertDecent } from 'src/common/text/offensive-words';
 import type { User } from 'src/common/types/user.type';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { employees, users } from 'src/drizzle/schema';
@@ -70,6 +71,7 @@ export class ShoutoutsService {
 
     const message = dto.message.trim();
     if (!message) throw new BadRequestException('Write a message.');
+    assertDecent(message);
 
     const me = await this.scope.employeeIdOf(user);
     if (dto.recipientId === me) {

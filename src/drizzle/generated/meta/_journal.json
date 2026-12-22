@@ -344,6 +344,13 @@
       "when": 1797857440572,
       "tag": "0048_learn_courses",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797935911538,
+      "tag": "0049_chat_safety",
+      "breakpoints": true
     }
   ]
 }

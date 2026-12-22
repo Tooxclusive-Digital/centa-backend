@@ -77,6 +77,11 @@ describe('staff chat', () => {
       users[name] = row.user_id;
       tokens[name] = await signInAs(name);
     }
+    // Everyone here has agreed to the rules; chat-safety covers those who haven't.
+    for (const name of [...people, 'hr']) {
+      const agreed = await as(name).post('/rules/accept', { version: 1 });
+      expect(agreed.status).toBe(201);
+    }
     await h.sql(
       `update employees set employment_status = 'active' where company_id = $1`,
       [companyId],

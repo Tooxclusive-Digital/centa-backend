@@ -9,6 +9,7 @@ import {
   UseGuards,
   SetMetadata,
   Query,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { AnnouncementService, parseKinds } from './announcement.service';
 import { CreateAnnouncementDto } from './dto/create-announcement.dto';
@@ -18,7 +19,11 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { User } from 'src/common/types/user.type';
 import { CurrentUser } from '../auth/decorator/current-user.decorator';
 import { BaseController } from 'src/common/interceptor/base.controller';
-import { CreateAnnouncementCommentDto } from './dto/create-announcement-comments.dto';
+import {
+  CreateAnnouncementCommentDto,
+  ReportPostDto,
+} from './dto/create-announcement-comments.dto';
+import { FeedModerationService } from './moderation.service';
 import { ReactionService } from './reaction.service';
 import { CategoryService } from './category.service';
 import { Permission } from '../auth/permissions/permission-keys';
@@ -30,6 +35,7 @@ export class AnnouncementController extends BaseController {
     private readonly commentService: CommentService,
     private readonly reactionService: ReactionService,
     private readonly categoryService: CategoryService,
+    private readonly moderation: FeedModerationService,
   ) {
     super();
   }
@@ -124,6 +130,30 @@ export class AnnouncementController extends BaseController {
   @SetMetadata('permissions', [Permission.AnnouncementsComment])
   deleteComment(@Param('id') id: string, @CurrentUser() user: User) {
     return this.commentService.deleteComment(id, user);
+  }
+
+  /** Sends HR a copy of a comment. */
+  @Post('comment/:id/report')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', [Permission.AnnouncementsRead])
+  reportComment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReportPostDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.moderation.reportComment(user, id, dto.reason);
+  }
+
+  /** Sends HR a copy of a post, such as a shoutout. */
+  @Post(':id/report')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', [Permission.AnnouncementsRead])
+  reportPost(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReportPostDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.moderation.reportPost(user, id, dto.reason);
   }
 
   @Post('comment/:id/reaction')

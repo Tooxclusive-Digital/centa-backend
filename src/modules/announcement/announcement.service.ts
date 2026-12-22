@@ -733,30 +733,30 @@ export class AnnouncementService {
     return this.findAll(user, { limit: 2 });
   }
 
+  /** The post, if this reader is meant to see it. Otherwise it reads as missing. */
+  async visiblePost(id: string, user: User) {
+    const [post] = await this.db
+      .select()
+      .from(announcements)
+      .where(
+        and(
+          eq(announcements.id, id),
+          eq(announcements.companyId, user.companyId),
+        ),
+      )
+      .execute();
+    if (!post || !this.canSee(await this.audienceOf(user), post)) {
+      throw new BadRequestException(`Announcement with id ${id} not found`);
+    }
+    return post;
+  }
+
   async findOne(id: string, user: User) {
     const userId = user.id;
-    const audience = await this.audienceOf(user);
     // User-specific; do not cache the entire object by default.
     const [announcement, likeCount, likedByCurrentUser, comments] =
       await Promise.all([
-        this.db
-          .select()
-          .from(announcements)
-          .where(
-            and(
-              eq(announcements.id, id),
-              eq(announcements.companyId, user.companyId),
-            ),
-          )
-          .execute()
-          .then(([res]) => {
-            // A post for another department or office reads as missing.
-            if (!res || !this.canSee(audience, res))
-              throw new BadRequestException(
-                `Announcement with id ${id} not found`,
-              );
-            return res;
-          }),
+        this.visiblePost(id, user),
         this.reactionService.countReactionsByType(id),
         this.reactionService.hasUserReacted(id, userId),
         this.commentService.getComments(id, userId),

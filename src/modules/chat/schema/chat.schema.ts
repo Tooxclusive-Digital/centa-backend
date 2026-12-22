@@ -10,7 +10,12 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
-import { companies, users } from 'src/drizzle/schema';
+import {
+  announcementComments,
+  announcements,
+  companies,
+  users,
+} from 'src/drizzle/schema';
 
 /**
  * Staff chat. Only the people in a conversation can read it: nothing here is
@@ -147,6 +152,14 @@ export const chatAttachments = pgTable(
   ],
 );
 
+/** What a report is about. */
+export const REPORT_KINDS = ['message', 'person', 'comment', 'post'] as const;
+export type ReportKind = (typeof REPORT_KINDS)[number];
+
+/**
+ * Reports to HR: a chat message, a comment or post in the feed, or a person.
+ * Named for messages, which came first.
+ */
 export const chatMessageReports = pgTable(
   'chat_message_reports',
   {
@@ -154,20 +167,34 @@ export const chatMessageReports = pgTable(
     companyId: uuid('company_id')
       .references(() => companies.id, { onDelete: 'cascade' })
       .notNull(),
-    messageId: uuid('message_id')
-      .references(() => chatMessages.id, { onDelete: 'cascade' })
-      .notNull(),
+    kind: varchar('kind', { length: 10 })
+      .$type<ReportKind>()
+      .notNull()
+      .default('message'),
+    // Set for a message, a comment or a post; a person has none of them.
+    messageId: uuid('message_id').references(() => chatMessages.id, {
+      onDelete: 'cascade',
+    }),
+    commentId: uuid('comment_id').references(() => announcementComments.id, {
+      onDelete: 'set null',
+    }),
+    // The post itself, or the one a comment is on.
+    announcementId: uuid('announcement_id').references(() => announcements.id, {
+      onDelete: 'set null',
+    }),
     reportedBy: uuid('reported_by').references(() => users.id, {
       onDelete: 'set null',
     }),
     reason: varchar('reason', { length: 500 }),
-    // What the message said when reported, so editing or deleting it later
-    // doesn't hide it from HR. This copy is all HR sees of the chat.
+    // What it said when reported, so editing or deleting it later doesn't
+    // hide it from HR. This copy is all HR sees of a chat. Empty for a person.
     body: text('body').notNull(),
+    // Who it's about: whoever wrote it, or the person reported.
     senderId: uuid('sender_id').references(() => users.id, {
       onDelete: 'set null',
     }),
-    messageSentAt: timestamp('message_sent_at').notNull(),
+    // When it was written; a person has no time.
+    messageSentAt: timestamp('message_sent_at'),
     status: varchar('status', { length: 10 }).notNull().default('open'),
     resolvedBy: uuid('resolved_by').references(() => users.id, {
       onDelete: 'set null',
@@ -178,5 +205,46 @@ export const chatMessageReports = pgTable(
   (t) => [
     index('chat_message_reports_company_id_idx').on(t.companyId, t.status),
     uniqueIndex('chat_message_reports_once_uq').on(t.messageId, t.reportedBy),
+    uniqueIndex('chat_message_reports_comment_once_uq').on(
+      t.commentId,
+      t.reportedBy,
+    ),
   ],
+);
+
+/**
+ * People someone has blocked: neither can message the other directly.
+ * Private to whoever did it; nobody else is told, HR included.
+ */
+export const chatBlocks = pgTable(
+  'chat_blocks',
+  {
+    blockerId: uuid('blocker_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    blockedId: uuid('blocked_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    companyId: uuid('company_id')
+      .references(() => companies.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.blockerId, t.blockedId] }),
+    index('chat_blocks_blocked_id_idx').on(t.blockedId),
+  ],
+);
+
+/** Who has agreed to which version of the rules for messages and comments. */
+export const chatRulesAccepted = pgTable(
+  'chat_rules_accepted',
+  {
+    userId: uuid('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    version: integer('version').notNull(),
+    acceptedAt: timestamp('accepted_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.version] })],
 );

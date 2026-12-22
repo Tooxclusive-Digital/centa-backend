@@ -224,6 +224,52 @@ describe('who can reach someone’s onboarding', () => {
     expect(await statusOf(them.id)).toBe('active');
   });
 
+  it('keeps what HR ticked when the joiner sends their form', async () => {
+    const templateId = await template(companyId);
+    // Their own step, with nothing to fill in: HR ticks it after the call.
+    await h.sql(
+      `insert into onboarding_template_checklists (template_id, title, assignee, "order")
+       values ($1, 'Attend induction call', 'employee', 3)`,
+      [templateId],
+    );
+    const me = await joiner({ onboardingTemplateId: templateId });
+    const [, laptop, call] = await tasksOf(me.id);
+    const tick = (checklistId: string) =>
+      h.api('PATCH', `/api/onboarding/employee-checklist/${me.id}`, {
+        token: hr,
+        body: { checklistId, status: 'completed' },
+      });
+    const statuses = async () =>
+      (await tasksOf(me.id)).map((task) => task.status);
+
+    expect((await tick(call.checklist_id)).status).toBe(200);
+    expect((await submit(me.token, me.id)).status).toBe(201);
+    expect(await statuses()).toEqual(['completed', 'pending', 'completed']);
+    expect(await statusOf(me.id)).toBe('active');
+
+    // Sending it again with less in it keeps the steps that are done.
+    const again = await submit(me.token, me.id, { address: '' });
+    expect(again.status).toBe(201);
+    expect(await statuses()).toEqual(['completed', 'pending', 'completed']);
+
+    expect((await tick(laptop.checklist_id)).status).toBe(200);
+    const [{ status }] = await h.sql<{ status: string }>(
+      'select status from employee_onboarding where employee_id = $1',
+      [me.id],
+    );
+    expect(status).toBe('completed');
+  });
+
+  it('puts them on probation, not active, while it lasts', async () => {
+    const templateId = await template(companyId);
+    const me = await joiner({
+      onboardingTemplateId: templateId,
+      probationEndDate: '2099-01-01',
+    });
+    expect((await submit(me.token, me.id)).status).toBe(201);
+    expect(await statusOf(me.id)).toBe('probation');
+  });
+
   it('keeps task templates to the company that made them', async () => {
     const ours = await template(companyId, `Ours ${run}`);
     const theirs = await template(otherCompanyId, `Theirs ${run}`);

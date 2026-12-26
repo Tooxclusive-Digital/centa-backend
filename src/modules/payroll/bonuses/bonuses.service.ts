@@ -120,8 +120,10 @@ export class BonusesService {
     );
   }
 
-  async findOne(bonusId: string) {
-    const companyId = await this.getCompanyIdByBonusId(bonusId);
+  async findOne(bonusId: string, companyId: string) {
+    if ((await this.getCompanyIdByBonusId(bonusId)) !== companyId) {
+      throw new NotFoundException('Bonus not found');
+    }
     return this.cache.getOrSetVersioned(
       companyId,
       ['bonus', bonusId],
@@ -172,7 +174,7 @@ export class BonusesService {
   // update
   // -------------------------------------------------------
   async update(bonusId: string, dto: UpdateBonusDto, user: User) {
-    await this.findOne(bonusId); // ensures existence & throws otherwise
+    await this.findOne(bonusId, user.companyId); // ensures it's theirs
 
     const [updated] = await this.db
       .update(payrollBonuses)
@@ -211,7 +213,7 @@ export class BonusesService {
   // delete (soft)
   // -------------------------------------------------------
   async remove(user: User, bonusId: string) {
-    const existing = await this.findOne(bonusId); // cached; also validates
+    const existing = await this.findOne(bonusId, user.companyId); // cached; also validates
     const [current] = existing as Array<{
       employeeId: string;
       companyId: string;

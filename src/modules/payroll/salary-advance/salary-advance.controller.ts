@@ -5,6 +5,7 @@ import {
   Patch,
   Body,
   Param,
+  NotFoundException,
   UseGuards,
   SetMetadata,
 } from '@nestjs/common';
@@ -17,11 +18,32 @@ import {
 } from './dto/create-salary-advance.dto';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import type { User } from 'src/common/types/user.type';
+import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
 
 @Controller('salary-advance')
 export class SalaryAdvanceController extends BaseController {
-  constructor(private readonly salaryAdvanceService: SalaryAdvanceService) {
+  constructor(
+    private readonly salaryAdvanceService: SalaryAdvanceService,
+    private readonly permissions: PermissionsService,
+  ) {
     super();
+  }
+
+  /** Your own advances, or anyone's in the company if you run them. */
+  private assertAccess(user: User, employeeId: string, self: string) {
+    return this.permissions.assertEmployeeAccess(user, employeeId, {
+      self,
+      any: 'salary_advance.read_all',
+    });
+  }
+
+  private async assertLoanAccess(user: User, loanId: string, self: string) {
+    const loan = await this.salaryAdvanceService.getAdvanceById(loanId);
+    if (!loan || loan.companyId !== user.companyId) {
+      throw new NotFoundException('Loan not found');
+    }
+    await this.assertAccess(user, loan.employeeId, self);
+    return loan;
   }
 
   // Request a new loan
@@ -33,6 +55,7 @@ export class SalaryAdvanceController extends BaseController {
     @Body() dto: CreateSalaryAdvanceDto,
     @CurrentUser() user: User,
   ) {
+    await this.assertAccess(user, employeeId, 'salary_advance.request');
     return this.salaryAdvanceService.salaryAdvanceRequest(
       dto,
       employeeId,
@@ -52,7 +75,11 @@ export class SalaryAdvanceController extends BaseController {
   @Get('employee/:employeeId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['salary_advance.read_employee'])
-  async getLoansByEmployee(@Param('employeeId') employeeId: string) {
+  async getLoansByEmployee(
+    @Param('employeeId') employeeId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.assertAccess(user, employeeId, 'salary_advance.read_employee');
     return this.salaryAdvanceService.getAdvancesAndRepaymentsByEmployee(
       employeeId,
     );
@@ -61,8 +88,8 @@ export class SalaryAdvanceController extends BaseController {
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['salary_advance.read_one'])
-  async getLoanById(@Param('id') id: string) {
-    return this.salaryAdvanceService.getAdvanceById(id);
+  async getLoanById(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.assertLoanAccess(user, id, 'salary_advance.read_one');
   }
 
   // Update loan status (approve/reject)
@@ -74,6 +101,7 @@ export class SalaryAdvanceController extends BaseController {
     @Body() dto: UpdateLoanStatusDto,
     @CurrentUser() user: User,
   ) {
+    await this.assertLoanAccess(user, id, 'salary_advance.manage');
     return this.salaryAdvanceService.updateAdvanceStatus(id, dto, user.id);
   }
 
@@ -84,7 +112,9 @@ export class SalaryAdvanceController extends BaseController {
   async repayLoan(
     @Param('loan_id') loan_id: string,
     @Body('amount') amount: number,
+    @CurrentUser() user: User,
   ) {
+    await this.assertLoanAccess(user, loan_id, 'salary_advance.repay');
     return this.salaryAdvanceService.repayAdvance(loan_id, amount);
   }
 
@@ -92,7 +122,11 @@ export class SalaryAdvanceController extends BaseController {
   @Get('repayments/:employeeId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['salary_advance.read_employee'])
-  async getRepaymentsByEmployee(@Param('employeeId') employeeId: string) {
+  async getRepaymentsByEmployee(
+    @Param('employeeId') employeeId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.assertAccess(user, employeeId, 'salary_advance.read_employee');
     return this.salaryAdvanceService.getAdvancesAndRepaymentsByEmployee(
       employeeId,
     );
@@ -112,7 +146,15 @@ export class SalaryAdvanceController extends BaseController {
   @Get('history/:employeeId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['salary_advance.history_employee'])
-  async getLoanHistoryByEmployee(@Param('employeeId') employeeId: string) {
+  async getLoanHistoryByEmployee(
+    @Param('employeeId') employeeId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.assertAccess(
+      user,
+      employeeId,
+      'salary_advance.history_employee',
+    );
     return this.salaryAdvanceService.getAdvanceHistoryByEmployee(employeeId);
   }
 }

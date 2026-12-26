@@ -27,6 +27,7 @@ import { EmployeeOnboardingInputDto } from './dto/employee-onboarding-input.dto'
 type Tx = Parameters<Parameters<db['transaction']>[0]>[0];
 import { AwsService } from 'src/common/aws/aws.service';
 import { CacheService } from 'src/common/cache/cache.service';
+import { TOKEN_PURPOSE } from 'src/modules/auth/services/token-purpose';
 
 type Tag = 'profile' | 'finance' | 'uploads' | 'other';
 
@@ -55,7 +56,10 @@ export class OnboardingService {
     const db = trx ?? this.db; // use caller’s trx if provided
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000);
-    const token = this.generateToken({ employeeId });
+    const token = this.generateToken({
+      employeeId,
+      purpose: TOKEN_PURPOSE.onboarding,
+    });
 
     await db.transaction(async (tx) => {
       /* 1️⃣  create onboarding row */

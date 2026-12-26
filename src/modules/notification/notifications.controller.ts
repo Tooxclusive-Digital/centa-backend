@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { PusherService } from './services/pusher.service';
+import { BellService } from './services/bell.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { CurrentUser } from '../auth/decorator/current-user.decorator';
@@ -29,6 +30,7 @@ import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 export class NotificationController extends BaseController {
   constructor(
     private pusher: PusherService,
+    private readonly bell: BellService,
     private push: PushNotificationService,
     private contactEmailService: ContactEmailService,
     private readonly permissions: PermissionsService,
@@ -42,7 +44,7 @@ export class NotificationController extends BaseController {
   @SetMetadata('permissions', ['dashboard.login'])
   @Get('my-notifications')
   async getUserNotifications(@CurrentUser() user: User) {
-    return this.pusher.getUserNotifications(user.companyId);
+    return this.bell.unreadFor(user);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -55,16 +57,11 @@ export class NotificationController extends BaseController {
     return this.pusher.getEmployeeNotifications(user.companyId, employeeId);
   }
 
-  /** The dashboard's bell is the whole company's; anyone else clears their own. */
+  /** Only what they can see: their own, and the notices for their job. */
   @UseGuards(JwtAuthGuard)
   @Put('mark-as-read/:id')
   async markAsRead(@Param('id') id: string, @CurrentUser() user: User) {
-    const sharesTheBell = user.permissions.includes('dashboard.login');
-    return this.pusher.markAsRead(
-      id,
-      user.companyId,
-      sharesTheBell ? undefined : user.id,
-    );
+    return this.bell.markAsRead(user, id);
   }
 
   @UseGuards(JwtAuthGuard)

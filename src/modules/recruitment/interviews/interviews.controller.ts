@@ -66,8 +66,14 @@ export class InterviewsController extends BaseController {
   @Get(':interviewId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['interviews.read'])
-  getInterviewDetails(@Param('interviewId') interviewId: string) {
-    return this.interviewsService.getInterviewDetails(interviewId);
+  getInterviewDetails(
+    @Param('interviewId') interviewId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.interviewsService.getInterviewDetails(
+      interviewId,
+      user.companyId,
+    );
   }
 
   // Submit feedback for an interview
@@ -90,16 +96,28 @@ export class InterviewsController extends BaseController {
   @Get('application/:applicationId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['interviews.read'])
-  listInterviewsForApplication(@Param('applicationId') applicationId: string) {
-    return this.interviewsService.listInterviewsForApplication(applicationId);
+  listInterviewsForApplication(
+    @Param('applicationId') applicationId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.interviewsService.listInterviewsForApplication(
+      applicationId,
+      user.companyId,
+    );
   }
 
   // List all feedback submitted for a specific interview
   @Get(':interviewId/feedback')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['interviews.read'])
-  listInterviewerFeedback(@Param('interviewId') interviewId: string) {
-    return this.interviewsService.listInterviewerFeedback(interviewId);
+  listInterviewerFeedback(
+    @Param('interviewId') interviewId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.interviewsService.listInterviewerFeedback(
+      interviewId,
+      user.companyId,
+    );
   }
 
   // Scorecard-related endpoints ------------------------------------------------------

@@ -67,6 +67,36 @@ export class CacheService {
     await this.cacheManager.del(key);
   }
 
+  /**
+   * Adds one and returns the new count, so requests arriving together are
+   * each counted. The count runs out `ttlSeconds` after the first.
+   */
+  async count(key: string, ttlSeconds: number): Promise<number> {
+    const counter = `count:${key}`;
+    return (await this.safeRedisCall(
+      async (client) => {
+        const n = Number(await client.incr(counter));
+        if (n === 1) await client.expire(counter, ttlSeconds);
+        return n;
+      },
+      async () => {
+        const n = ((await this.get<number>(counter)) ?? 0) + 1;
+        await this.set(counter, n, { ttlSeconds });
+        return n;
+      },
+    )) as number;
+  }
+
+  async resetCount(key: string) {
+    const counter = `count:${key}`;
+    await this.safeRedisCall(
+      async (client) => {
+        await client.del(counter);
+      },
+      () => this.del(counter),
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Versioned cache API
   // ---------------------------------------------------------------------------

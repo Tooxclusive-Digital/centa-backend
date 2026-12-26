@@ -53,8 +53,11 @@ export class OffersController extends BaseController {
   @Get('variables/:id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['offers.manage'])
-  getTemplateVariablesFromOffer(@Param('id') id: string) {
-    return this.offersService.getTemplateVariablesFromOffer(id);
+  getTemplateVariablesFromOffer(
+    @Param('id') id: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.offersService.getTemplateVariablesFromOffer(id, user.companyId);
   }
 
   @Get()

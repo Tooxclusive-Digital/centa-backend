@@ -1,14 +1,14 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { Injectable, Inject, Logger } from '@nestjs/common';
 import * as Pusher from 'pusher';
 import { ConfigService } from '@nestjs/config';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq, desc, and, inArray } from 'drizzle-orm';
+import { eq, desc, and } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { notification } from '../schema/notification.schema';
-import { employees } from 'src/drizzle/schema';
 
 @Injectable()
 export class PusherService {
+  private readonly logger = new Logger(PusherService.name);
   private pusher: Pusher;
 
   constructor(
@@ -69,8 +69,7 @@ export class PusherService {
       })
       .execute();
 
-    // Broadcast via Pusher
-    this.pusher.trigger(`company-${company_id}`, 'new-notification', result[0]);
+    await this.somethingNew(`company-${company_id}`);
 
     return result;
   }
@@ -118,34 +117,13 @@ export class PusherService {
       })
       .execute();
 
-    /* 3.  Broadcast only to that employee */
-    await this.pusher.trigger(
-      `employee-${employeeId}`, // 👈  dedicated channel
-      'new-notification',
-      saved,
-    );
+    /* 3.  Let only that employee's bell know */
+    await this.somethingNew(`employee-${employeeId}`);
 
     return saved;
   }
 
-  // Fetch all notifications for a user
-  async getUserNotifications(company_id: string) {
-    return this.db
-      .select()
-      .from(notification)
-      .where(
-        and(
-          eq(notification.company_id, company_id),
-          eq(notification.read, 'false'),
-        ),
-      )
-      .limit(5)
-      .orderBy(desc(notification.created_at));
-  }
-
   // Fetch notifications for employees
-
-  // Fetch all notifications for a user
   async getEmployeeNotifications(company_id: string, employeeId: string) {
     return this.db
       .select()
@@ -161,29 +139,16 @@ export class PusherService {
       .orderBy(desc(notification.created_at));
   }
 
-  // Mark a notification as read: any of the company's, or only one's own
-  async markAsRead(
-    notificationId: string,
-    companyId: string,
-    ownerUserId?: string,
-  ) {
-    return this.db
-      .update(notification)
-      .set({ read: 'true' })
-      .where(
-        and(
-          eq(notification.id, notificationId),
-          eq(notification.company_id, companyId),
-          ownerUserId
-            ? inArray(
-                notification.employee_id,
-                this.db
-                  .select({ id: employees.id })
-                  .from(employees)
-                  .where(eq(employees.userId, ownerUserId)),
-              )
-            : undefined,
-        ),
-      );
+  /**
+   * The event says only that there's something new: the bell then asks for
+   * its own.
+   */
+  private async somethingNew(channel: string) {
+    try {
+      await this.pusher.trigger(channel, 'notifications-changed', {});
+    } catch (error) {
+      // The notice is saved, and shows the next time the page loads.
+      this.logger.warn(`Live notice failed: ${(error as Error).message}`);
+    }
   }
 }

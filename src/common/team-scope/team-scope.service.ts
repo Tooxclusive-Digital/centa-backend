@@ -109,8 +109,8 @@ export class TeamScopeService {
     return rows.find((row) => row.userId === userId)?.id ?? null;
   }
 
-  seesEveryone(user: User, area: ScopeArea) {
-    return COMPANY_WIDE[area].includes(user.role as string);
+  seesEveryone(user: { role: string }, area: ScopeArea) {
+    return COMPANY_WIDE[area].includes(user.role);
   }
 
   async employeeIdOf(user: User): Promise<string | null> {

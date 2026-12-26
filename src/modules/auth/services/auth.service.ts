@@ -315,7 +315,7 @@ export class AuthService {
       await this.companySettingsService.getTwoFactorAuthSetting(user.companyId);
 
     if (hoursSinceLastLogin > 72 && companySettings.twoFactorAuth) {
-      await this.verifyLogin.generateVerificationToken(user.id);
+      await this.verifyLogin.sendCode(user.id);
       const tempToken =
         await this.tokenGeneratorService.generateTempToken(user);
 
@@ -341,21 +341,18 @@ export class AuthService {
   }
 
   async verifyCode(tempToken: string, code: string, ip: string) {
-    const payload = await this.jwtService.verifyAsync(tempToken, {
-      secret: this.configService.get<string>('JWT_SECRET'),
-    });
-    // A support session can never be turned into a full sign-in.
-    if (payload.act) {
-      throw new BadRequestException('Invalid verification code');
-    }
+    // Only the token handed out with the code: never a session, a support
+    // session or an emailed link.
+    const userId = await this.verifyLogin.accountFor(tempToken);
+    await this.verifyLogin.countTry(userId);
 
     const [user] = await this.db
       .select()
       .from(users)
-      .where(eq(users.id, payload.sub))
+      .where(eq(users.id, userId))
       .execute();
 
-    if (!user || user.verificationCode !== code) {
+    if (!user?.verificationCode || user.verificationCode !== code) {
       throw new BadRequestException('Invalid verification code');
     }
 
@@ -366,6 +363,7 @@ export class AuthService {
       throw new BadRequestException('Verification code expired');
     }
 
+    await this.verifyLogin.clearTries(user.id);
     // Clear verification fields
     await this.db
       .update(users)
@@ -385,34 +383,38 @@ export class AuthService {
     return Number(this.configService.get('JWT_EXPIRATION'));
   }
 
-  /** A leaver's refresh token stops working along with their access. */
-  private async assertStillEmployed(email: string) {
+  /**
+   * Whose refresh token this is. A leaver's stops working along with their
+   * access. Older tokens carry only the email.
+   */
+  private async refreshing(token: JwtType) {
     const [row] = await this.db
-      .select({ status: employees.employmentStatus })
+      .select({
+        id: users.id,
+        email: users.email,
+        status: employees.employmentStatus,
+      })
       .from(users)
-      .innerJoin(
+      .leftJoin(
         employees,
         and(
           eq(employees.userId, users.id),
           eq(employees.companyId, users.companyId),
         ),
       )
-      .where(eq(users.email, email));
-    if (row && isLeaver(row.status)) {
+      .where(token.sub ? eq(users.id, token.sub) : eq(users.email, token.email))
+      .limit(1);
+    if (!row) throw new UnauthorizedException();
+    if (isLeaver(row.status)) {
       throw new UnauthorizedException('Your access ended when you left.');
     }
+    return { id: row.id, email: row.email };
   }
 
   async refreshToken(user: JwtType) {
-    await this.assertStillEmployed(user.email);
-    const payload = {
-      email: user.email,
-      sub: user.sub,
-    };
-
-    // Get Tokens
-    const { accessToken } =
-      await this.tokenGeneratorService.generateToken(payload);
+    const { accessToken } = await this.tokenGeneratorService.generateToken(
+      await this.refreshing(user),
+    );
 
     return {
       accessToken,
@@ -421,15 +423,11 @@ export class AuthService {
   }
 
   async rotateRefreshToken(user: JwtType) {
-    await this.assertStillEmployed(user.email);
-    const payload = {
-      email: user.email,
-      sub: user.sub,
-    };
-
     // Generate both tokens — new access + new refresh
     const { accessToken, refreshToken } =
-      await this.tokenGeneratorService.generateToken(payload);
+      await this.tokenGeneratorService.generateToken(
+        await this.refreshing(user),
+      );
 
     return {
       accessToken,

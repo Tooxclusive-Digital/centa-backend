@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { PasswordResetEmailService } from 'src/modules/notification/services/password-reset.service';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { decodeInviteToken } from './invite-token';
+import { TOKEN_PURPOSE } from './token-purpose';
 
 @Injectable()
 export class PasswordResetService {
@@ -23,10 +24,12 @@ export class PasswordResetService {
     private readonly auditService: AuditService,
   ) {}
 
-  async generatePasswordResetToken(email: string) {
-    const token = this.jwtService.sign({
-      email,
-    });
+  /** Emails a reset link. Only the inbox ever gets it. */
+  async sendResetLink(email: string) {
+    const token = this.jwtService.sign(
+      { email, purpose: TOKEN_PURPOSE.passwordReset },
+      { expiresIn: '24h' },
+    );
     const expires_at = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
     const user = await this.db
@@ -91,7 +94,7 @@ export class PasswordResetService {
         .execute();
     }
 
-    return token;
+    return { message: 'We’ve emailed you a link to reset your password.' };
   }
 
   /**
@@ -132,11 +135,10 @@ export class PasswordResetService {
       throw new BadRequestException('Token has expired.');
     }
 
-    const decoded = await this.jwtService.verify(token);
-    const { email } = decoded;
-
-    if (!email) {
-      throw new BadRequestException('User does not exist.');
+    try {
+      await this.jwtService.verifyAsync(token);
+    } catch {
+      throw new BadRequestException('Token has expired.');
     }
 
     await this.db
@@ -144,7 +146,7 @@ export class PasswordResetService {
       .set({
         password: await bcrypt.hash(password, 10),
       })
-      .where(eq(users.email, email))
+      .where(eq(users.id, existingToken[0].user_id))
       .execute();
 
     await this.db

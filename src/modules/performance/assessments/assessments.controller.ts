@@ -169,7 +169,12 @@ export class AssessmentsController extends BaseController {
   getReviewSummary(
     @Param('revieweeId') revieweeId: string,
     @Param('cycleId') cycleId: string,
+    @CurrentUser() user: User,
   ) {
-    return this.assessmentsService.getReviewSummary(revieweeId, cycleId);
+    return this.assessmentsService.getReviewSummary(
+      revieweeId,
+      cycleId,
+      user.companyId,
+    );
   }
 }

@@ -479,8 +479,7 @@ export class AssetsService {
   }
 
   // --------------------------- BY EMPLOYEE (UNCACHED) ---------------------------
-  async findByEmployeeId(employeeId: string) {
-    // kept uncached because we don’t have companyId in the signature for versioning
+  async findByEmployeeId(employeeId: string, companyId: string) {
     const assetsByEmployee = await this.db
       .select({
         id: assets.id,
@@ -503,7 +502,11 @@ export class AssetsService {
       .leftJoin(assetReports, eq(assets.id, assetReports.assetId))
       .innerJoin(companyLocations, eq(assets.locationId, companyLocations.id))
       .where(
-        and(eq(assets.employeeId, employeeId), eq(assets.isDeleted, false)),
+        and(
+          eq(assets.employeeId, employeeId),
+          eq(assets.companyId, companyId),
+          eq(assets.isDeleted, false),
+        ),
       )
       .orderBy(desc(assets.purchaseDate))
       .execute();

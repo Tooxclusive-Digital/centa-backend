@@ -16,6 +16,7 @@ import { employees } from 'src/drizzle/schema';
 import { supportAccessGrants } from 'src/modules/support-access/schema/support-access-grant.schema';
 import { isLeaver } from 'src/modules/core/employees/employment-status';
 import { PermissionsService } from '../permissions/permissions.service';
+import { opensTheApp } from '../services/token-purpose';
 
 @Injectable()
 export class PrimaryGuard implements CanActivate {
@@ -34,6 +35,8 @@ export class PrimaryGuard implements CanActivate {
       const payload = await this.jwtService.verifyAsync(token, {
         secret: this.configService.get<string>('JWT_SECRET'),
       });
+      // Emailed links and sign-in codes use the same key.
+      if (!opensTheApp(payload)) throw new UnauthorizedException();
 
       const user = await this.validate(payload);
 
@@ -104,7 +107,7 @@ export class PrimaryGuard implements CanActivate {
     return type === 'Bearer' ? token : undefined;
   }
 
-  private async validate(payload: { sub: number; email: string }) {
+  private async validate(payload: { sub: string }) {
     const usersArray = await this.db
       .select({
         email: users.email,
@@ -126,7 +129,7 @@ export class PrimaryGuard implements CanActivate {
           eq(employees.companyId, users.companyId),
         ),
       )
-      .where(eq(users.email, payload.email)); // Filtering by email as provided in payload
+      .where(eq(users.id, payload.sub));
 
     const found = usersArray[0];
 

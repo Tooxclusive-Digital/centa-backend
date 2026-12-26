@@ -10,6 +10,7 @@ import {
   SetMetadata,
   UseInterceptors,
 } from '@nestjs/common';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 import { AssetsService } from './assets.service';
 import { CreateAssetDto } from './dto/create-asset.dto';
 import { UpdateAssetDto } from './dto/update-asset.dto';
@@ -21,7 +22,10 @@ import { FileParseInterceptor } from 'src/common/interceptor/file-parse.intercep
 
 @Controller('assets')
 export class AssetsController extends BaseController {
-  constructor(private readonly assetsService: AssetsService) {
+  constructor(
+    private readonly assetsService: AssetsService,
+    private readonly scope: TeamScopeService,
+  ) {
     super();
   }
 
@@ -57,8 +61,12 @@ export class AssetsController extends BaseController {
   @Get('employee/:id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['assets.read'])
-  findByEmployee(@Param('id') id: string) {
-    return this.assetsService.findByEmployeeId(id);
+  async findByEmployee(@Param('id') id: string, @CurrentUser() user: User) {
+    // Your own and your team's; whoever runs assets, anyone's in the company.
+    if (!this.scope.seesEveryone(user, 'assets')) {
+      await this.scope.assertCanSee(user, 'assets', id);
+    }
+    return this.assetsService.findByEmployeeId(id, user.companyId);
   }
 
   @Patch(':id')

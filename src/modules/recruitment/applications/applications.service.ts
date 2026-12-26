@@ -39,6 +39,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { users } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
+import { assertOwnApplication, assertOwnJob } from './own-application';
 
 @Injectable()
 export class ApplicationsService {
@@ -245,7 +246,8 @@ export class ApplicationsService {
   }
 
   // READ (cached, global scope)
-  async getApplicationDetails(applicationId: string) {
+  async getApplicationDetails(applicationId: string, companyId: string) {
+    await assertOwnApplication(this.db, applicationId, companyId);
     return this.cache.getOrSetVersioned(
       'global',
       ['applications', 'details', applicationId],
@@ -438,7 +440,8 @@ export class ApplicationsService {
   }
 
   // READ (cached, global scope)
-  async listApplicationsByJobKanban(jobId: string) {
+  async listApplicationsByJobKanban(jobId: string, companyId: string) {
+    await assertOwnJob(this.db, jobId, companyId);
     return this.cache.getOrSetVersioned(
       'global',
       ['applications', 'kanban', jobId],
@@ -513,6 +516,7 @@ export class ApplicationsService {
 
   async moveToStage(dto: MoveToStageDto, user: User) {
     const { applicationId, newStageId, feedback } = dto;
+    await assertOwnApplication(this.db, applicationId, user.companyId);
 
     // Get companyId via job to invalidate cache precisely
     const [row] = await this.db
@@ -573,6 +577,7 @@ export class ApplicationsService {
 
   async changeStatus(dto: ChangeApplicationStatusDto, user: User) {
     const { applicationId, newStatus, notes } = dto;
+    await assertOwnApplication(this.db, applicationId, user.companyId);
     const [app] = await this.db
       .select()
       .from(applications)

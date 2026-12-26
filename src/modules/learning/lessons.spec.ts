@@ -19,7 +19,7 @@ const stored = (course: CourseSource) =>
   JSON.parse(JSON.stringify(course)) as CourseSource;
 
 describe('course content', () => {
-  it('has twenty-two courses, 194 lessons in all, in library order', () => {
+  it('has twenty-eight courses, 242 lessons in all, in library order', () => {
     expect(
       COURSES.map((course) => [course.slug, course.lessons.length]),
     ).toEqual([
@@ -45,8 +45,14 @@ describe('course content', () => {
       ['wellbeing-and-stress', 7],
       ['road-safety', 8],
       ['food-hygiene', 7],
+      ['money-laundering', 8],
+      ['cyber-safety', 8],
+      ['using-ai-at-work', 8],
+      ['everyday-computer-skills', 8],
+      ['money-basics-for-managers', 8],
+      ['hotel-and-restaurant-service', 8],
     ]);
-    expect(lessons).toHaveLength(194);
+    expect(lessons).toHaveLength(242);
   });
 
   it.each(COURSES.map((course) => [course.slug, course] as const))(

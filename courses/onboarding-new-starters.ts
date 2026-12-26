@@ -28,7 +28,14 @@ import type { CourseSource } from '../src/modules/learning/content/types';
  * every employee); the Nigeria Data Protection Act 2023 (tell new staff
  * what you hold about them and why); the Factories Act and the Employee’s
  * Compensation Act 2010 for the safety induction. Probation itself is set
- * by the contract, not by statute. The Centa HR parts (the To do list in
+ * by the contract, not by statute. Extending it: in Nwanguma v Artee
+ * Industries Limited (National Industrial Court, 15 October 2024) the court
+ * is reported to have said there’s no room to extend probation, that an
+ * employer confirms or ends at the agreed time, and that someone kept on
+ * longer was already confirmed. That’s from law firms’ analyses, which say
+ * an appeal is pending; the judgment itself wasn’t read. Earlier cases
+ * allowed a written extension, so ON-07 says to plan on one end date and
+ * ask HR, not that extending is always unlawful. The Centa HR parts (the To do list in
  * the app and probation recommendations in Approvals) are as the app
  * shows them.
  */
@@ -958,9 +965,10 @@ export const onboardingNewStarters: CourseSource = {
     // ----------------------------------------------------------------- ON-07
     {
       code: 'ON-07',
-      title: 'End of probation: confirm, extend or end',
+      title: 'End of probation: confirm or end',
+      version: 2,
       when: 'In the last two weeks of probation',
-      aim: 'Decide fairly on the evidence, tell them clearly, and put it in writing.',
+      aim: 'Decide fairly on the evidence before the last day, tell them clearly, and put it in writing.',
       facts: [
         ['Who', 'The manager, with HR'],
         ['Where', 'A review meeting, and Centa HR'],
@@ -995,30 +1003,41 @@ export const onboardingNewStarters: CourseSource = {
           ),
         },
         {
-          title: 'Three outcomes',
+          title: 'Confirm or end',
           points: [
             '**Confirm**: they’ve met the goals. Tell them, thank them, and confirm it in writing.',
-            '**Extend**: close, but not there yet. Extend once, for a set time, with clear goals, if the contract allows it.',
-            '**End**: they haven’t met the goals despite support. Tell them in person, give the notice the contract says, and the reason.',
+            '**End**: they haven’t, despite support. Tell them in person, with the reason and the notice in the contract.',
+            '**Don’t plan on extending.** In October 2024 the National Industrial Court said an employer confirms or ends at the agreed time. It treated someone kept on longer as confirmed.',
+            '**Close, but not there?** Say so halfway through, while there’s time. If you’re still unsure near the end, ask HR before the date passes.',
           ],
           picture: paper(
-            'The three outcomes: confirm, extend once with clear goals, or end with notice and a reason',
+            'Two outcomes, confirm or end, both before the last day, and a halfway talk that leaves time to improve',
             [
-              head('Outcomes'),
+              head('One end date, two outcomes'),
               lines(
                 ['Confirm', 'Met the goals: in writing', { mark: 1 }],
-                ['Extend', 'Once, set time, clear goals', { mark: 2 }],
-                ['End', 'In person, with notice and the reason', { mark: 3 }],
+                ['End', 'In person, with notice and the reason', { mark: 2 }],
               ),
+              note(
+                'Kept on past the date? A court may say confirmed.',
+                'red',
+                3,
+              ),
+              lines([
+                'Halfway: “Not on track yet. Here’s what must change.”',
+                '3 March',
+                { mark: 4 },
+              ]),
             ],
           ),
         },
         {
           title: 'Record it in Centa HR',
           points: [
-            'Your recommendation goes to **Approvals**: “Recommends confirming”, “Recommends extending” or “Recommends ending employment”.',
+            'Your recommendation goes to **Approvals**, as “Recommends confirming” or “Recommends ending employment”.',
             'Whoever approves can **Approve**, or **Send back** with a reason.',
-            'Then confirm the outcome to the employee **in writing**.',
+            'Then confirm the outcome to the employee **in writing**, before the last day.',
+            'You’ll also see a choice to **extend**. Ask HR before you use it.',
           ],
           picture: phone(
             'A probation recommendation in Approvals: Recommends confirming, with Approve and Send back',
@@ -1039,26 +1058,28 @@ export const onboardingNewStarters: CourseSource = {
                 ),
               ]),
               note('Then: confirmation letter to Chidi.', 'green', 3),
+              note('Extend? HR first.', 'amber', 4),
             ],
           ),
         },
       ],
       never: [
         'Let probation end without a decision or a word.',
+        'Keep someone “on probation” past the date in their contract.',
         'End someone’s probation for something you never raised with them.',
       ],
       trouble: [
         [
           'You missed the end date',
-          'Talk to HR straight away. Many contracts treat silence as confirmation.',
+          'Talk to HR today. They may already count as confirmed, so ending the job now means full notice and a fair process.',
         ],
         [
-          'They disagree with an extension or ending',
+          'They disagree with the decision',
           'Listen, explain the evidence, and tell them who they can appeal to.',
         ],
       ],
       rules: [
-        'Probation can be extended {times|How many times|once}, by up to {length|Longest extension|3 months}, with HR’s agreement.',
+        'The decision is made by {who|Who decides at the end of probation|HR and the branch manager}, at least {days|How long before the end|two weeks} before probation ends.',
       ],
       remember: {
         rule: 'Evidence, decision, in writing.',
@@ -1066,14 +1087,14 @@ export const onboardingNewStarters: CourseSource = {
       },
       questions: [
         {
-          ask: 'A new starter has nearly met their goals and is improving fast. What’s fairest?',
+          ask: 'Halfway through a six-month probation, someone is close but not there yet. What’s best?',
           options: [
-            'Extend once, for a set time, with clear goals',
-            'End their employment',
-            'Confirm and drop the goals',
+            'Tell them now what must change, and decide before the end date',
+            'Wait, and extend their probation if you need to',
+            'Say nothing, so they don’t worry',
           ],
-          why: 'An extension gives a fair chance when someone is close. Keep it time-limited, with clear goals.',
-          hint: 'Close, and improving.',
+          why: 'There’s still time to improve. Don’t count on extending: a court has said an employer confirms or ends at the agreed time.',
+          hint: 'When is there still time to improve?',
         },
         {
           ask: 'What happens after you recommend confirming in Centa HR?',

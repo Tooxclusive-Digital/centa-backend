@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 
+import { TOKEN_PURPOSE } from './token-purpose';
+
 /** How long one support session lasts before support starts another. */
 export const SUPPORT_SESSION_SECONDS = 30 * 60;
 
@@ -24,9 +26,13 @@ export class TokenGeneratorService {
    * - Both tokens are signed using the JWT secret from the configuration service.
    */
 
-  async generateToken(user: any) {
+  async generateToken(user: { id: string; email: string }) {
     // Get payload from user
-    const payload = { sub: user.id, email: user.email };
+    const payload = {
+      sub: user.id,
+      email: user.email,
+      purpose: TOKEN_PURPOSE.access,
+    };
 
     // Generate Access Token (short expiration)
     const accessToken = this.jwtService.sign(payload, {
@@ -60,6 +66,7 @@ export class TokenGeneratorService {
         email: params.user.email,
         act: params.actingAdminId,
         gid: params.grantId,
+        purpose: TOKEN_PURPOSE.support,
       },
       {
         secret: this.configService.get<string>('JWT_SECRET'),
@@ -68,10 +75,15 @@ export class TokenGeneratorService {
     );
   }
 
-  async generateTempToken(user: any) {
-    const payload = { sub: user.id, email: user.email };
+  /** Held while someone enters their emailed code. It opens nothing else. */
+  async generateTempToken(user: { id: string; email: string }) {
+    const payload = {
+      sub: user.id,
+      email: user.email,
+      purpose: TOKEN_PURPOSE.signInCode,
+    };
     return this.jwtService.sign(payload, {
-      secret: this.configService.get<string>('JWT_SECRET'), // Use a different secret for refresh token
+      secret: this.configService.get<string>('JWT_SECRET'),
       expiresIn: `60m`,
     });
   }

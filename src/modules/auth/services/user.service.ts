@@ -173,10 +173,7 @@ export class UserService {
       { delay: 3000 },
     );
 
-    await this.verificationService.generateVerificationToken(
-      user.id,
-      company.name,
-    );
+    await this.verificationService.sendVerificationCode(user.id, company.name);
   }
 
   async register(dto: RegisterDto) {

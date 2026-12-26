@@ -191,7 +191,7 @@ export class AuthController {
   @UseInterceptors(ResponseInterceptor)
   @UseGuards(JwtAuthGuard)
   async resendVerificationEmail(@CurrentUser() user: User) {
-    return this.verification.generateVerificationToken(user.id);
+    return this.verification.sendVerificationCode(user.id);
   }
 
   @Post('verify-email')
@@ -203,8 +203,8 @@ export class AuthController {
   @Post('password-reset')
   @Audit({ action: 'Password Reset Request', entity: 'User' })
   @UseInterceptors(ResponseInterceptor)
-  async passwordReset(@Body() dto: RequestPasswordResetDto): Promise<string> {
-    return this.password.generatePasswordResetToken(dto.email);
+  async passwordReset(@Body() dto: RequestPasswordResetDto) {
+    return this.password.sendResetLink(dto.email);
   }
 
   @HttpCode(HttpStatus.OK)
@@ -283,6 +283,6 @@ export class AuthController {
   @UseInterceptors(ResponseInterceptor)
   @Post('resend-code')
   async resendCode(@Body('tempToken') token: string) {
-    return this.loginVerification.regenerateVerificationToken(token);
+    return this.loginVerification.resendCode(token);
   }
 }

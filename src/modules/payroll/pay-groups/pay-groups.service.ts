@@ -143,8 +143,10 @@ export class PayGroupsService {
     );
   }
 
-  async findEmployeesInGroup(groupId: string) {
-    const companyId = await this.getCompanyIdByGroupId(groupId);
+  async findEmployeesInGroup(groupId: string, companyId: string) {
+    if ((await this.getCompanyIdByGroupId(groupId)) !== companyId) {
+      throw new BadRequestException('Pay group not found');
+    }
 
     return this.cacheService.getOrSetVersioned(
       companyId,

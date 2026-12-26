@@ -12,6 +12,7 @@ import {
 import { DeductionsService } from './deductions.service';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
 import type { User } from 'src/common/types/user.type';
+import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { CreateDeductionTypeDto } from './dto/create-deduction-type.dto';
@@ -19,7 +20,10 @@ import { CreateEmployeeDeductionDto } from './dto/create-employee-deduction.dto'
 
 @Controller('deductions')
 export class DeductionsController extends BaseController {
-  constructor(private readonly deductionsService: DeductionsService) {
+  constructor(
+    private readonly deductionsService: DeductionsService,
+    private readonly permissions: PermissionsService,
+  ) {
     super();
   }
 
@@ -94,7 +98,14 @@ export class DeductionsController extends BaseController {
   @Get('employee-deductions/:employeeId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['payroll.deductions.employee.read'])
-  getEmployeeDeductions(@Param('employeeId') employeeId: string) {
+  async getEmployeeDeductions(
+    @Param('employeeId') employeeId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.permissions.assertEmployeeAccess(user, employeeId, {
+      self: 'payroll.deductions.employee.read',
+      any: 'payroll.deductions.employee.read',
+    });
     return this.deductionsService.getEmployeeDeductions(employeeId);
   }
 

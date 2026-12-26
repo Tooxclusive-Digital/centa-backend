@@ -13,6 +13,7 @@ import { AuditService } from 'src/modules/audit/audit.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { CacheService } from 'src/common/cache/cache.service';
+import { TOKEN_PURPOSE } from 'src/modules/auth/services/token-purpose';
 import { OfferEmailService } from 'src/modules/notification/services/offer-email.service';
 import {
   applications,
@@ -36,14 +37,15 @@ export class SendOffersService {
   ) {}
 
   signToken(payload: { offerId: string; email: string }) {
-    return this.jwtService.sign(payload, {
+    const signed = { ...payload, purpose: TOKEN_PURPOSE.offer };
+    return this.jwtService.sign(signed, {
       secret: this.configService.get<string>('JWT_SECRET'),
       expiresIn: `${this.configService.get<number>('OFFER_TOKEN_EXPIRATION', 604800)}s`, // default 7 days
     });
   }
 
   verifyToken(token: string): { offerId: string; email: string } {
-    let payload: { offerId?: string; email?: string };
+    let payload: { offerId?: string; email?: string; purpose?: string };
     try {
       payload = this.jwtService.verify(token, {
         secret: this.configService.get<string>('JWT_SECRET'),
@@ -51,9 +53,11 @@ export class SendOffersService {
     } catch {
       throw new ForbiddenException(BAD_LINK);
     }
-    const { offerId, email } = payload;
+    const { offerId, email, purpose } = payload;
     // Other tokens share the secret, so check this one came from an offer.
-    if (!offerId || !email) {
+    // Links sent before they were marked last a week.
+    const forOffer = !purpose || purpose === TOKEN_PURPOSE.offer;
+    if (!forOffer || !offerId || !email) {
       throw new ForbiddenException(BAD_LINK);
     }
     return { offerId, email };

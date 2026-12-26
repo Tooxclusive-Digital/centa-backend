@@ -29,6 +29,7 @@ import { CreateBulkExpenseDto } from './dto/create-bulk-expense.dto';
 import { ExportUtil } from 'src/utils/export.util';
 import { S3StorageService } from 'src/common/aws/s3-storage.service';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
+import { BellService } from 'src/modules/notification/services/bell.service';
 import { CacheService } from 'src/common/cache/cache.service';
 import { PushNotificationService } from '../notification/services/push-notification.service';
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
@@ -43,6 +44,7 @@ export class ExpensesService {
     private readonly expenseSettingsService: ExpensesSettingsService,
     private readonly awsStorage: S3StorageService,
     private readonly pusher: PusherService,
+    private readonly bell: BellService,
     private readonly cache: CacheService,
     private readonly push: PushNotificationService,
     private readonly routing: ApprovalRoutingService,
@@ -252,11 +254,6 @@ export class ExpensesService {
         `Your reimbursement request has been auto-approved`,
         'expense',
       );
-      await this.pusher.createNotification(
-        user.companyId,
-        `Your reimbursement request has been auto-approved`,
-        'expense',
-      );
 
       if (step) {
         await this.db
@@ -336,11 +333,12 @@ export class ExpensesService {
       })
       .returning();
 
-    await this.pusher.createNotification(
-      user.companyId,
-      `Reimbursement request by ${user.firstName} ${user.lastName} for ${dto.purpose} has been created.`,
-      'expense',
-    );
+    await this.bell.requestMade({
+      companyId: user.companyId,
+      employeeId: expense.employeeId,
+      message: `Reimbursement request by ${user.firstName} ${user.lastName} for ${dto.purpose} has been created.`,
+      type: 'expense',
+    });
 
     await this.handleExpenseApprovalFlow(expense.id, user);
 
@@ -726,11 +724,6 @@ export class ExpensesService {
         `Your reimbursement request has been ${action}`,
         'expense',
       );
-      await this.pusher.createNotification(
-        user.companyId,
-        `Your reimbursement request has been ${action}`,
-        'expense',
-      );
 
       await this.push.createAndSendToEmployee(expense.employeeId, {
         title: 'Reimbursement request update',
@@ -774,11 +767,6 @@ export class ExpensesService {
       await this.pusher.createEmployeeNotification(
         user.companyId,
         expense.employeeId,
-        `Your reimbursement request has been ${action}`,
-        'expense',
-      );
-      await this.pusher.createNotification(
-        user.companyId,
         `Your reimbursement request has been ${action}`,
         'expense',
       );
@@ -827,11 +815,6 @@ export class ExpensesService {
     await this.pusher.createEmployeeNotification(
       user.companyId,
       expense.employeeId,
-      `Your reimbursement request has been ${action}`,
-      'expense',
-    );
-    await this.pusher.createNotification(
-      user.companyId,
       `Your reimbursement request has been ${action}`,
       'expense',
     );

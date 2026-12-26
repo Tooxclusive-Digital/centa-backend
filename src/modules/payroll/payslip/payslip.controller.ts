@@ -1,4 +1,11 @@
-import { Controller, Get, Param, UseGuards, SetMetadata } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  UseGuards,
+  SetMetadata,
+} from '@nestjs/common';
 import { PayslipService } from './payslip.service';
 import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
@@ -48,7 +55,19 @@ export class PayslipController extends BaseController {
   @Get('employee-payslip/:payslipId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['payroll.payslips.read_self'])
-  async getEmployeePayslip(@Param('payslipId') payslipId: string) {
-    return this.payslipService.getEmployeePayslip(payslipId);
+  async getEmployeePayslip(
+    @Param('payslipId') payslipId: string,
+    @CurrentUser() user: User,
+  ) {
+    const payslip = await this.payslipService.getEmployeePayslip(payslipId);
+    if (!payslip || payslip.companyId !== user.companyId) {
+      throw new NotFoundException('Payslip not found');
+    }
+    await this.permissionsService.assertEmployeeAccess(
+      user,
+      payslip.employeeId,
+      { self: 'payroll.payslips.read_self', any: 'payroll.payslips.read_all' },
+    );
+    return payslip;
   }
 }

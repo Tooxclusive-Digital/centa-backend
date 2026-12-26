@@ -31,15 +31,27 @@ export class ApplicationsController extends BaseController {
   @Get('list/:jobId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['applications.read'])
-  listApplicationsByJobKanban(@Param('jobId') jobId: string) {
-    return this.applicationsService.listApplicationsByJobKanban(jobId);
+  listApplicationsByJobKanban(
+    @Param('jobId') jobId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.applicationsService.listApplicationsByJobKanban(
+      jobId,
+      user.companyId,
+    );
   }
 
   @Get(':applicationId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['applications.read'])
-  findOne(@Param('applicationId') applicationId: string) {
-    return this.applicationsService.getApplicationDetails(applicationId);
+  findOne(
+    @Param('applicationId') applicationId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.applicationsService.getApplicationDetails(
+      applicationId,
+      user.companyId,
+    );
   }
 
   @Patch('move-stage')

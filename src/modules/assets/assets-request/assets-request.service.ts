@@ -22,6 +22,7 @@ import {
 import { assetApprovals } from '../schema/asset-approval.schema';
 import { AssetsSettingsService } from '../settings/assets-settings.service';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
+import { BellService } from 'src/modules/notification/services/bell.service';
 import { CacheService } from 'src/common/cache/cache.service';
 import { PushNotificationService } from 'src/modules/notification/services/push-notification.service';
 import { AssetNotificationService } from 'src/modules/notification/services/asset-notification.service';
@@ -35,6 +36,7 @@ export class AssetsRequestService {
     private readonly auditService: AuditService,
     private readonly assetsSettingsService: AssetsSettingsService,
     private readonly pusher: PusherService,
+    private readonly bell: BellService,
     private readonly cache: CacheService,
     private readonly push: PushNotificationService,
     private readonly assetNotificationService: AssetNotificationService,
@@ -189,11 +191,6 @@ export class AssetsRequestService {
         `Your asset request has been auto-approved.`,
         'asset',
       );
-      await this.pusher.createNotification(
-        user.companyId,
-        `Your asset request has been auto-approved.`,
-        'asset',
-      );
 
       // write -> invalidate
       await this.cache.bumpCompanyVersion(user.companyId);
@@ -230,11 +227,12 @@ export class AssetsRequestService {
       .returning()
       .execute();
 
-    await this.pusher.createNotification(
-      user.companyId,
-      `Asset request by ${user.firstName} ${user.lastName} for ${newRequest.assetType} has been created.`,
-      'asset',
-    );
+    await this.bell.requestMade({
+      companyId: user.companyId,
+      employeeId: newRequest.employeeId,
+      message: `Asset request by ${user.firstName} ${user.lastName} for ${newRequest.assetType} has been created.`,
+      type: 'asset',
+    });
 
     await this.handleAssetApprovalFlow(newRequest.id, user);
 
@@ -583,12 +581,6 @@ export class AssetsRequestService {
         'asset',
       );
 
-      await this.pusher.createNotification(
-        user.companyId,
-        `Your asset request has been ${action}`,
-        'asset',
-      );
-
       await this.push.createAndSendToEmployee(request.employeeId, {
         title: 'Asset Request Update',
         body: `Your asset request has been ${action}`,
@@ -683,12 +675,6 @@ export class AssetsRequestService {
       await this.pusher.createEmployeeNotification(
         user.companyId,
         request.employeeId,
-        `Your asset request has been ${action}`,
-        'asset',
-      );
-
-      await this.pusher.createNotification(
-        user.companyId,
         `Your asset request has been ${action}`,
         'asset',
       );
@@ -833,12 +819,6 @@ export class AssetsRequestService {
     await this.pusher.createEmployeeNotification(
       user.companyId,
       request.employeeId,
-      `Your asset request has been ${action}`,
-      'asset',
-    );
-
-    await this.pusher.createNotification(
-      user.companyId,
       `Your asset request has been ${action}`,
       'asset',
     );

@@ -16,6 +16,10 @@ import type { User } from 'src/common/types/user.type';
 import { ScheduleInterviewDto } from './dto/schedule-interview.dto';
 import { FeedbackScoreDto } from './dto/feedback-score.dto';
 import { AuditService } from 'src/modules/audit/audit.service';
+import {
+  assertOwnApplication,
+  assertOwnInterview,
+} from '../applications/own-application';
 import { CalendarSyncService } from 'src/modules/integrations/calendar/calendar-sync.service';
 
 @Injectable()
@@ -25,23 +29,6 @@ export class InterviewsService {
     private readonly auditService: AuditService,
     private readonly calendar: CalendarSyncService,
   ) {}
-
-  /** The application must be one of this company's. */
-  private async assertApplication(applicationId: string, companyId: string) {
-    const [row] = await this.db
-      .select({ id: applications.id })
-      .from(applications)
-      .innerJoin(job_postings, eq(job_postings.id, applications.jobId))
-      .where(
-        and(
-          eq(applications.id, applicationId),
-          eq(job_postings.companyId, companyId),
-        ),
-      )
-      .limit(1)
-      .execute();
-    if (!row) throw new NotFoundException('Application not found');
-  }
 
   /**
    * Puts the interview on the scheduler's connected calendar (inviting the
@@ -90,7 +77,7 @@ export class InterviewsService {
   }
 
   async scheduleInterview(dto: ScheduleInterviewDto, user: User) {
-    await this.assertApplication(dto.applicationId, user.companyId);
+    await assertOwnApplication(this.db, dto.applicationId, user.companyId);
     const [interview] = await this.db
       .insert(interviews)
       .values({
@@ -128,7 +115,7 @@ export class InterviewsService {
       .limit(1)
       .execute();
     if (!existing) throw new NotFoundException('Interview not found');
-    await this.assertApplication(existing.applicationId, user.companyId);
+    await assertOwnApplication(this.db, existing.applicationId, user.companyId);
 
     // A link made by a calendar stays; one typed in replaces the old one.
     const calendarLinks = new Set(
@@ -248,7 +235,8 @@ export class InterviewsService {
     return results;
   }
 
-  async getInterviewDetails(interviewId: string) {
+  async getInterviewDetails(interviewId: string, companyId: string) {
+    await assertOwnInterview(this.db, interviewId, companyId);
     const [interview] = await this.db
       .select()
       .from(interviews)
@@ -296,7 +284,8 @@ export class InterviewsService {
     };
   }
 
-  async listInterviewsForApplication(applicationId: string) {
+  async listInterviewsForApplication(applicationId: string, companyId: string) {
+    await assertOwnApplication(this.db, applicationId, companyId);
     return this.db
       .select()
       .from(interviews)
@@ -304,7 +293,8 @@ export class InterviewsService {
       .orderBy(interviews.scheduledFor);
   }
 
-  async listInterviewerFeedback(interviewId: string) {
+  async listInterviewerFeedback(interviewId: string, companyId: string) {
+    await assertOwnInterview(this.db, interviewId, companyId);
     const scores = await this.db
       .select({
         id: interview_scores.id,
@@ -370,6 +360,7 @@ export class InterviewsService {
     scores: FeedbackScoreDto[],
     user: User,
   ) {
+    await assertOwnInterview(this.db, interviewId, user.companyId);
     const submittedBy = user.id;
 
     for (const s of scores) {

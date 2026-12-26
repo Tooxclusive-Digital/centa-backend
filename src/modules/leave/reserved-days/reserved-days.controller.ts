@@ -56,7 +56,8 @@ export class ReservedDaysController extends BaseController {
   @Get('employee/:id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['reserved_days.manage'])
-  findByEmployee(@Param('id') id: string) {
+  async findByEmployee(@Param('id') id: string, @CurrentUser() user: User) {
+    await this.scope.assertCanSee(user, 'leave', id);
     return this.reservedDaysService.findByEmployee(id);
   }
 

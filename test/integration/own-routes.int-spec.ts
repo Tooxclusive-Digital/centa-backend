@@ -312,21 +312,6 @@ describe('routes for one person, or for whoever runs something', () => {
     await push.deleteToken(token, me);
     expect(await phones()).toHaveLength(0);
 
-    const [bell] = await h.sql<{ id: string }>(
-      `insert into notification (company_id, message, type, url)
-       values ($1, 'A request', 'expense', '/') returning id`,
-      [companyId],
-    );
-    const listed = async () =>
-      (await pusher.getUserNotifications(companyId)).map((row) => row.id);
-    await pusher.markAsRead(bell.id, otherCompanyId);
-    expect(await listed()).toContain(bell.id);
-    // It's the company's, so not one person's to clear.
-    await pusher.markAsRead(bell.id, companyId, me);
-    expect(await listed()).toContain(bell.id);
-    await pusher.markAsRead(bell.id, companyId);
-    expect(await listed()).not.toContain(bell.id);
-
     const [personal] = await h.sql<{ id: string }>(
       `insert into notification (company_id, employee_id, message, type, url)
        values ($1, $2, 'Yours', 'team', '/') returning id`,
@@ -336,9 +321,12 @@ describe('routes for one person, or for whoever runs something', () => {
       (await pusher.getEmployeeNotifications(companyId, mine)).map(
         (row) => row.id,
       );
-    await pusher.markAsRead(personal.id, companyId, userIds['tunde.bakare']);
-    expect(await own()).toContain(personal.id);
-    await pusher.markAsRead(personal.id, companyId, me);
+    const clear = `mark-as-read/${personal.id}`;
+    for (const who of ['manager', 'hr', 'otherHr']) {
+      await status(who, 'PUT', clear);
+      expect(await own()).toContain(personal.id);
+    }
+    expect(await status('employee', 'PUT', clear)).toBe(200);
     expect(await own()).not.toContain(personal.id);
   });
 

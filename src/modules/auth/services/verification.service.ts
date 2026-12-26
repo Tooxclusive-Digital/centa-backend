@@ -1,4 +1,5 @@
 // verification.service.ts
+import { randomInt } from 'crypto';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
@@ -15,11 +16,9 @@ export class VerificationService {
     private readonly emailVerificationService: EmailVerificationService,
   ) {}
 
-  async generateVerificationToken(
-    userId: string,
-    companyName?: string,
-  ): Promise<string> {
-    const token = Math.floor(100000 + Math.random() * 900000).toString();
+  /** Emails the code that confirms an address. Only the inbox gets it. */
+  async sendVerificationCode(userId: string, companyName?: string) {
+    const token = randomInt(100_000, 1_000_000).toString();
     const expires_at = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
     const user = await this.db.select().from(users).where(eq(users.id, userId));
@@ -57,7 +56,7 @@ export class VerificationService {
       companyName,
     );
 
-    return token;
+    return { message: 'We’ve emailed you a new code.' };
   }
 
   async verifyToken(dto: TokenDto): Promise<object> {

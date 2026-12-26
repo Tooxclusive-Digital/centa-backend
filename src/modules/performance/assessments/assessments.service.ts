@@ -1106,12 +1106,17 @@ export class AssessmentsService {
       );
   }
 
-  async getReviewSummary(revieweeId: string, cycleId: string) {
+  async getReviewSummary(
+    revieweeId: string,
+    cycleId: string,
+    companyId: string,
+  ) {
     return this.db
       .select()
       .from(performanceAssessments)
       .where(
         and(
+          eq(performanceAssessments.companyId, companyId),
           eq(performanceAssessments.cycleId, cycleId),
           eq(performanceAssessments.revieweeId, revieweeId),
         ),

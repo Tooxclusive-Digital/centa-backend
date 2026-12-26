@@ -1,4 +1,9 @@
-import { Injectable, BadRequestException, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  Inject,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateOfferDto } from './dto/create-offer.dto';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -17,6 +22,7 @@ import { offerLetterTemplates } from './offer-letter/schema/offer-letter-templat
 import type { User } from 'src/common/types/user.type';
 import { extractHandlebarsVariables } from 'src/utils/extractHandlebarsVariables';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { assertOwnApplication } from '../applications/own-application';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { UpdateOfferDto } from './dto/update-offer.dto';
@@ -47,7 +53,6 @@ export class OffersService {
   ) {}
 
   private tags(scope: string) {
-    // scope is companyId or "global"
     return [
       `company:${scope}:offers`,
       `company:${scope}:offers:list`,
@@ -58,6 +63,7 @@ export class OffersService {
   async create(dto: CreateOfferDto, user: User) {
     const { id: userId, companyId } = user;
     const { applicationId, templateId, pdfData } = dto;
+    await assertOwnApplication(this.db, applicationId, companyId);
 
     // 1. Fetch application (to confirm it exists)
     const [application] = await this.db
@@ -139,7 +145,8 @@ export class OffersService {
       payload: pdfData,
     });
 
-    // Invalidate caches affected by offers changes
+    // Invalidate caches affected by offers changes; the applicant's page and
+    // the job's board are cached under "global".
     await this.cache.bumpCompanyVersion(companyId);
     await this.cache.bumpCompanyVersion('global');
 
@@ -153,6 +160,7 @@ export class OffersService {
     user: User,
   ) {
     const { companyId } = user;
+    await assertOwnApplication(this.db, applicationId, companyId);
 
     const base = await this.cache.getOrSetVersioned(
       companyId,
@@ -309,14 +317,17 @@ export class OffersService {
     );
   }
 
-  // Cached under global since no companyId is provided
-  async getTemplateVariablesFromOffer(offerId: string): Promise<{
+  // Company-scoped (cached)
+  async getTemplateVariablesFromOffer(
+    offerId: string,
+    companyId: string,
+  ): Promise<{
     variables: string[];
     autoFilled: Record<string, string>;
     templateContent: string;
   }> {
     return this.cache.getOrSetVersioned(
-      'global',
+      companyId,
       ['offers', 'variables', 'fromOffer', offerId],
       async () => {
         // 1. Fetch offer (including template content)
@@ -330,10 +341,10 @@ export class OffersService {
             offerLetterTemplates,
             eq(offers.templateId, offerLetterTemplates.id),
           )
-          .where(eq(offers.id, offerId));
+          .where(and(eq(offers.id, offerId), eq(offers.companyId, companyId)));
 
         if (!offer) {
-          throw new BadRequestException('Offer not found');
+          throw new NotFoundException('Offer not found');
         }
 
         // 2. Extract template variables
@@ -346,7 +357,7 @@ export class OffersService {
           templateContent: offer.templateContent,
         };
       },
-      { tags: this.tags('global') },
+      { tags: this.tags(companyId) },
     );
   }
 

@@ -44,8 +44,8 @@ export class BonusesController extends BaseController {
   @Get(':bonusId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['payroll.bonuses.read'])
-  findOne(@Param('bonusId') bonusId: string) {
-    return this.bonusesService.findOne(bonusId);
+  findOne(@Param('bonusId') bonusId: string, @CurrentUser() user: User) {
+    return this.bonusesService.findOne(bonusId, user.companyId);
   }
 
   @Get('employee-bonuses/:employeeId')

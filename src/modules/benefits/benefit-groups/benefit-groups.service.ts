@@ -5,8 +5,10 @@ import { eq, and } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { benefitGroups } from '../schema/benefit-groups.schema';
+import { groups } from 'src/drizzle/schema';
 import { benefitPlans } from '../schema/benefit-plan.schema';
 import { CacheService } from 'src/common/cache/cache.service';
 
@@ -29,6 +31,7 @@ export class BenefitGroupsService {
   // Create
   // -----------------------------
   async create(dto: CreateBenefitGroupDto, user: User) {
+    await assertOwn(this.db, groups, dto.teamId, user.companyId, 'Team');
     // Uniqueness check
     const [existingGroup] = await this.db
       .select()
@@ -126,6 +129,7 @@ export class BenefitGroupsService {
   // Update
   // -----------------------------
   async update(id: string, dto: UpdateBenefitGroupDto, user: User) {
+    await assertOwn(this.db, groups, dto.teamId, user.companyId, 'Team');
     // Ensure it exists (and scopes by company)
     await this.findOne(user.companyId, id);
 

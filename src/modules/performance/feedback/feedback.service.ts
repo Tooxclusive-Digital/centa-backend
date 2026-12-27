@@ -656,7 +656,12 @@ export class FeedbackService {
         senderLastName: users.lastName,
       })
       .from(performanceFeedback)
-      .where(eq(performanceFeedback.id, id))
+      .where(
+        and(
+          eq(performanceFeedback.id, id),
+          eq(performanceFeedback.companyId, user.companyId),
+        ),
+      )
       .leftJoin(employees, eq(employees.id, performanceFeedback.recipientId))
       .leftJoin(users, eq(users.id, performanceFeedback.senderId))
       .leftJoin(

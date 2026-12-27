@@ -106,8 +106,9 @@ export class TaxController extends BaseController {
   async updateCompanyTaxFilings(
     @Param('id') id: string,
     @Body('status') status: string,
+    @CurrentUser() user: User,
   ) {
-    return this.taxService.updateCompanyTaxFilings(id, status);
+    return this.taxService.updateCompanyTaxFilings(id, status, user.companyId);
   }
 
   @Post('tax-filing')

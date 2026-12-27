@@ -76,7 +76,7 @@ export class RunController extends BaseController {
     @Param('payRunId') payRunId: string,
     @CurrentUser() user: User,
   ) {
-    return this.runService.sendForApproval(payRunId, user.id);
+    return this.runService.sendForApproval(payRunId, user);
   }
 
   @Patch(':payRunId/approve')

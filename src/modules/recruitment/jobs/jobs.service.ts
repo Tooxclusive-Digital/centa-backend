@@ -22,7 +22,9 @@ import {
   gt,
 } from 'drizzle-orm';
 import { job_postings } from './schema/job-postings.schema';
+import { pipeline_templates } from '../pipeline/schema/pipeline-templates.schema';
 import { PipelineSeederService } from '../pipeline/pipeline-seeder.service';
+import { assertOwnOrShared } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { PublicJobsDto } from './dto/public-jobs.dto';
@@ -54,6 +56,13 @@ export class JobsService {
     user: User,
   ) {
     const { companyId, id } = user;
+    await assertOwnOrShared(
+      this.db,
+      pipeline_templates,
+      createDto.pipelineTemplateId,
+      companyId,
+      'Template',
+    );
 
     // Step 1: Check for duplicate externalJobId (if provided)
     if (createDto.externalJobId) {

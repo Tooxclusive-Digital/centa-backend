@@ -44,8 +44,8 @@ export class CycleController extends BaseController {
 
   @Get(':id')
   @SetMetadata('permissions', ['performance.cycles.read'])
-  findOne(@Param('id') id: string) {
-    return this.cycleService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.cycleService.findOneScoped(user.companyId, id);
   }
 
   @Patch(':id')

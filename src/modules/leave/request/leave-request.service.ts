@@ -11,6 +11,7 @@ import type { db } from 'src/drizzle/types/drizzle';
 import { LeavePolicyService } from '../policy/leave-policy.service';
 import { LeaveSettingsService } from '../settings/leave-settings.service';
 import { CreateLeaveRequestDto } from './dto/create-leave-request.dto';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { EmployeesService } from 'src/modules/core/employees/employees.service';
 import { AuditService } from 'src/modules/audit/audit.service';
@@ -64,6 +65,7 @@ export class LeaveRequestService {
     const { companyId } = user;
 
     // a. Check if employee exists
+    await assertOwn(this.db, employees, dto.employeeId, companyId, 'Employee');
     const employee = await this.employeesService.findEmployeeSummaryByUserId(
       dto.employeeId,
     );

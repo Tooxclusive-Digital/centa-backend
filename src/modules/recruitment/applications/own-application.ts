@@ -3,7 +3,12 @@ import { and, eq } from 'drizzle-orm';
 
 import type { db } from 'src/drizzle/types/drizzle';
 
-import { applications, interviews, job_postings } from '../schema';
+import {
+  applications,
+  interviews,
+  job_postings,
+  pipeline_stages,
+} from '../schema';
 
 /*
  * Applications and interviews don't hold a company themselves: the job does.
@@ -40,6 +45,24 @@ export async function assertOwnApplication(
     .limit(1)
     .execute();
   if (!row) throw new NotFoundException('Application not found');
+}
+
+/** A stage in this application's own pipeline, which belongs to its job. */
+export async function assertStageOf(
+  db: db,
+  applicationId: string,
+  stageId: string,
+) {
+  const [row] = await db
+    .select({ id: pipeline_stages.id })
+    .from(pipeline_stages)
+    .innerJoin(applications, eq(applications.jobId, pipeline_stages.jobId))
+    .where(
+      and(eq(pipeline_stages.id, stageId), eq(applications.id, applicationId)),
+    )
+    .limit(1)
+    .execute();
+  if (!row) throw new NotFoundException('Stage not found');
 }
 
 export async function assertOwnInterview(

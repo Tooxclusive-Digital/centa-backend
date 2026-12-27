@@ -39,7 +39,11 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { users } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
-import { assertOwnApplication, assertOwnJob } from './own-application';
+import {
+  assertOwnApplication,
+  assertOwnJob,
+  assertStageOf,
+} from './own-application';
 
 @Injectable()
 export class ApplicationsService {
@@ -517,6 +521,7 @@ export class ApplicationsService {
   async moveToStage(dto: MoveToStageDto, user: User) {
     const { applicationId, newStageId, feedback } = dto;
     await assertOwnApplication(this.db, applicationId, user.companyId);
+    await assertStageOf(this.db, applicationId, newStageId);
 
     // Get companyId via job to invalidate cache precisely
     const [row] = await this.db

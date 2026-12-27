@@ -33,15 +33,15 @@ export class AllowancesController {
   @Get()
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['payroll.allowances.read'])
-  findAll() {
-    return this.allowancesService.findAll();
+  findAll(@CurrentUser() user: User) {
+    return this.allowancesService.findAll(user.companyId);
   }
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['payroll.allowances.read'])
-  findOne(@Param('id') id: string) {
-    return this.allowancesService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.allowancesService.findOne(id, user.companyId);
   }
 
   @Patch(':id')

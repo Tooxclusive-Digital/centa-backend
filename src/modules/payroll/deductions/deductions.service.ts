@@ -1,8 +1,14 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { employees } from 'src/drizzle/schema';
 import { eq, sql, and } from 'drizzle-orm';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { AuditService } from 'src/modules/audit/audit.service';
 import {
@@ -41,28 +47,28 @@ export class DeductionsService {
     return row.companyId;
   }
 
-  private async getCompanyIdByEmployeeDeductionId(
-    id: string,
-  ): Promise<{ companyId: string; employeeId: string }> {
+  /** A deduction belongs to an employee, and the employee to the company. */
+  private async ownEmployeeDeduction(id: string, companyId: string) {
     const [row] = await this.db
       .select({
+        id: employeeDeductions.id,
         employeeId: employeeDeductions.employeeId,
       })
       .from(employeeDeductions)
-      .where(eq(employeeDeductions.id, id))
+      .innerJoin(employees, eq(employees.id, employeeDeductions.employeeId))
+      .where(
+        and(eq(employeeDeductions.id, id), eq(employees.companyId, companyId)),
+      )
       .limit(1)
       .execute();
 
-    if (!row?.employeeId) {
-      throw new BadRequestException('Deduction not found');
-    }
-
-    const companyId = await this.getCompanyIdByEmployeeId(row.employeeId);
-    return { companyId, employeeId: row.employeeId };
+    if (!row) throw new NotFoundException('Deduction not found');
+    return row;
   }
 
   // ----------------------------------------------------------------------------
-  // Deduction Types (global-scoped; use a synthetic "global" company key)
+  // Deduction Types: one list for every company, set up with the product, so
+  // companies pick from it and don't change it. Cached under "global".
   // ----------------------------------------------------------------------------
   async getDeductionTypes() {
     return this.cache.getOrSetVersioned(
@@ -134,80 +140,6 @@ export class DeductionsService {
     return created;
   }
 
-  async updateDeductionType(
-    user: User,
-    dto: CreateDeductionTypeDto,
-    id: string,
-  ) {
-    // ensure present (cached)
-    await this.findDeductionType(id);
-
-    const [updated] = await this.db
-      .update(deductionTypes)
-      .set({
-        name: dto.name,
-        code: dto.code,
-        systemDefined: dto.systemDefined,
-        requiresMembership: dto.requiresMembership,
-      })
-      .where(eq(deductionTypes.id, id))
-      .returning({
-        id: deductionTypes.id,
-        name: deductionTypes.name,
-        code: deductionTypes.code,
-      })
-      .execute();
-
-    await this.auditService.logAction({
-      action: 'update',
-      entity: 'deduction_type',
-      entityId: id,
-      userId: user.id,
-      details: `Deduction type with ID ${id} was updated.`,
-      changes: {
-        name: dto.name,
-        code: dto.code,
-        systemDefined: dto.systemDefined,
-        requiresMembership: dto.requiresMembership,
-      },
-    });
-
-    await this.cache.bumpCompanyVersion('global');
-    await this.cache.invalidateTags(['deductionTypes', `deductionType:${id}`]);
-
-    return updated;
-  }
-
-  async deleteDeductionType(id: string, userId: string) {
-    // ensure present (cached)
-    await this.findDeductionType(id);
-
-    const [deleted] = await this.db
-      .update(deductionTypes)
-      .set({ systemDefined: false })
-      .where(eq(deductionTypes.id, id))
-      .returning({
-        id: deductionTypes.id,
-        name: deductionTypes.name,
-        code: deductionTypes.code,
-      })
-      .execute();
-
-    await this.auditService.logAction({
-      action: 'delete',
-      entity: 'deduction_type',
-      entityId: deleted.id,
-      userId,
-      details: `Deduction type with ID ${id} was deleted.`,
-      changes: { systemDefined: false },
-    });
-
-    await this.cache.bumpCompanyVersion('global');
-    await this.cache.invalidateTags(['deductionTypes', `deductionType:${id}`]);
-
-    return 'Deduction type deleted successfully';
-  }
-
   // ----------------------------------------------------------------------------
   // Employee Deductions (company-scoped)
   // ----------------------------------------------------------------------------
@@ -235,6 +167,8 @@ export class DeductionsService {
   }
 
   async assignDeductionToEmployee(user: User, dto: CreateEmployeeDeductionDto) {
+    const { companyId } = user;
+    await assertOwn(this.db, employees, dto.employeeId, companyId, 'Employee');
     // Validate type exists (cached)
     await this.findDeductionType(dto.deductionTypeId);
 
@@ -263,7 +197,6 @@ export class DeductionsService {
     });
 
     // Cache invalidation
-    const companyId = await this.getCompanyIdByEmployeeId(dto.employeeId);
     await this.cache.bumpCompanyVersion(companyId);
     await this.cache.invalidateTags([
       'deductions:company',
@@ -278,13 +211,8 @@ export class DeductionsService {
     id: string,
     dto: UpdateEmployeeDeductionDto,
   ) {
-    const existing = await this.db
-      .select()
-      .from(employeeDeductions)
-      .where(eq(employeeDeductions.id, id))
-      .execute();
-
-    if (!existing.length) throw new BadRequestException('Deduction not found');
+    const { companyId } = user;
+    const { employeeId } = await this.ownEmployeeDeduction(id, companyId);
 
     const [updated] = await this.db
       .update(employeeDeductions)
@@ -310,8 +238,6 @@ export class DeductionsService {
     });
 
     // Invalidate caches
-    const { companyId, employeeId } =
-      await this.getCompanyIdByEmployeeDeductionId(id);
     await this.cache.bumpCompanyVersion(companyId);
     await this.cache.invalidateTags([
       'deductions:company',
@@ -321,15 +247,15 @@ export class DeductionsService {
     return updated;
   }
 
-  async removeEmployeeDeduction(id: string, userId: string) {
-    const [updated] = await this.db
+  async removeEmployeeDeduction(id: string, user: User) {
+    const { companyId, id: userId } = user;
+    const { employeeId } = await this.ownEmployeeDeduction(id, companyId);
+
+    await this.db
       .update(employeeDeductions)
       .set({ isActive: false })
       .where(eq(employeeDeductions.id, id))
-      .returning()
       .execute();
-
-    if (!updated) throw new BadRequestException('Deduction not found');
 
     await this.auditService.logAction({
       action: 'delete',
@@ -341,8 +267,6 @@ export class DeductionsService {
     });
 
     // Invalidate caches
-    const { companyId, employeeId } =
-      await this.getCompanyIdByEmployeeDeductionId(id);
     await this.cache.bumpCompanyVersion(companyId);
     await this.cache.invalidateTags([
       'deductions:company',

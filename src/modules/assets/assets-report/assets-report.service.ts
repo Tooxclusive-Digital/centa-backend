@@ -1,5 +1,11 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateAssetsReportDto } from './dto/create-assets-report.dto';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
@@ -28,6 +34,15 @@ export class AssetsReportService {
   }
 
   async create(dto: CreateAssetsReportDto, user: User) {
+    await assertOwn(this.db, assets, dto.assetId, user.companyId, 'Asset');
+    await assertOwn(
+      this.db,
+      employees,
+      dto.employeeId,
+      user.companyId,
+      'Employee',
+    );
+
     // Uniqueness check
     const [existingReport] = await this.db
       .select()
@@ -115,46 +130,24 @@ export class AssetsReportService {
     );
   }
 
-  async findOne(id: string, companyId?: string) {
-    // If companyId is known (e.g., from auth), include it in the cache key and SQL where
-    const keyParts = companyId
-      ? ['assets', 'reports', 'one', id]
-      : ['assets', 'reports', 'one-no-company', id];
-
+  async findOne(id: string, companyId: string) {
     return this.cache.getOrSetVersioned(
-      companyId ?? 'global',
-      keyParts,
+      companyId,
+      ['assets', 'reports', 'one', id],
       async () => {
-        let rows;
-        if (companyId) {
-          rows = await this.db
-            .select()
-            .from(assetReports)
-            .where(
-              and(
-                eq(assetReports.id, id),
-                eq(assetReports.companyId, companyId),
-              ),
-            )
-            .execute();
-        } else {
-          rows = await this.db
-            .select()
-            .from(assetReports)
-            .where(eq(assetReports.id, id))
-            .execute();
-        }
+        const [report] = await this.db
+          .select()
+          .from(assetReports)
+          .where(
+            and(eq(assetReports.id, id), eq(assetReports.companyId, companyId)),
+          )
+          .execute();
 
-        const report = rows[0];
-        if (!report) {
-          throw new BadRequestException(`Report with ID ${id} not found`);
-        }
+        if (!report) throw new NotFoundException('Report not found');
+
         return report;
       },
-      // small TTL is fine for single records if you prefer
-      {
-        tags: companyId ? this.tags(companyId) : undefined,
-      },
+      { tags: this.tags(companyId) },
     );
   }
 

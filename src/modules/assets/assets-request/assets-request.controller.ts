@@ -48,7 +48,7 @@ export class AssetsRequestController extends BaseController {
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['assets.request.read'])
   async findOne(@Param('id') id: string, @CurrentUser() user: User) {
-    const request = await this.assetsRequestService.findOne(id);
+    const request = await this.assetsRequestService.findOne(id, user.companyId);
     await this.scope.assertCanSee(user, 'assets', request.employeeId);
     return request;
   }

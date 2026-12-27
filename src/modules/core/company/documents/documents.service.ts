@@ -10,8 +10,10 @@ import { eq } from 'drizzle-orm';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { S3StorageService } from 'src/common/aws/s3-storage.service';
+import { companyFileFolders } from './schema/company-file-folders.schema';
 import { companyFiles } from './schema/company-files.schema';
 
 @Injectable()
@@ -25,6 +27,7 @@ export class DocumentsService {
   async uploadDocument(dto: CreateDocumentDto, user: User) {
     const { file, folderId, type, category } = dto;
     const { id: userId, companyId } = user;
+    await assertOwn(this.db, companyFileFolders, folderId, companyId, 'Folder');
 
     const [meta, base64Data] = file.base64.split(',');
     const mimeMatch = meta.match(/data:(.*);base64/);

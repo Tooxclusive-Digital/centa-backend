@@ -13,6 +13,7 @@ import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from '../audit/audit.service';
 import { eq, and, desc, sql, isNull } from 'drizzle-orm';
 import { expenses } from './schema/expense.schema';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { AwsService } from 'src/common/aws/aws.service';
 import {
@@ -287,6 +288,13 @@ export class ExpensesService {
       }
       dto = { ...dto, employeeId: own };
     }
+    await assertOwn(
+      this.db,
+      employees,
+      dto.employeeId,
+      user.companyId,
+      'Employee',
+    );
     let receiptUrl: string | null | undefined = dto.receiptUrl;
 
     // ✅ optional receipt
@@ -471,6 +479,13 @@ export class ExpensesService {
         dto;
       dto = { date, category, purpose, amount, receiptUrl, paymentMethod };
     }
+    await assertOwn(
+      this.db,
+      employees,
+      dto.employeeId,
+      user.companyId,
+      'Employee',
+    );
 
     let receiptUrl = dto.receiptUrl;
     const [meta = '', base64Data = ''] = dto.receiptUrl
@@ -638,7 +653,9 @@ export class ExpensesService {
           eq(approvalWorkflows.companyId, user.companyId),
         ),
       )
-      .where(eq(expenses.id, expenseId))
+      .where(
+        and(eq(expenses.id, expenseId), eq(expenses.companyId, user.companyId)),
+      )
       .limit(1)
       .execute();
 
@@ -837,6 +854,9 @@ export class ExpensesService {
 
   async remove(id: string, user: User) {
     const exp = await this.findOne(id);
+    if (exp.companyId !== user.companyId) {
+      throw new NotFoundException(`Reimbursement with ID ${id} not found`);
+    }
 
     const [updated] = await this.db
       .update(expenses)

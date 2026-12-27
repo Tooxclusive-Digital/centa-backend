@@ -8,10 +8,14 @@ import {
   interviewInterviewers,
   interview_scores,
   scorecard_criteria,
+  scorecard_templates,
+  interviewEmailTemplates,
   applications,
   job_postings,
   candidates,
 } from '../schema';
+import { users } from 'src/drizzle/schema';
+import { assertOwn, assertOwnOrShared } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { ScheduleInterviewDto } from './dto/schedule-interview.dto';
 import { FeedbackScoreDto } from './dto/feedback-score.dto';
@@ -76,8 +80,34 @@ export class InterviewsService {
     return { ...interview, calendar };
   }
 
+  /** Who's interviewing, and the scorecard and email they were given. */
+  private async assertOwnPanel(dto: ScheduleInterviewDto, companyId: string) {
+    await assertOwn(
+      this.db,
+      users,
+      dto.interviewerIds,
+      companyId,
+      'Interviewer',
+    );
+    await assertOwnOrShared(
+      this.db,
+      scorecard_templates,
+      dto.scorecardTemplateId,
+      companyId,
+      'Scorecard',
+    );
+    await assertOwnOrShared(
+      this.db,
+      interviewEmailTemplates,
+      dto.emailTemplateId,
+      companyId,
+      'Email template',
+    );
+  }
+
   async scheduleInterview(dto: ScheduleInterviewDto, user: User) {
     await assertOwnApplication(this.db, dto.applicationId, user.companyId);
+    await this.assertOwnPanel(dto, user.companyId);
     const [interview] = await this.db
       .insert(interviews)
       .values({
@@ -116,6 +146,7 @@ export class InterviewsService {
       .execute();
     if (!existing) throw new NotFoundException('Interview not found');
     await assertOwnApplication(this.db, existing.applicationId, user.companyId);
+    await this.assertOwnPanel(dto, user.companyId);
 
     // A link made by a calendar stays; one typed in replaces the old one.
     const calendarLinks = new Set(

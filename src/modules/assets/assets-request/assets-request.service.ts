@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { CreateAssetsRequestDto } from './dto/create-assets-request.dto';
 import { UpdateAssetsRequestDto } from './dto/update-assets-request.dto';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
@@ -198,6 +199,14 @@ export class AssetsRequestService {
   }
 
   async create(dto: CreateAssetsRequestDto, user: User) {
+    await assertOwn(
+      this.db,
+      employees,
+      dto.employeeId,
+      user.companyId,
+      'Employee',
+    );
+
     const [existRequest] = await this.db
       .select()
       .from(assetRequests)
@@ -320,16 +329,16 @@ export class AssetsRequestService {
     );
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, companyId: string) {
     const [request] = await this.db
       .select()
       .from(assetRequests)
-      .where(eq(assetRequests.id, id))
+      .where(
+        and(eq(assetRequests.id, id), eq(assetRequests.companyId, companyId)),
+      )
       .execute();
 
-    if (!request) {
-      throw new BadRequestException(`Asset request with ID ${id} not found`);
-    }
+    if (!request) throw new NotFoundException('Asset request not found');
     return request;
   }
 
@@ -352,7 +361,14 @@ export class AssetsRequestService {
     updateAssetsRequestDto: UpdateAssetsRequestDto,
     user: User,
   ) {
-    await this.findOne(id);
+    await this.findOne(id, user.companyId);
+    await assertOwn(
+      this.db,
+      employees,
+      updateAssetsRequestDto.employeeId,
+      user.companyId,
+      'Employee',
+    );
 
     const [updatedRequest] = await this.db
       .update(assetRequests)
@@ -488,7 +504,12 @@ export class AssetsRequestService {
           eq(approvalWorkflows.companyId, user.companyId),
         ),
       )
-      .where(eq(assetRequests.id, assetRequestId))
+      .where(
+        and(
+          eq(assetRequests.id, assetRequestId),
+          eq(assetRequests.companyId, user.companyId),
+        ),
+      )
       .limit(1)
       .execute();
 

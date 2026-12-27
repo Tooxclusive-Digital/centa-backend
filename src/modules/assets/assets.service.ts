@@ -1,6 +1,12 @@
-import { Injectable, BadRequestException, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  Inject,
+  NotFoundException,
+} from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { UsefulLifeService } from './useful-life.service';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
@@ -41,7 +47,24 @@ export class AssetsService {
   };
 
   // -------------------------- CREATE (single) --------------------------
+  /** The person holding it and the office it's kept in. */
+  private async assertOwnHolder(
+    dto: { employeeId?: string; locationId?: string },
+    companyId: string,
+  ) {
+    await assertOwn(this.db, employees, dto.employeeId, companyId, 'Employee');
+    await assertOwn(
+      this.db,
+      companyLocations,
+      dto.locationId,
+      companyId,
+      'Office',
+    );
+  }
+
   async create(dto: CreateAssetDto, user: User) {
+    await this.assertOwnHolder(dto, user.companyId);
+
     const existingAsset = await this.db
       .select()
       .from(assets)
@@ -465,16 +488,14 @@ export class AssetsService {
   }
 
   // ------------------------------ GET ONE (UNCACHED) ------------------------------
-  async findOne(id: string) {
+  async findOne(id: string, companyId: string) {
     const [asset] = await this.db
       .select()
       .from(assets)
-      .where(eq(assets.id, id))
+      .where(and(eq(assets.id, id), eq(assets.companyId, companyId)))
       .execute();
 
-    if (!asset) {
-      throw new BadRequestException(`Asset with ID ${id} not found.`);
-    }
+    if (!asset) throw new NotFoundException('Asset not found');
     return asset;
   }
 
@@ -515,17 +536,17 @@ export class AssetsService {
   }
 
   // ------------------------------ UPDATE (BUMP) ------------------------------
-  update(id: string, updateAssetDto: UpdateAssetDto, user: User) {
+  async update(id: string, updateAssetDto: UpdateAssetDto, user: User) {
+    await this.assertOwnHolder(updateAssetDto, user.companyId);
+
     return this.db.transaction(async (tx) => {
       const [existingAsset] = await tx
         .select()
         .from(assets)
-        .where(eq(assets.id, id))
+        .where(and(eq(assets.id, id), eq(assets.companyId, user.companyId)))
         .execute();
 
-      if (!existingAsset) {
-        throw new BadRequestException(`Asset with ID ${id} not found.`);
-      }
+      if (!existingAsset) throw new NotFoundException('Asset not found');
 
       const [updatedAsset] = await tx
         .update(assets)
@@ -573,7 +594,7 @@ export class AssetsService {
 
   // --------------------------- CHANGE STATUS (BUMP) ---------------------------
   async changeStatus(id: string, status: string, user: User) {
-    await this.findOne(id);
+    await this.findOne(id, user.companyId);
 
     const [updatedAsset] = await this.db
       .update(assets)
@@ -609,12 +630,10 @@ export class AssetsService {
       const [existingAsset] = await tx
         .select()
         .from(assets)
-        .where(eq(assets.id, id))
+        .where(and(eq(assets.id, id), eq(assets.companyId, user.companyId)))
         .execute();
 
-      if (!existingAsset) {
-        throw new BadRequestException(`Asset with ID ${id} not found.`);
-      }
+      if (!existingAsset) throw new NotFoundException('Asset not found');
 
       await tx
         .update(assets)

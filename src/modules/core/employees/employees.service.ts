@@ -412,14 +412,18 @@ export class EmployeesService {
   private async assertOwnLists(
     companyId: string,
     dto: {
-      departmentId?: string;
-      jobRoleId?: string;
-      locationId?: string;
-      payGroupId?: string;
-      costCenterId?: string;
+      departmentId?: string | null;
+      jobRoleId?: string | null;
+      locationId?: string | null;
+      payGroupId?: string | null;
+      costCenterId?: string | null;
     },
   ) {
-    const checks: [string | undefined, string, () => Promise<unknown[]>][] = [
+    const checks: [
+      string | null | undefined,
+      string,
+      () => Promise<unknown[]>,
+    ][] = [
       [
         dto.departmentId,
         'department',
@@ -1428,6 +1432,7 @@ export class EmployeesService {
     if (dto.companyRoleId) {
       await this.assertCompanyRole(companyId, dto.companyRoleId);
     }
+    await this.assertOwnLists(companyId, dto);
 
     const [updated] = await this.db
       .update(this.table)

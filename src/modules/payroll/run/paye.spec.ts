@@ -1,4 +1,9 @@
-import { annualPaye, rentRelief, taxOnChargeableIncome } from './paye';
+import {
+  annualPaye,
+  monthlyPaye,
+  rentRelief,
+  taxOnChargeableIncome,
+} from './paye';
 
 describe('PAYE under the Nigeria Tax Act 2025', () => {
   it('charges nothing on the first ₦800,000', () => {
@@ -40,6 +45,20 @@ describe('PAYE under the Nigeria Tax Act 2025', () => {
     expect(result.taxableIncome.toNumber()).toBe(5_317_000);
     expect(result.paye.toNumber()).toBe(747_060);
     expect(result.paye.div(12).toDecimalPlaces(0).toNumber()).toBe(62_255);
+  });
+
+  it('counts a bonus once in the year', () => {
+    const none = { gross: 0, pension: 0, nhf: 0 };
+    const usual = { gross: 200_000, pension: 0, nhf: 0 };
+    // ₦2.4m a year: 15% of ₦1.6m, a twelfth at a time.
+    expect(monthlyPaye({ usual, once: none }).paye.toNumber()).toBe(20_000);
+    // ₦600,000 of the bonus at 15%, and ₦400,000 at 18%.
+    const month = monthlyPaye({ usual, once: { ...none, gross: 1_000_000 } });
+    expect(month.paye.toNumber()).toBe(20_000 + 90_000 + 72_000);
+    expect(month.taxableIncome.toNumber()).toBe(1_200_000);
+    // Less pay than usual can bring the month's tax down, but not below zero.
+    const less = monthlyPaye({ usual, once: { ...none, gross: -500_000 } });
+    expect(less.paye.toNumber()).toBe(0);
   });
 
   it('never goes below zero', () => {

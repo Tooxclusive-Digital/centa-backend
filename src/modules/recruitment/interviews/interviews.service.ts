@@ -1,8 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
   interviews,
   interviewInterviewers,
@@ -14,7 +14,7 @@ import {
   job_postings,
   candidates,
 } from '../schema';
-import { users } from 'src/drizzle/schema';
+import { companies, companyLocations, users } from 'src/drizzle/schema';
 import { assertOwn, assertOwnOrShared } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { ScheduleInterviewDto } from './dto/schedule-interview.dto';
@@ -25,13 +25,24 @@ import {
   assertOwnInterview,
 } from '../applications/own-application';
 import { CalendarSyncService } from 'src/modules/integrations/calendar/calendar-sync.service';
+import { AttendanceSettingsService } from 'src/modules/time/settings/attendance-settings.service';
+import { CandidateMessagesService } from '../candidates/candidate-messages.service';
+import {
+  fillTemplate,
+  interviewEmailValues,
+  templateText,
+} from './interview-email';
 
 @Injectable()
 export class InterviewsService {
+  private readonly logger = new Logger(InterviewsService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly auditService: AuditService,
     private readonly calendar: CalendarSyncService,
+    private readonly messages: CandidateMessagesService,
+    private readonly timeZones: AttendanceSettingsService,
   ) {}
 
   /**
@@ -69,7 +80,15 @@ export class InterviewsService {
     };
   }
 
-  private async withCalendar(interviewId: string) {
+  /**
+   * Puts it on the calendar, then tells the candidate: a calendar sends its
+   * own invite, so the email only goes when none did.
+   */
+  private async bookedWith(
+    interviewId: string,
+    user: User,
+    tellCandidate: boolean,
+  ) {
     const calendar = await this.putOnCalendar(interviewId);
     const [interview] = await this.db
       .select()
@@ -77,7 +96,91 @@ export class InterviewsService {
       .where(eq(interviews.id, interviewId))
       .limit(1)
       .execute();
-    return { ...interview, calendar };
+    const candidateTold =
+      calendar.result === 'synced'
+        ? ('calendar' as const)
+        : tellCandidate
+          ? await this.emailCandidate(interview, user)
+          : ('no' as const);
+    return { ...interview, calendar, candidateTold };
+  }
+
+  /**
+   * Sends the template chosen for the interview. It's kept with the
+   * candidate's other messages, and a failure there never undoes a booking.
+   */
+  private async emailCandidate(
+    interview: typeof interviews.$inferSelect,
+    user: User,
+  ): Promise<'email' | 'failed' | 'no'> {
+    if (!interview.emailTemplateId) return 'no';
+    try {
+      const [[template], [row], [recruiter], [office], timeZone] =
+        await Promise.all([
+          this.db
+            .select()
+            .from(interviewEmailTemplates)
+            .where(eq(interviewEmailTemplates.id, interview.emailTemplateId))
+            .limit(1),
+          this.db
+            .select({
+              candidateId: candidates.id,
+              candidateName: candidates.fullName,
+              jobTitle: job_postings.title,
+              companyName: companies.name,
+            })
+            .from(applications)
+            .innerJoin(candidates, eq(candidates.id, applications.candidateId))
+            .innerJoin(job_postings, eq(job_postings.id, applications.jobId))
+            .innerJoin(companies, eq(companies.id, job_postings.companyId))
+            .where(eq(applications.id, interview.applicationId))
+            .limit(1),
+          this.db
+            .select({ firstName: users.firstName, lastName: users.lastName })
+            .from(users)
+            .where(eq(users.id, user.id))
+            .limit(1),
+          this.db
+            .select({
+              street: companyLocations.street,
+              city: companyLocations.city,
+              state: companyLocations.state,
+            })
+            .from(companyLocations)
+            .where(eq(companyLocations.companyId, user.companyId))
+            .orderBy(desc(companyLocations.isPrimary))
+            .limit(1),
+          this.timeZones.getCompanyTimeZone(user.companyId),
+        ]);
+      if (!template || !row) return 'no';
+
+      const values = interviewEmailValues({
+        ...row,
+        recruiterName:
+          `${recruiter?.firstName ?? ''} ${recruiter?.lastName ?? ''}`.trim() ||
+          row.companyName,
+        stage: interview.stage,
+        mode: interview.mode,
+        scheduledFor: interview.scheduledFor,
+        timeZone,
+        meetingLink: interview.meetingLink,
+        // Only an address someone could find.
+        address: office?.street
+          ? [office.street, office.city, office.state]
+              .filter(Boolean)
+              .join(', ')
+          : null,
+      });
+      await this.messages.send(user, row.candidateId, {
+        subject: fillTemplate(template.subject, values).slice(0, 255),
+        body: fillTemplate(templateText(template.body), values),
+        applicationId: interview.applicationId,
+      });
+      return 'email';
+    } catch (error) {
+      this.logger.error(`Interview email for ${interview.id} failed`, error);
+      return 'failed';
+    }
   }
 
   /** Who's interviewing, and the scorecard and email they were given. */
@@ -130,7 +233,7 @@ export class InterviewsService {
 
     await this.db.insert(interviewInterviewers).values(assignments);
 
-    return this.withCalendar(interview.id);
+    return this.bookedWith(interview.id, user, true);
   }
 
   async rescheduleInterview(
@@ -170,6 +273,7 @@ export class InterviewsService {
         stage: dto.stage,
         meetingLink,
         mode: dto.mode,
+        emailTemplateId: dto.emailTemplateId ?? existing.emailTemplateId,
         // Stays on the calendar it's on; set for interviews from before.
         scheduledBy: existing.scheduledBy ?? user.id,
         updatedAt: new Date(),
@@ -190,7 +294,16 @@ export class InterviewsService {
 
     await this.db.insert(interviewInterviewers).values(assignments);
 
-    return this.withCalendar(interview.id);
+    // Swapping an interviewer isn't news to the candidate.
+    const changed =
+      existing.scheduledFor.getTime() !== interview.scheduledFor.getTime() ||
+      existing.mode !== interview.mode ||
+      existing.meetingLink !== interview.meetingLink;
+    return this.bookedWith(
+      interview.id,
+      user,
+      changed && !!dto.emailTemplateId,
+    );
   }
 
   async findAllInterviews(companyId: string) {

@@ -47,15 +47,20 @@ export class AssetsController extends BaseController {
   @Get()
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['assets.read'])
-  findAll(@CurrentUser() user: User) {
-    return this.assetsService.findAll(user.companyId);
+  async findAll(@CurrentUser() user: User) {
+    const rows = await this.assetsService.findAll(user.companyId);
+    return this.scope.filter(user, 'assets', rows, (row) => row.employeeId);
   }
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['assets.read'])
-  findOne(@Param('id') id: string, @CurrentUser() user: User) {
-    return this.assetsService.findOne(id, user.companyId);
+  async findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    const asset = await this.assetsService.findOne(id, user.companyId);
+    if (!this.scope.seesEveryone(user, 'assets')) {
+      await this.scope.assertCanSee(user, 'assets', asset.employeeId);
+    }
+    return asset;
   }
 
   @Get('employee/:id')

@@ -22,18 +22,7 @@ import {
   jobRoles,
 } from '../schema';
 import { reserveEmployeeNumbers } from './employee-numbers';
-import {
-  eq,
-  and,
-  or,
-  ilike,
-  SQL,
-  sql,
-  ne,
-  gte,
-  lte,
-  inArray,
-} from 'drizzle-orm';
+import { eq, and, or, ilike, SQL, sql, ne, inArray } from 'drizzle-orm';
 import type { User } from 'src/common/types/user.type';
 import {
   attendanceRecords,
@@ -70,13 +59,18 @@ import { PermissionsService } from 'src/modules/auth/permissions/permissions.ser
 import { LeaveBalanceService } from 'src/modules/leave/balance/leave-balance.service';
 import { eachDayOfInterval, format, parse } from 'date-fns';
 import { AttendanceSettingsService } from 'src/modules/time/settings/attendance-settings.service';
-import { EmployeeShiftsService } from 'src/modules/time/employee-shifts/employee-shifts.service';
+import {
+  EmployeeShiftsService,
+  shiftKey,
+} from 'src/modules/time/employee-shifts/employee-shifts.service';
+import { workDayOf, zonedTimeOn } from 'src/modules/time/lib/attendance-days';
+import { workedBetween } from 'src/modules/time/lib/worked-between';
 import { PayslipService } from 'src/modules/payroll/payslip/payslip.service';
 import { leaveRequests } from 'src/modules/leave/schema/leave-requests.schema';
 import { leaveTypes } from 'src/modules/leave/schema/leave-types.schema';
 import { EmployeeProfileDto } from './dto/update-employee-details.dto';
 import { OnboardingService } from 'src/modules/lifecycle/onboarding/onboarding.service';
-import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
+import { formatInTimeZone } from 'date-fns-tz';
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
 import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
@@ -117,14 +111,6 @@ type MonthlySummary = {
     status: AttStatus;
   }>;
 };
-
-type ShiftForDay = {
-  startTime: string; // "HH:mm"
-  endTime?: string | null; // "HH:mm"
-  lateToleranceMinutes?: number | null;
-};
-
-type ShiftMap = Record<string, ShiftForDay | undefined>; // yyyy-MM-dd -> shift
 
 @Injectable()
 export class EmployeesService {
@@ -1810,11 +1796,7 @@ export class EmployeesService {
       new Date(y, m, 0).getDate(),
     ).padStart(2, '0')}`;
 
-    const monthStartUtc = fromZonedTime(`${firstDay}T00:00:00.000`, tz);
-    const monthEndUtc = fromZonedTime(`${lastDay}T23:59:59.999`, tz);
-
     const todayStr = formatInTimeZone(new Date(), tz, 'yyyy-MM-dd');
-    const capEndUtc = fromZonedTime(`${todayStr}T23:59:59.999`, tz);
 
     // --- settings once ---
     const s =
@@ -1823,32 +1805,21 @@ export class EmployeesService {
     const defaultStartTime = (s['default_start_time'] as string) ?? '09:00';
     const defaultTolerance = Number(s['late_tolerance_minutes'] ?? 10);
 
-    // --- prefetch shifts ---
-    const shiftMap: ShiftMap = {};
-
-    if (useShifts) {
-      const monthlyShifts =
-        await this.employeeShiftsService.getEmployeeShiftsForRange(
-          employeeId,
+    const shiftsByDay = useShifts
+      ? await this.employeeShiftsService.getActiveShiftsForRange(
           companyId,
-          monthStartUtc,
-          monthEndUtc,
-        );
-
-      monthlyShifts.forEach((s) => {
-        shiftMap[s.date] = {
-          startTime: s.startTime,
-          endTime: s.endTime ?? null,
-          lateToleranceMinutes: s.lateToleranceMinutes ?? null,
-        };
-      });
-    }
+          [employeeId],
+          firstDay,
+          lastDay,
+        )
+      : new Map();
 
     // --- attendance read ---
     const rows = await this.db
       .select({
         clockIn: attendanceRecords.clockIn,
         clockOut: attendanceRecords.clockOut,
+        workDate: attendanceRecords.workDate,
         workDurationMinutes: attendanceRecords.workDurationMinutes,
         overtimeMinutes: attendanceRecords.overtimeMinutes,
         isHalfDay: attendanceRecords.isHalfDay,
@@ -1858,12 +1829,11 @@ export class EmployeesService {
         and(
           eq(attendanceRecords.employeeId, employeeId),
           eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, monthStartUtc),
-          lte(attendanceRecords.clockIn, capEndUtc),
+          workedBetween(firstDay, lastDay, tz),
         ),
       );
 
-    // group by Lagos day
+    // group by the day each one counts on
     const byDate = new Map<
       string,
       {
@@ -1876,7 +1846,7 @@ export class EmployeesService {
     >();
 
     for (const r of rows) {
-      const dayKey = formatInTimeZone(r.clockIn, tz, 'yyyy-MM-dd');
+      const dayKey = workDayOf(r, tz);
       const prev = byDate.get(dayKey);
       if (!prev || r.clockIn < prev.clockIn) {
         byDate.set(dayKey, {
@@ -1912,11 +1882,11 @@ export class EmployeesService {
       }
 
       // compute late/present
-      const shift = useShifts ? shiftMap[dateKey] : undefined;
+      const shift = shiftsByDay.get(shiftKey(employeeId, dateKey));
       const startTime = shift?.startTime ?? defaultStartTime;
       const tol = (shift?.lateToleranceMinutes ?? defaultTolerance) * 60_000;
 
-      const shiftStartUtc = fromZonedTime(`${dateKey}T${startTime}:00`, tz);
+      const shiftStartUtc = zonedTimeOn(dateKey, startTime, tz);
       const isLate = rec.clockIn.getTime() > shiftStartUtc.getTime() + tol;
 
       return {

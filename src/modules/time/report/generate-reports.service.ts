@@ -124,7 +124,7 @@ export class GenerateReportsService {
     // 2. Prepare data for export
     const exportData = lateData.map((item) => ({
       employeeId: item.employeeId,
-      date: item.clockIn.toISOString().split('T')[0],
+      date: item.workDate ?? item.clockIn.toISOString().split('T')[0],
     }));
 
     const filename = `late_arrivals_${companyId}_${yearMonth.replace('-', '')}`;
@@ -160,7 +160,7 @@ export class GenerateReportsService {
     // 2. Prepare data for export
     const exportData = overtimeData.map((item) => ({
       employeeId: item.employeeId,
-      date: item.clockIn.toISOString().split('T')[0],
+      date: item.workDate ?? item.clockIn.toISOString().split('T')[0],
       overtimeMinutes: item.overtimeMinutes,
     }));
 

@@ -198,17 +198,15 @@ export class PaySchedulesService {
     countryCode: string,
   ): Promise<Date> {
     let adjusted = new Date(date);
-
-    // Weekend -> go backwards
-    while (isSaturday(adjusted) || isSunday(adjusted)) {
+    // Back a day at a time until it's neither: a holiday on a Monday lands on
+    // the Sunday, which is a weekend again.
+    while (
+      isSaturday(adjusted) ||
+      isSunday(adjusted) ||
+      (await this.isPublicHoliday(adjusted, countryCode))
+    ) {
       adjusted = addDays(adjusted, -1);
     }
-
-    // Holiday -> go backwards
-    while (await this.isPublicHoliday(adjusted, countryCode)) {
-      adjusted = addDays(adjusted, -1);
-    }
-
     return adjusted;
   }
 
@@ -286,7 +284,10 @@ export class PaySchedulesService {
     return addDays(startDate, (hasFuture ? period + 1 : period) * step);
   }
 
-  /** Adds pay dates to any schedule close to running out. Run daily. */
+  /**
+   * Adds pay dates to any schedule close to running out, and moves any stored
+   * for a weekend. Run daily.
+   */
   async extendRunningOutSchedules(now = new Date()) {
     const rows = await this.db
       .select({
@@ -309,29 +310,45 @@ export class PaySchedulesService {
       const minimum = MIN_FUTURE_DATES[row.payFrequency];
       if (!minimum) continue;
 
-      const stored = (Array.isArray(row.paySchedule) ? row.paySchedule : [])
+      let stored = (Array.isArray(row.paySchedule) ? row.paySchedule : [])
         .map((value) => new Date(value as string))
         .filter((date) => !Number.isNaN(date.getTime()))
         .sort((a, b) => a.getTime() - b.getTime());
-      if (stored.filter((date) => date > now).length >= minimum) continue;
+      const onWeekend = stored.some(
+        (date) => date > now && (isSaturday(date) || isSunday(date)),
+      );
+      const enough = stored.filter((date) => date > now).length >= minimum;
+      if (enough && !onWeekend) continue;
 
       const lastStored = stored.at(-1) ?? null;
       try {
-        const generated = await this.generatePaySchedule(
-          this.nextPeriodStart(
-            row.payFrequency,
-            new Date(row.startDate),
-            lastStored,
-            now,
-          ),
-          row.payFrequency,
-          6,
-          toCountryCode(row.country),
-        );
+        if (onWeekend) {
+          const country = toCountryCode(row.country);
+          stored = await Promise.all(
+            stored.map((date) =>
+              date > now
+                ? this.adjustForWeekendAndHoliday(date, country)
+                : date,
+            ),
+          );
+        }
+        const generated = enough
+          ? []
+          : await this.generatePaySchedule(
+              this.nextPeriodStart(
+                row.payFrequency,
+                new Date(row.startDate),
+                lastStored,
+                now,
+              ),
+              row.payFrequency,
+              6,
+              toCountryCode(row.country),
+            );
         const added = generated.filter(
           (date) => !lastStored || date > lastStored,
         );
-        if (added.length === 0) continue;
+        if (added.length === 0 && !onWeekend) continue;
 
         await this.db
           .update(paySchedules)

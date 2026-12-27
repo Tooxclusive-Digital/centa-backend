@@ -1,4 +1,5 @@
 import {
+  boolean,
   date,
   decimal,
   pgTable,
@@ -31,6 +32,8 @@ export const payrollBonuses = pgTable(
     effectiveDate: date('effective_date').notNull(),
 
     status: text('status').default('active'),
+    /** Paid by the next run if its own month's has gone. */
+    carryOver: boolean('carry_over').notNull().default(true),
     createdAt: timestamp('created_at').defaultNow(),
   },
   (t) => [

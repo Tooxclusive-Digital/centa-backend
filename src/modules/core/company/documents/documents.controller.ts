@@ -60,14 +60,14 @@ export class DocumentsController extends BaseController {
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['company_tax.read'])
   findAllFolders(@CurrentUser() user: User) {
-    return this.documentFolderService.findAll(user.companyId);
+    return this.documentFolderService.findAll(user);
   }
 
   @Get('folders/:id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['company_tax.read'])
   findOneFolder(@Param('id') id: string, @CurrentUser() user: User) {
-    return this.documentFolderService.findOne(id, user.companyId);
+    return this.documentFolderService.findOne(id, user);
   }
 
   @Patch('folders/:id')

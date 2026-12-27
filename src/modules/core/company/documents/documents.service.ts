@@ -10,10 +10,9 @@ import { eq } from 'drizzle-orm';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { AuditService } from 'src/modules/audit/audit.service';
-import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { S3StorageService } from 'src/common/aws/s3-storage.service';
-import { companyFileFolders } from './schema/company-file-folders.schema';
+import { DocumentsFolderService } from './documents-folder.service';
 import { companyFiles } from './schema/company-files.schema';
 
 @Injectable()
@@ -22,12 +21,13 @@ export class DocumentsService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly audit: AuditService,
     private readonly s3Service: S3StorageService,
+    private readonly folders: DocumentsFolderService,
   ) {}
 
   async uploadDocument(dto: CreateDocumentDto, user: User) {
     const { file, folderId, type, category } = dto;
     const { id: userId, companyId } = user;
-    await assertOwn(this.db, companyFileFolders, folderId, companyId, 'Folder');
+    await this.folders.folderFor(folderId, user);
 
     const [meta, base64Data] = file.base64.split(',');
     const mimeMatch = meta.match(/data:(.*);base64/);
@@ -95,6 +95,7 @@ export class DocumentsService {
     if (file.companyId !== companyId) {
       throw new ForbiddenException('Access denied');
     }
+    if (file.folderId) await this.folders.folderFor(file.folderId, user);
 
     // Step 1: Delete from S3
     await this.s3Service.deleteFileFromS3(file.url);

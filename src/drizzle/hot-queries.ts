@@ -57,29 +57,21 @@ export class HotQueries {
     return rows;
   }
 
-  async bonusesByRange(
+  async bonusesToPay(
     empId: string,
     startISO: string,
     endISOExclusive: string,
+    payrollDate: string,
   ) {
     const cached = this.runCache?.bonusesByEmp?.get(empId);
     if (cached) return cached;
 
-    const query: QueryConfig = {
-      name: 'bonuses_by_range_v2',
-      text: `
-        select *
-        from payroll_bonuses
-        where employee_id = $1
-          and status = 'active'
-          and effective_date >= $2
-          and effective_date <  $3
-      `,
-      values: [empId, startISO, endISOExclusive],
-    };
-
-    const { rows } = await this.pool.query(query);
-    return rows;
+    return this.bonusesToPayForMany(
+      [empId],
+      startISO,
+      endISOExclusive,
+      payrollDate,
+    );
   }
 
   async payGroupById(payGroupId: string) {
@@ -204,11 +196,17 @@ export class HotQueries {
     return out;
   }
 
-  // ✅ UPDATED: add status='active' + use endISOExclusive naming + new prepared name
-  async bonusesByRangeForMany(
+  /**
+   * The bonuses a run on this date pays: active, dated before the end of its
+   * month, and not in another run. One added after its own month was run is
+   * paid in the next run. Those from before that rule (carry_over is false)
+   * are only ever paid in their own month.
+   */
+  async bonusesToPayForMany(
     empIds: string[],
     startISO: string,
     endISOExclusive: string,
+    payrollDate: string,
   ): Promise<Row[]> {
     if (empIds.length === 0) return [];
     const chunks = chunk(empIds, 10_000);
@@ -216,16 +214,28 @@ export class HotQueries {
 
     for (const part of chunks) {
       const q: QueryConfig = {
-        name: 'bonuses_by_range_many_v2',
+        name: 'bonuses_to_pay_many_v1',
         text: `
-          select *
-          from payroll_bonuses
-          where employee_id = any($1::uuid[])
-            and status = 'active'
-            and effective_date >= $2
-            and effective_date <  $3
+          select b.*
+          from payroll_bonuses b
+          where b.employee_id = any($1::uuid[])
+            and b.status = 'active'
+            and b.effective_date < $3
+            and (b.carry_over or b.effective_date >= $2)
+            and not exists (
+              select 1
+              from payroll p
+              where p.employee_id = b.employee_id
+                and (
+                  (p.payroll_date <> $4::date
+                    and p.bonus_items @> jsonb_build_array(
+                      jsonb_build_object('id', b.id)))
+                  or (p.payroll_date = $4::date and p.payment_status = 'paid')
+                )
+            )
+          order by b.effective_date, b.id
         `,
-        values: [part, startISO, endISOExclusive],
+        values: [part, startISO, endISOExclusive, payrollDate],
       };
 
       const { rows } = await this.pool.query(q);

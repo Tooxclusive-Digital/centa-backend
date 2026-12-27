@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AssessmentsService } from './assessments.service';
 import { AssessmentsController } from './assessments.controller';
 import { ClockInOutService } from 'src/modules/time/clock-in-out/clock-in-out.service';
+import { WorkingHoursService } from 'src/modules/time/clock-in-out/working-hours.service';
 import { AssessmentResponsesController } from './responses/assessment-responses.controller';
 import { AssessmentConclusionsController } from './conclusions/assessment-conclusions.controller';
 import { AssessmentResponsesService } from './responses/responses.service';
@@ -22,6 +23,7 @@ import { CompanySettingsModule } from 'src/company-settings/company-settings.mod
   providers: [
     AssessmentsService,
     ClockInOutService,
+    WorkingHoursService,
     AssessmentResponsesService,
     AssessmentConclusionsService,
     SelfAssessmentsService,

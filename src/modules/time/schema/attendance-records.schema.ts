@@ -1,6 +1,7 @@
 import {
   pgTable,
   uuid,
+  date,
   timestamp,
   integer,
   boolean,
@@ -24,6 +25,12 @@ export const attendanceRecords = pgTable(
 
     clockIn: timestamp('clock_in').notNull(),
     clockOut: timestamp('clock_out'), // null until employee clocks out
+
+    /**
+     * The day this counts on, when it isn't the day of the clock-in: someone
+     * who starts last night's shift late, after midnight.
+     */
+    workDate: date('work_date'),
 
     workDurationMinutes: integer('work_duration_minutes'), // calculated on clock-out
     overtimeMinutes: integer('overtime_minutes').default(0), // if any overtime detected

@@ -747,6 +747,8 @@ describe('Integrations', () => {
         result: 'synced',
         provider: 'google_calendar',
       });
+      // Google invites the candidate, so CentaHR doesn't email them as well.
+      expect(result.candidateTold).toBe('calendar');
       expect(result.meetingLink).toMatch(/^https:\/\/meet\.google\.com\//);
       const entry = created[created.length - 1];
       expect(entry.title).toBe('Onsite interview: Ada Obi (Driver)');

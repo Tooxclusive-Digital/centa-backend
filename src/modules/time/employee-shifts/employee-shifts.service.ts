@@ -23,7 +23,6 @@ import { UpdateEmployeeShiftDto } from './dto/update-employee-shift.dto';
 import { SetWorkingDaysDto } from './dto/set-working-days.dto';
 import { datesInRange, planWorkingDays } from './working-days';
 import { CacheService } from 'src/common/cache/cache.service';
-import { eachDayOfInterval, format } from 'date-fns';
 import { anyOf } from 'src/common/sql-any-of';
 import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
@@ -785,52 +784,6 @@ export class EmployeeShiftsService {
       if (!byKey.has(key)) byKey.set(key, row.shift ?? null);
     }
     return byKey;
-  }
-
-  async getEmployeeShiftsForRange(
-    employeeId: string,
-    companyId: string,
-    start: Date,
-    end: Date,
-  ) {
-    // 1) find the current assignment (one row)
-    const [assignment] = await this.db
-      .select({ shiftId: employeeShifts.shiftId })
-      .from(employeeShifts)
-      .where(
-        and(
-          eq(employeeShifts.employeeId, employeeId),
-          eq(employeeShifts.companyId, companyId),
-        ),
-      )
-      .limit(1);
-
-    if (!assignment?.shiftId) {
-      // no shift assigned -> let caller fall back to defaults
-      return [];
-    }
-
-    // 2) get shift definition
-    const [def] = await this.db
-      .select({
-        startTime: shifts.startTime,
-        endTime: shifts.endTime,
-        lateToleranceMinutes: shifts.lateToleranceMinutes,
-      })
-      .from(shifts)
-      .where(eq(shifts.id, assignment.shiftId))
-      .limit(1);
-
-    if (!def) return [];
-
-    // 3) expand same shift for every day
-    const days = eachDayOfInterval({ start, end });
-    return days.map((d) => ({
-      date: format(d, 'yyyy-MM-dd'),
-      startTime: def.startTime,
-      endTime: def.endTime ?? null,
-      lateToleranceMinutes: def.lateToleranceMinutes ?? null,
-    }));
   }
 
   async listByShift(companyId: string, shiftId: string) {

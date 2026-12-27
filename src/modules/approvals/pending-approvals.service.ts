@@ -202,7 +202,7 @@ export class PendingApprovalsService {
     const current = this.lowestStepPerWorkflow(steps);
     if (!current.length) return [];
     const totals = await this.stepTotals(current.map((s) => s.workflowId));
-    const lastApproved = new Map(
+    const waitingFrom = new Map(
       (
         await this.db
           .select({
@@ -216,7 +216,8 @@ export class PendingApprovalsService {
                 expenseApprovals.expenseId,
                 current.map((s) => s.id),
               ),
-              eq(expenseApprovals.action, 'approved'),
+              // "pending" marks when its steps were set.
+              inArray(expenseApprovals.action, ['approved', 'pending']),
             ),
           )
           .groupBy(expenseApprovals.expenseId)
@@ -236,7 +237,7 @@ export class PendingApprovalsService {
           startDate: row.date,
           amount: Number(row.amount),
           receiptUrl: row.receiptUrl,
-          since: lastApproved.get(row.id) ?? row.raisedAt,
+          since: waitingFrom.get(row.id) ?? row.raisedAt,
           step: {
             approver: row.role,
             approverUserId: await this.routing.personFor(

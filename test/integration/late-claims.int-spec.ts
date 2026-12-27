@@ -180,8 +180,8 @@ describe('claims and the pay run they are paid in', () => {
   it('never adds a claim to a run that’s been paid; the next one pays it', async () => {
     await send('after december', '32000', '2026-12-20T09:00:00Z');
     await approve('after december');
-    await run('2026-12-31');
-    expect((await payOn('2026-12-31')).claims).not.toContain('after december');
+    await expect(run('2026-12-31')).rejects.toThrow('already been paid');
+    expect((await payOn('2026-12-31')).claims).toEqual(['late']);
 
     await run('2027-01-31');
     expect((await payOn('2027-01-31')).claims).toEqual([

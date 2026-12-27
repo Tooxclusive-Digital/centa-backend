@@ -29,7 +29,7 @@ import { payroll, payrollApprovals } from '../schema/payroll-run.schema';
 import { PayrollSettingsService } from '../settings/payroll-settings.service';
 import { CompensationService } from 'src/modules/core/employees/compensation/compensation.service';
 import type { User } from 'src/common/types/user.type';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { TaxService } from '../tax/tax.service';
 import { Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -752,7 +752,7 @@ export class RunService {
     const chain = payrollSettings.approver_chain || '[]';
 
     // existing run for this company/date?
-    const [existingRun] = await this.db
+    const existingRows = await this.db
       .select()
       .from(payroll)
       .where(
@@ -763,6 +763,14 @@ export class RunService {
       )
       .execute();
 
+    // What's been paid stays as it was: its payslips, claims and tax are done.
+    if (existingRows.some((row) => row.paymentStatus === 'paid')) {
+      throw new BadRequestException(
+        `Payroll for ${format(parseISO(payrollDate.slice(0, 10)), 'd MMMM yyyy')} has already been paid, so it can’t be worked out again. Choose another pay date.`,
+      );
+    }
+
+    const existingRun = existingRows.at(0);
     const payrollRunId = existingRun?.payrollRunId ?? uuidv4();
 
     if (existingRun) {
@@ -1608,6 +1616,10 @@ export class RunService {
     payrollRunId: string,
     paymentStatus: string,
   ) {
+    // Checked before anything is marked paid: afterwards the run would be paid
+    // with no tax records or payslips, and no way to try again.
+    await this.taxService.checkTaxDetails(user.companyId, payrollRunId);
+
     const result = await this.db
       .update(payroll)
       .set({
@@ -1618,6 +1630,8 @@ export class RunService {
         and(
           eq(payroll.companyId, user.companyId),
           eq(payroll.payrollRunId, payrollRunId),
+          // Only once: a second click would take salary advances off again.
+          sql`coalesce(${payroll.paymentStatus}, '') <> 'paid'`,
         ),
       )
       .returning({
@@ -1627,6 +1641,26 @@ export class RunService {
         expenses: payroll.reimbursements,
       })
       .execute();
+
+    if (!result.length) {
+      const [run] = await this.db
+        .select({ id: payroll.id })
+        .from(payroll)
+        .where(
+          and(
+            eq(payroll.companyId, user.companyId),
+            eq(payroll.payrollRunId, payrollRunId),
+          ),
+        )
+        .limit(1)
+        .execute();
+      if (!run) {
+        throw new NotFoundException(`No payroll found for run ${payrollRunId}`);
+      }
+      throw new BadRequestException(
+        'This pay run has already been marked as paid.',
+      );
+    }
 
     // remove salary advance
     for (const entry of result) {
@@ -1671,7 +1705,12 @@ export class RunService {
     const getPayslips = await this.db
       .select()
       .from(paySlips)
-      .where(eq(paySlips.payrollMonth, result[0].payrollMonth))
+      .where(
+        and(
+          eq(paySlips.companyId, user.companyId),
+          eq(paySlips.payrollMonth, result[0].payrollMonth),
+        ),
+      )
       .execute();
 
     for (const payslip of getPayslips) {

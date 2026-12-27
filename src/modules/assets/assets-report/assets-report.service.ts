@@ -16,6 +16,7 @@ import { AwsService } from 'src/common/aws/aws.service';
 import { assets } from '../schema/assets.schema';
 import { employees } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Injectable()
 export class AssetsReportService {
@@ -24,6 +25,7 @@ export class AssetsReportService {
     private readonly auditService: AuditService,
     private readonly awsService: AwsService,
     private readonly cache: CacheService, // 👈 cache
+    private readonly scope: TeamScopeService,
   ) {}
 
   private tags(companyId: string) {
@@ -34,6 +36,12 @@ export class AssetsReportService {
   }
 
   async create(dto: CreateAssetsReportDto, user: User) {
+    await this.scope.assertForSelf(
+      user,
+      'assets',
+      dto.employeeId,
+      'You can only report a problem for yourself.',
+    );
     await assertOwn(this.db, assets, dto.assetId, user.companyId, 'Asset');
     await assertOwn(
       this.db,

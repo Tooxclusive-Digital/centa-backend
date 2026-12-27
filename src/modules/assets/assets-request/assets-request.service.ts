@@ -28,6 +28,7 @@ import { CacheService } from 'src/common/cache/cache.service';
 import { PushNotificationService } from 'src/modules/notification/services/push-notification.service';
 import { AssetNotificationService } from 'src/modules/notification/services/asset-notification.service';
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 import { normalizeSteps, stepLabel } from 'src/common/approvals/approval-steps';
 
 @Injectable()
@@ -42,6 +43,7 @@ export class AssetsRequestService {
     private readonly push: PushNotificationService,
     private readonly assetNotificationService: AssetNotificationService,
     private readonly routing: ApprovalRoutingService,
+    private readonly scope: TeamScopeService,
   ) {}
 
   /** When the current step started waiting: the last approval, else when it was raised. */
@@ -199,6 +201,12 @@ export class AssetsRequestService {
   }
 
   async create(dto: CreateAssetsRequestDto, user: User) {
+    await this.scope.assertForSelf(
+      user,
+      'assets',
+      dto.employeeId,
+      'You can only request assets for yourself.',
+    );
     await assertOwn(
       this.db,
       employees,
@@ -361,7 +369,30 @@ export class AssetsRequestService {
     updateAssetsRequestDto: UpdateAssetsRequestDto,
     user: User,
   ) {
-    await this.findOne(id, user.companyId);
+    const request = await this.findOne(id, user.companyId);
+    // Your own request, until it's decided, and never whose it is.
+    if (!this.scope.seesEveryone(user, 'assets')) {
+      await this.scope.assertForSelf(
+        user,
+        'assets',
+        request.employeeId,
+        'You can only change your own requests.',
+      );
+      if (request.status !== 'requested') {
+        throw new BadRequestException(
+          'This request has been decided, so it can’t be changed.',
+        );
+      }
+      const { requestDate, assetType, purpose, urgency, notes } =
+        updateAssetsRequestDto;
+      updateAssetsRequestDto = {
+        requestDate,
+        assetType,
+        purpose,
+        urgency,
+        notes,
+      };
+    }
     await assertOwn(
       this.db,
       employees,

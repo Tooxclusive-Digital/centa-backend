@@ -124,6 +124,21 @@ export class TeamScopeService {
     return rows.some((row) => row.id === employeeId && row.userId === user.id);
   }
 
+  /**
+   * People ask for things for themselves. Whoever sees everyone in the area
+   * can also do it for somebody else.
+   */
+  async assertForSelf(
+    user: User,
+    area: ScopeArea,
+    employeeId: string,
+    message: string,
+  ): Promise<void> {
+    if (this.seesEveryone(user, area)) return;
+    if (await this.isOwnRecord(user, employeeId)) return;
+    throw new ForbiddenException(message);
+  }
+
   /** Everyone below an employee, at any depth, not including them. */
   async below(companyId: string, employeeId: string): Promise<Set<string>> {
     const rows = await this.lines(companyId);
@@ -177,13 +192,14 @@ export class TeamScopeService {
   }
 
   /**
-   * Stops a read about someone outside the user's company or reporting line.
+   * Stops a read, or a request, about someone outside the user's company or reporting line.
    * Also the company check for routes that look records up by ID alone.
    */
   async assertCanSee(
     user: User,
     area: ScopeArea,
     employeeId: string | null | undefined,
+    message = 'You can only see yourself and people who report to you.',
   ): Promise<void> {
     const rows = await this.lines(user.companyId);
     if (employeeId && rows.some((row) => row.id === employeeId)) {
@@ -196,9 +212,7 @@ export class TeamScopeService {
         return;
       }
     }
-    throw new ForbiddenException(
-      'You can only see yourself and people who report to you.',
-    );
+    throw new ForbiddenException(message);
   }
 
   /** Whether the employee is somewhere under this user in the reporting line. */

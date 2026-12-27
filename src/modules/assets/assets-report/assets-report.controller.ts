@@ -14,10 +14,14 @@ import type { User } from 'src/common/types/user.type';
 import { BaseController } from 'src/common/interceptor/base.controller';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorator/current-user.decorator';
+import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 @Controller('asset-reports')
 export class AssetsReportController extends BaseController {
-  constructor(private readonly assetsReportService: AssetsReportService) {
+  constructor(
+    private readonly assetsReportService: AssetsReportService,
+    private readonly scope: TeamScopeService,
+  ) {
     super();
   }
 
@@ -34,20 +38,23 @@ export class AssetsReportController extends BaseController {
   @Get()
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['assets.read'])
-  findAll(@CurrentUser() user: User) {
-    return this.assetsReportService.findAll(user.companyId);
+  async findAll(@CurrentUser() user: User) {
+    const rows = await this.assetsReportService.findAll(user.companyId);
+    return this.scope.filter(user, 'assets', rows, (row) => row.employeeId);
   }
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['assets.read'])
-  findOne(@Param('id') id: string, @CurrentUser() user: User) {
-    return this.assetsReportService.findOne(id, user.companyId);
+  async findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    const report = await this.assetsReportService.findOne(id, user.companyId);
+    await this.scope.assertCanSee(user, 'assets', report.employeeId);
+    return report;
   }
 
   @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['assets.read'])
+  @SetMetadata('permissions', ['assets.manage'])
   update(
     @Param('id') id: string,
     @CurrentUser() user: User,

@@ -52,9 +52,33 @@ export class ExpensesService {
     private readonly scope: TeamScopeService,
   ) {}
 
-  /** Can file and change anyone's claims; otherwise only their own. */
-  private managesClaims(user: User) {
-    return Boolean(user.permissions?.includes('expenses.manage'));
+  /** HR and payroll run claims, so they can file and change anyone's. */
+  private runsClaims(user: User) {
+    return (
+      this.scope.seesEveryone(user, 'expenses') &&
+      Boolean(user.permissions?.includes('expenses.manage'))
+    );
+  }
+
+  /** Everyone else: their own and their team's, until it's decided. */
+  private async assertCanChange(
+    user: User,
+    expense: { employeeId: string; status: string },
+    change: 'changed' | 'deleted',
+  ) {
+    if (this.runsClaims(user)) return;
+    if (!(await this.scope.isOwnOrTeam(user, expense.employeeId))) {
+      throw new ForbiddenException(
+        'You can only change reimbursements for yourself and people who report to you.',
+      );
+    }
+    // "requested" until every step approves; "pending" then means
+    // approved and waiting to be paid.
+    if (expense.status !== 'requested') {
+      throw new BadRequestException(
+        `This reimbursement has been decided, so it can’t be ${change}.`,
+      );
+    }
   }
 
   /** The employee behind this login, for a claim they file for themselves. */
@@ -278,15 +302,15 @@ export class ExpensesService {
   // ---------- writes (bump cache version) ----------
 
   async create(dto: CreateExpenseDto, user: User) {
-    // Without expenses.manage, a claim is always your own.
-    if (!this.managesClaims(user)) {
-      const own = await this.ownEmployeeId(user);
-      if (dto.employeeId && dto.employeeId !== own) {
+    // Yourself, the people who report to you, or anyone for HR and payroll.
+    if (!this.runsClaims(user)) {
+      const employeeId = dto.employeeId || (await this.ownEmployeeId(user));
+      if (!(await this.scope.isOwnOrTeam(user, employeeId))) {
         throw new ForbiddenException(
-          'You can only claim reimbursements for yourself.',
+          'You can only claim reimbursements for yourself and people who report to you.',
         );
       }
-      dto = { ...dto, employeeId: own };
+      dto = { ...dto, employeeId };
     }
     await assertOwn(
       this.db,
@@ -460,21 +484,9 @@ export class ExpensesService {
     if (expense.companyId !== user.companyId) {
       throw new NotFoundException(`Reimbursement with ID ${id} not found`);
     }
-    // Without expenses.manage: only your own claim, only before it's
-    // decided, and only its details, never who it's for or its status.
-    if (!this.managesClaims(user)) {
-      if (expense.employeeId !== (await this.ownEmployeeId(user))) {
-        throw new ForbiddenException(
-          'You can only change your own reimbursements.',
-        );
-      }
-      // "requested" until every step approves; "pending" then means
-      // approved and waiting to be paid.
-      if (expense.status !== 'requested') {
-        throw new BadRequestException(
-          'This reimbursement has been decided, so it can’t be changed.',
-        );
-      }
+    await this.assertCanChange(user, expense, 'changed');
+    // Only its details, never who it's for or its status.
+    if (!this.runsClaims(user)) {
       const { date, category, purpose, amount, receiptUrl, paymentMethod } =
         dto;
       dto = { date, category, purpose, amount, receiptUrl, paymentMethod };
@@ -857,6 +869,7 @@ export class ExpensesService {
     if (exp.companyId !== user.companyId) {
       throw new NotFoundException(`Reimbursement with ID ${id} not found`);
     }
+    await this.assertCanChange(user, exp, 'deleted');
 
     const [updated] = await this.db
       .update(expenses)
@@ -958,7 +971,19 @@ export class ExpensesService {
     return expense;
   }
 
-  async generateReimbursementReport(
+  /** The report's rows about people this user may see. */
+  async reimbursementReportFor(
+    user: User,
+    filters?: Parameters<ExpensesService['generateReimbursementReport']>[1],
+  ) {
+    const rows = await this.generateReimbursementReport(
+      user.companyId,
+      filters,
+    );
+    return this.scope.filter(user, 'expenses', rows, (row) => row.employeeId);
+  }
+
+  private async generateReimbursementReport(
     companyId: string,
     filters?: {
       fromDate?: string;
@@ -1062,7 +1087,7 @@ export class ExpensesService {
   }
 
   async generateReimbursementReportToS3(
-    companyId: string,
+    user: User,
     format: 'excel' | 'csv' = 'csv',
     filters?: {
       fromDate?: string;
@@ -1077,7 +1102,8 @@ export class ExpensesService {
         | 'all';
     },
   ) {
-    const allData = await this.generateReimbursementReport(companyId, filters);
+    const { companyId } = user;
+    const allData = await this.reimbursementReportFor(user, filters);
 
     const rows = allData.map((r) => ({
       ExpenseID: r.id,

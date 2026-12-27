@@ -32,7 +32,7 @@ export class ExpensesController extends BaseController {
 
   @Post()
   @UseGuards(JwtAuthGuard)
-  // Your own claim (expenses.create), or anyone's (expenses.manage).
+  // Whose claim it can be is decided by the reporting line, in the service.
   @SetMetadata('anyPermissions', ['expenses.manage', 'expenses.create'])
   create(
     @Body() createExpenseDto: CreateExpenseDto,
@@ -76,7 +76,7 @@ export class ExpensesController extends BaseController {
 
   @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  // Your own claim before it's decided (expenses.create), or anyone's (expenses.manage).
+  // Whose claim it can be is decided by the reporting line, in the service.
   @SetMetadata('anyPermissions', ['expenses.manage', 'expenses.create'])
   update(
     @Param('id') id: string,
@@ -124,10 +124,7 @@ export class ExpensesController extends BaseController {
     @CurrentUser() user: User,
     @Query() filters: any,
   ) {
-    return this.expensesService.generateReimbursementReport(
-      user.companyId,
-      filters,
-    );
+    return this.expensesService.reimbursementReportFor(user, filters);
   }
 
   @Get('reimbursement-report/export')
@@ -139,7 +136,7 @@ export class ExpensesController extends BaseController {
     @Query('format') format: 'csv' | 'excel' = 'csv',
   ) {
     const url = await this.expensesService.generateReimbursementReportToS3(
-      user.companyId,
+      user,
       format,
       filters,
     );

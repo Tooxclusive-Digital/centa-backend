@@ -203,16 +203,23 @@ export class TeamScopeService {
   ): Promise<void> {
     const rows = await this.lines(user.companyId);
     if (employeeId && rows.some((row) => row.id === employeeId)) {
-      const visible = await this.visibleEmployeeIds(user, area);
-      if (!visible || visible.has(employeeId)) return;
-      // The default manager stands in for people with no manager.
-      if (
-        (await this.lineManagerUserId(user.companyId, employeeId)) === user.id
-      ) {
-        return;
-      }
+      if (this.seesEveryone(user, area)) return;
+      if (await this.isOwnOrTeam(user, employeeId)) return;
     }
     throw new ForbiddenException(message);
+  }
+
+  /** Whether it's the user's own record, or someone's below them. */
+  async isOwnOrTeam(user: User, employeeId: string): Promise<boolean> {
+    const rows = await this.lines(user.companyId);
+    const row = rows.find((line) => line.id === employeeId);
+    if (!row) return false;
+    if (row.userId === user.id) return true;
+    if (await this.isUnder(user, employeeId)) return true;
+    // The default manager stands in for people with no manager.
+    return (
+      (await this.lineManagerUserId(user.companyId, employeeId)) === user.id
+    );
   }
 
   /** Whether the employee is somewhere under this user in the reporting line. */

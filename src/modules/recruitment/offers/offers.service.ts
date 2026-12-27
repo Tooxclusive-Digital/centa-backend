@@ -19,10 +19,14 @@ import {
 } from 'src/drizzle/schema';
 import { eq, sql, and, asc } from 'drizzle-orm';
 import { offerLetterTemplates } from './offer-letter/schema/offer-letter-templates.schema';
+import { assertOwnOrShared } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { extractHandlebarsVariables } from 'src/utils/extractHandlebarsVariables';
 import { AuditService } from 'src/modules/audit/audit.service';
-import { assertOwnApplication } from '../applications/own-application';
+import {
+  assertOwnApplication,
+  assertStageOf,
+} from '../applications/own-application';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { UpdateOfferDto } from './dto/update-offer.dto';
@@ -64,6 +68,16 @@ export class OffersService {
     const { id: userId, companyId } = user;
     const { applicationId, templateId, pdfData } = dto;
     await assertOwnApplication(this.db, applicationId, companyId);
+    await assertOwnOrShared(
+      this.db,
+      offerLetterTemplates,
+      templateId,
+      companyId,
+      'Template',
+    );
+    if (dto.newStageId) {
+      await assertStageOf(this.db, applicationId, dto.newStageId);
+    }
 
     // 1. Fetch application (to confirm it exists)
     const [application] = await this.db
@@ -161,6 +175,13 @@ export class OffersService {
   ) {
     const { companyId } = user;
     await assertOwnApplication(this.db, applicationId, companyId);
+    await assertOwnOrShared(
+      this.db,
+      offerLetterTemplates,
+      templateId,
+      companyId,
+      'Template',
+    );
 
     const base = await this.cache.getOrSetVersioned(
       companyId,

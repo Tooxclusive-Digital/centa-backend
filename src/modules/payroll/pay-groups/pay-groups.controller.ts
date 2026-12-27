@@ -45,8 +45,11 @@ export class PayGroupsController extends BaseController {
   @Get(':groupId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['payroll.pay_groups.read'])
-  getEmployeeGroup(@Param('groupId') groupId: string) {
-    return this.payGroupsService.findOne(groupId);
+  getEmployeeGroup(
+    @Param('groupId') groupId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.payGroupsService.findOne(groupId, user.companyId);
   }
 
   @Patch(':groupId')

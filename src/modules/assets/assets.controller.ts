@@ -54,8 +54,8 @@ export class AssetsController extends BaseController {
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['assets.read'])
-  findOne(@Param('id') id: string) {
-    return this.assetsService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.assetsService.findOne(id, user.companyId);
   }
 
   @Get('employee/:id')

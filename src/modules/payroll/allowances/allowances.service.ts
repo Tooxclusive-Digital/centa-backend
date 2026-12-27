@@ -6,8 +6,9 @@ import {
 } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq } from 'drizzle-orm';
+import { and, eq, getTableColumns } from 'drizzle-orm';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { payGroupAllowances } from '../schema/pay-group-allowances.schema';
 import { payGroups } from 'src/modules/payroll/schema/pay-groups.schema';
@@ -28,32 +29,6 @@ export class AllowancesService {
     return n != null ? Math.round(n * 100) : 0;
   }
 
-  private async getCompanyIdByPayGroupId(payGroupId: string): Promise<string> {
-    const [pg] = await this.db
-      .select({ companyId: payGroups.companyId })
-      .from(payGroups)
-      .where(eq(payGroups.id, payGroupId))
-      .limit(1)
-      .execute();
-
-    if (!pg?.companyId) throw new NotFoundException('Pay group not found');
-    return pg.companyId;
-  }
-
-  private async getCompanyIdByAllowanceId(
-    allowanceId: string,
-  ): Promise<string> {
-    const [row] = await this.db
-      .select({ payGroupId: payGroupAllowances.payGroupId })
-      .from(payGroupAllowances)
-      .where(eq(payGroupAllowances.id, allowanceId))
-      .limit(1)
-      .execute();
-
-    if (!row?.payGroupId) throw new NotFoundException('Allowance not found');
-    return this.getCompanyIdByPayGroupId(row.payGroupId);
-  }
-
   // ------------------------
   // create
   // ------------------------
@@ -69,6 +44,14 @@ export class AllowancesService {
         'fixedAmount is required for fixed-type allowance',
       );
     }
+
+    await assertOwn(
+      this.db,
+      payGroups,
+      dto.payGroupId,
+      user.companyId,
+      'Pay group',
+    );
 
     const [inserted] = await this.db
       .insert(payGroupAllowances)
@@ -103,30 +86,29 @@ export class AllowancesService {
   // ------------------------
   // read
   // ------------------------
-  /** List all allowances for a pay-group (recommended); if payGroupId omitted, returns all (no cache). */
-  async findAll(payGroupId?: string) {
-    if (!payGroupId) {
-      // No clear company scope → return fresh result (avoid wrong version key)
-      return await this.db.select().from(payGroupAllowances).execute();
-    }
+  // An allowance belongs to a pay group, and the pay group to the company.
 
+  /** Every allowance on the company's pay groups. */
+  async findAll(companyId: string) {
     return await this.db
-      .select()
+      .select(getTableColumns(payGroupAllowances))
       .from(payGroupAllowances)
-      .where(eq(payGroupAllowances.payGroupId, payGroupId))
+      .innerJoin(payGroups, eq(payGroups.id, payGroupAllowances.payGroupId))
+      .where(eq(payGroups.companyId, companyId))
       .execute();
   }
 
-  /** Get a single allowance by its ID */
-  async findOne(id: string) {
+  /** One of the company's allowances. */
+  async findOne(id: string, companyId: string) {
     const [allowance] = await this.db
-      .select()
+      .select(getTableColumns(payGroupAllowances))
       .from(payGroupAllowances)
-      .where(eq(payGroupAllowances.id, id))
+      .innerJoin(payGroups, eq(payGroups.id, payGroupAllowances.payGroupId))
+      .where(
+        and(eq(payGroupAllowances.id, id), eq(payGroups.companyId, companyId)),
+      )
       .execute();
-    if (!allowance) {
-      throw new BadRequestException(`Allowance ${id} not found`);
-    }
+    if (!allowance) throw new NotFoundException('Allowance not found');
     return allowance;
   }
 
@@ -135,8 +117,14 @@ export class AllowancesService {
   // ------------------------
   /** Update an existing allowance */
   async update(id: string, dto: UpdateAllowanceDto, user: User) {
-    // Ensure exists (and resolve company via helper later)
-    await this.findOne(id);
+    await this.findOne(id, user.companyId);
+    await assertOwn(
+      this.db,
+      payGroups,
+      dto.payGroupId,
+      user.companyId,
+      'Pay group',
+    );
 
     if (dto.valueType === 'percentage' && dto.percentage == null) {
       throw new BadRequestException(
@@ -171,14 +159,6 @@ export class AllowancesService {
       changes: { ...dto },
     });
 
-    // find payGroupId to tag-invalidate list
-    await this.db
-      .select({ payGroupId: payGroupAllowances.payGroupId })
-      .from(payGroupAllowances)
-      .where(eq(payGroupAllowances.id, id))
-      .limit(1)
-      .execute();
-
     return { message: 'Allowance updated successfully' };
   }
 
@@ -187,16 +167,7 @@ export class AllowancesService {
   // ------------------------
   /** Remove an allowance */
   async remove(id: string, user: User) {
-    // ensure exists & get payGroupId for invalidation
-    const [existing] = await this.db
-      .select({ payGroupId: payGroupAllowances.payGroupId })
-      .from(payGroupAllowances)
-      .where(eq(payGroupAllowances.id, id))
-      .limit(1)
-      .execute();
-
-    if (!existing?.payGroupId)
-      throw new BadRequestException(`Allowance ${id} not found`);
+    await this.findOne(id, user.companyId);
 
     await this.db
       .delete(payGroupAllowances)

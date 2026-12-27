@@ -7,6 +7,7 @@ import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { and, eq, inArray } from 'drizzle-orm';
 import { shifts } from '../schema/shifts.schema';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
@@ -165,6 +166,14 @@ export class ShiftsService {
   }
 
   async create(dto: CreateShiftDto, user: User, ip: string) {
+    await assertOwn(
+      this.db,
+      companyLocations,
+      dto.locationId,
+      user.companyId,
+      'Office',
+    );
+
     const [shift] = await this.db
       .insert(shifts)
       .values({ companyId: user.companyId, ...dto })
@@ -259,6 +268,13 @@ export class ShiftsService {
   async update(id: string, dto: UpdateShiftDto, user: User, ip: string) {
     // Fetch the "before" state
     const before = await this.findOne(id, user.companyId);
+    await assertOwn(
+      this.db,
+      companyLocations,
+      dto.locationId,
+      user.companyId,
+      'Office',
+    );
 
     // Update the shift
     const [after] = await this.db

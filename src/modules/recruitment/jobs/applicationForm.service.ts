@@ -8,6 +8,7 @@ import { eq, asc } from 'drizzle-orm';
 import { CreateFieldDto } from './dto/create-field.dto';
 import { CreateQuestionDto } from './dto/create-question.dto';
 import type { User } from 'src/common/types/user.type';
+import { assertOwnJob } from '../applications/own-application';
 import { application_field_definitions } from './schema/application-field-definitions.schema';
 import { CacheService } from 'src/common/cache/cache.service';
 
@@ -73,6 +74,8 @@ export class ApplicationFormService {
       customQuestions?: CreateQuestionDto[];
     },
   ) {
+    await assertOwnJob(this.db, jobId, user.companyId);
+
     const existing = await this.db
       .select()
       .from(application_form_configs)

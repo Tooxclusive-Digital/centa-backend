@@ -13,6 +13,7 @@ import { CreateQuestionsDto } from './dto/create-questions.dto';
 import { performanceReviewQuestions } from '../schema/performance-review-questions.schema';
 import { UpdateQuestionsDto } from './dto/update-questions.dto';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { assertOwnOrShared } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { performanceCompetencies } from '../schema/performance-competencies.schema';
 import { questions } from './defaults';
@@ -38,6 +39,13 @@ export class PerformanceReviewQuestionService {
 
   async create(user: User, dto: CreateQuestionsDto) {
     const { companyId, id: userId } = user;
+    await assertOwnOrShared(
+      this.db,
+      performanceCompetencies,
+      dto.competencyId,
+      companyId,
+      'Competency',
+    );
     const options = this.optionsFor(dto.type, dto.options);
     const [created] = await this.db
       .insert(performanceReviewQuestions)

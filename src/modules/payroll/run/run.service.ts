@@ -109,6 +109,14 @@ export class RunService {
   }
 
   /** A year's PAYE under the Nigeria Tax Act 2025; see ./paye.ts. */
+  /** A pay run, only when it's this company's. */
+  private ownRun(runId: string, companyId: string) {
+    return and(
+      eq(payroll.payrollRunId, runId),
+      eq(payroll.companyId, companyId),
+    );
+  }
+
   private calculatePAYE(
     annualSalary: Decimal.Value,
     pensionDeduction: Decimal.Value,
@@ -1310,12 +1318,13 @@ export class RunService {
     return approvers.length;
   }
 
-  async sendForApproval(runId: string, actorId: string, remarks?: string) {
+  async sendForApproval(runId: string, user: User, remarks?: string) {
+    const actorId = user.id;
     // 1) make sure that run exists
     const existing = await this.db
       .select()
       .from(payroll)
-      .where(eq(payroll.payrollRunId, runId))
+      .where(this.ownRun(runId, user.companyId))
       .limit(1)
       .execute();
 
@@ -1409,7 +1418,7 @@ export class RunService {
         requestedBy: payroll.requestedBy,
       })
       .from(payroll)
-      .where(eq(payroll.payrollRunId, runId))
+      .where(this.ownRun(runId, user.companyId))
       .limit(1)
       .execute();
 
@@ -1590,7 +1599,7 @@ export class RunService {
     const [payrollRow] = await this.db
       .select()
       .from(payroll)
-      .where(eq(payroll.payrollRunId, runId))
+      .where(this.ownRun(runId, user.companyId))
       .limit(1)
       .execute();
 

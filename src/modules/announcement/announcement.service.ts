@@ -3,6 +3,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { CreateAnnouncementDto } from './dto/create-announcement.dto';
 import { UpdateAnnouncementDto } from './dto/update-announcement.dto';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
@@ -347,7 +348,37 @@ export class AnnouncementService {
     return created;
   }
 
+  /** Its category, and the department or office it's for. */
+  private async assertOwnAudience(
+    dto: { categoryId?: string; departmentId?: string; locationId?: string },
+    companyId: string,
+  ) {
+    await assertOwn(
+      this.db,
+      announcementCategories,
+      dto.categoryId,
+      companyId,
+      'Category',
+    );
+    await assertOwn(
+      this.db,
+      departments,
+      dto.departmentId,
+      companyId,
+      'Department',
+    );
+    await assertOwn(
+      this.db,
+      companyLocations,
+      dto.locationId,
+      companyId,
+      'Office',
+    );
+  }
+
   async create(dto: CreateAnnouncementDto, user: User) {
+    await this.assertOwnAudience(dto, user.companyId);
+
     const created = await this.db.transaction(async (tx) => {
       const [existingAnnouncement] = await tx
         .select()
@@ -790,6 +821,8 @@ export class AnnouncementService {
   }
 
   async update(id: string, dto: UpdateAnnouncementDto, user: User) {
+    await this.assertOwnAudience(dto, user.companyId);
+
     return this.db.transaction(async (tx) => {
       const [announcement] = await tx
         .select()

@@ -50,8 +50,8 @@ export class LocationsController extends BaseController {
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['locations.read'])
-  findOne(@Param('id') id: string) {
-    return this.locationsService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.locationsService.findOne(id, user.companyId);
   }
 
   @Patch(':id')
@@ -74,16 +74,16 @@ export class LocationsController extends BaseController {
     entity: 'location',
     getEntityId: (req) => req.params.id,
   })
-  remove(@Param('id') id: string) {
-    return this.locationsService.softDelete(id);
+  remove(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.locationsService.softDelete(id, user.companyId);
   }
 
   // Location Managers
   @Get(':id/managers')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['locations.managers'])
-  findLocationManagers(@Param('id') id: string) {
-    return this.locationsService.getLocationManagers(id);
+  findLocationManagers(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.locationsService.getLocationManagers(id, user.companyId);
   }
 
   @Post(':id/:employeeId')
@@ -97,8 +97,13 @@ export class LocationsController extends BaseController {
   addLocationManager(
     @Param('id') id: string,
     @Param('employeeId') employeeId: string,
+    @CurrentUser() user: User,
   ) {
-    return this.locationsService.addLocationManager(id, employeeId);
+    return this.locationsService.addLocationManager(
+      id,
+      employeeId,
+      user.companyId,
+    );
   }
 
   @Delete(':id/:employeeId')
@@ -112,8 +117,13 @@ export class LocationsController extends BaseController {
   updateLocationManager(
     @Param('id') id: string,
     @Param('employeeId') employeeId: string,
+    @CurrentUser() user: User,
   ) {
-    return this.locationsService.removeLocationManager(id, employeeId);
+    return this.locationsService.removeLocationManager(
+      id,
+      employeeId,
+      user.companyId,
+    );
   }
 
   @Patch('assign/employee')

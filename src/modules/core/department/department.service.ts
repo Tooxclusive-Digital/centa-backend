@@ -10,6 +10,7 @@ import { UpdateDepartmentDto } from './dto/update-department.dto';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { eq, and, aliasedTable, inArray, sql } from 'drizzle-orm';
+import { assertOwn } from 'src/common/records/own-records';
 import { AssignCostCenterDto } from './dto/assign-cost-center.dto';
 import { AssignParentDto } from './dto/assign-parent.dto';
 import { BaseCrudService } from 'src/common/services/base-crud.service';
@@ -59,7 +60,35 @@ export class DepartmentService extends BaseCrudService<
     return [`company:${companyId}:departments`];
   }
 
+  /** The department above it, its cost centre and who heads it. */
+  private async assertOwnLinks(
+    companyId: string,
+    dto: {
+      parentDepartmentId?: string;
+      costCenterId?: string;
+      headId?: string;
+    },
+  ) {
+    await assertOwn(
+      this.db,
+      departments,
+      dto.parentDepartmentId,
+      companyId,
+      'Department',
+    );
+    await assertOwn(
+      this.db,
+      costCenters,
+      dto.costCenterId,
+      companyId,
+      'Cost center',
+    );
+    await assertOwn(this.db, employees, dto.headId, companyId, 'Employee');
+  }
+
   async create(companyId: string, dto: CreateDepartmentDto) {
+    await this.assertOwnLinks(companyId, dto);
+
     // 1) Check if department already exists
     const existing = await this.db
       .select({ id: departments.id })
@@ -290,6 +319,8 @@ export class DepartmentService extends BaseCrudService<
     userId: string,
     ip: string,
   ) {
+    await this.assertOwnLinks(companyId, dto);
+
     const result = await this.updateWithAudit(
       companyId,
       id,

@@ -45,8 +45,8 @@ export class BenefitPlanController extends BaseController {
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['benefits.read'])
-  findOne(@Param('id') id: string) {
-    return this.benefitPlanService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.benefitPlanService.findOne(id, user.companyId);
   }
 
   @Patch(':id')

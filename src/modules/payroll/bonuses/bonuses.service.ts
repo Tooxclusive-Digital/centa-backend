@@ -6,6 +6,7 @@ import { eq, and } from 'drizzle-orm';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { CacheService } from 'src/common/cache/cache.service';
 
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { employees } from 'src/drizzle/schema';
 import { payrollBonuses } from '../schema/payroll-bonuses.schema';
@@ -42,6 +43,14 @@ export class BonusesService {
   // create
   // -------------------------------------------------------
   async create(user: User, dto: CreateBonusDto) {
+    await assertOwn(
+      this.db,
+      employees,
+      dto.employeeId,
+      user.companyId,
+      'Employee',
+    );
+
     const result = await this.db
       .insert(payrollBonuses)
       .values({

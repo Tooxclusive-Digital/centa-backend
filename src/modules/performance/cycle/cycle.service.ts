@@ -217,20 +217,6 @@ export class CycleService {
     );
   }
 
-  async findOne(id: string) {
-    const [cycle] = await this.db
-      .select()
-      .from(performanceCycles)
-      .where(eq(performanceCycles.id, id))
-      .execute();
-
-    if (!cycle) {
-      throw new NotFoundException(`Performance cycle with ID ${id} not found.`);
-    }
-
-    return cycle;
-  }
-
   async findOneScoped(companyId: string, id: string) {
     return this.cache.getOrSetVersioned(
       companyId,

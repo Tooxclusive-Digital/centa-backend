@@ -1,4 +1,9 @@
-import { Injectable, Inject, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  Inject,
+  BadRequestException,
+  NotFoundException,
+} from '@nestjs/common';
 import type { db } from 'src/drizzle/types/drizzle';
 import { eq, and, sql } from 'drizzle-orm';
 import * as path from 'path';
@@ -273,21 +278,30 @@ export class TaxService {
     );
   }
 
-  async updateCompanyTaxFilings(tax_filing_id: string, status: string) {
+  async updateCompanyTaxFilings(
+    tax_filing_id: string,
+    status: string,
+    companyId: string,
+  ) {
     const [updated] = await this.db
       .update(taxFilings)
       .set({ status })
-      .where(eq(taxFilings.id, tax_filing_id))
-      .returning({ companyId: taxFilings.companyId })
+      .where(
+        and(
+          eq(taxFilings.id, tax_filing_id),
+          eq(taxFilings.companyId, companyId),
+        ),
+      )
+      .returning({ id: taxFilings.id })
       .execute();
 
-    if (updated?.companyId) {
-      await this.cache.bumpCompanyVersion(updated.companyId);
-      await this.cache.invalidateTags([
-        'tax:filings',
-        `company:${updated.companyId}:tax_filings`,
-      ]);
-    }
+    if (!updated) throw new NotFoundException('Tax filing not found');
+
+    await this.cache.bumpCompanyVersion(companyId);
+    await this.cache.invalidateTags([
+      'tax:filings',
+      `company:${companyId}:tax_filings`,
+    ]);
 
     return { success: true };
   }

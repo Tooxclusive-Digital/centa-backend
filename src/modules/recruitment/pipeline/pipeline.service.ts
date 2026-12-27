@@ -16,6 +16,7 @@ import {
 import { pipeline_stages } from '../schema';
 import { alias } from 'drizzle-orm/pg-core';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { CacheService } from 'src/common/cache/cache.service';
 
@@ -126,12 +127,20 @@ export class PipelineService {
   }
 
   // Retrieve a single template + its stages (cached under its owning company or "global")
-  async findTemplateWithStages(templateId: string) {
-    // Load template first to discover scope
+  async findTemplateWithStages(templateId: string, companyId: string) {
+    // The company's own, or one of the ready-made ones everybody has.
     const templateRows = await this.db
       .select()
       .from(pipeline_templates)
-      .where(and(eq(pipeline_templates.id, templateId)));
+      .where(
+        and(
+          eq(pipeline_templates.id, templateId),
+          or(
+            eq(pipeline_templates.companyId, companyId),
+            isNull(pipeline_templates.companyId),
+          ),
+        ),
+      );
 
     if (templateRows.length === 0)
       throw new NotFoundException('Template not found');
@@ -164,6 +173,13 @@ export class PipelineService {
   async updateTemplate(templateId: string, user: User, dto: UpdatePipelineDto) {
     const { companyId, id } = user;
     const { name, description, stages } = dto;
+    await assertOwn(
+      this.db,
+      pipeline_templates,
+      templateId,
+      companyId,
+      'Template',
+    );
 
     await this.db
       .update(pipeline_templates)
@@ -209,6 +225,13 @@ export class PipelineService {
   // Delete a template and its stages
   async deleteTemplate(templateId: string, user: User) {
     const { companyId, id } = user;
+    await assertOwn(
+      this.db,
+      pipeline_templates,
+      templateId,
+      companyId,
+      'Template',
+    );
 
     await this.db
       .delete(pipeline_template_stages)

@@ -1,4 +1,9 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateOffCycleDto } from './dto/create-off-cycle.dto';
 // import { UpdateOffCycleDto } from './dto/update-off-cycle.dto';
 import type { db } from 'src/drizzle/types/drizzle';
@@ -6,6 +11,7 @@ import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { eq, and, sql, lt } from 'drizzle-orm';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { offCyclePayroll } from './schema/off-cycle.schema';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { v4 as uuidv4 } from 'uuid';
 import { PayrollSettingsService } from '../settings/payroll-settings.service';
@@ -361,6 +367,14 @@ export class OffCycleService {
   }
 
   async create(createOffCycleDto: CreateOffCycleDto, user: User) {
+    await assertOwn(
+      this.db,
+      employees,
+      createOffCycleDto.employeeId,
+      user.companyId,
+      'Employee',
+    );
+
     // check if there is an office payroll run in progress
     const inProgressPayroll = await this.db
       .select()
@@ -459,15 +473,20 @@ export class OffCycleService {
       );
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, companyId: string) {
     const [offCycle] = await this.db
       .select()
       .from(offCyclePayroll)
-      .where(eq(offCyclePayroll.id, id))
+      .where(
+        and(
+          eq(offCyclePayroll.id, id),
+          eq(offCyclePayroll.companyId, companyId),
+        ),
+      )
       .limit(1);
 
     if (!offCycle) {
-      throw new BadRequestException(`Off-cycle payroll not found`);
+      throw new NotFoundException(`Off-cycle payroll not found`);
     }
     return offCycle;
   }
@@ -478,7 +497,7 @@ export class OffCycleService {
 
   async remove(id: string, user: User) {
     // Check if the off-cycle payroll entry exists
-    const offCycle = await this.findOne(id);
+    const offCycle = await this.findOne(id, user.companyId);
 
     const deleted = await this.db
       .delete(offCyclePayroll)

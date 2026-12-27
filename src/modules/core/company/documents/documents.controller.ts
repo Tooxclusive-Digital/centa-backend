@@ -66,8 +66,8 @@ export class DocumentsController extends BaseController {
   @Get('folders/:id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['company_tax.read'])
-  findOneFolder(@Param('id') id: string) {
-    return this.documentFolderService.findOne(id);
+  findOneFolder(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.documentFolderService.findOne(id, user.companyId);
   }
 
   @Patch('folders/:id')
@@ -85,6 +85,6 @@ export class DocumentsController extends BaseController {
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['company_tax.read'])
   removeFolder(@Param('id') id: string, @CurrentUser() user: User) {
-    return this.documentFolderService.remove(id, user.id);
+    return this.documentFolderService.remove(id, user);
   }
 }

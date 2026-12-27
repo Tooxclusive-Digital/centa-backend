@@ -11,7 +11,13 @@ import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { companyFileFolders } from './schema/company-file-folders.schema';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
+import {
+  companyLocations,
+  companyRoles,
+  departments,
+} from 'src/drizzle/schema';
 import { companyFiles } from './schema/company-files.schema';
 import { CreateDocumentFoldersDto } from './dto/create-folders.dto';
 import { UpdateDocumentFoldersDto } from './dto/update-folders.dto';
@@ -37,14 +43,45 @@ export class DocumentsFolderService {
     private readonly audit: AuditService,
   ) {}
 
-  private async getFolderOrThrow(id: string) {
+  private async getFolderOrThrow(id: string, companyId: string) {
     const [folder] = await this.db
       .select()
       .from(companyFileFolders)
-      .where(eq(companyFileFolders.id, id));
+      .where(
+        and(
+          eq(companyFileFolders.id, id),
+          eq(companyFileFolders.companyId, companyId),
+        ),
+      );
 
     if (!folder) throw new NotFoundException('Folder not found');
     return folder;
+  }
+
+  /** The roles, departments and offices a folder is shared with. */
+  private async assertOwnAccess(
+    companyId: string,
+    dto: {
+      roleIds?: string[];
+      departmentIds?: string[];
+      officeIds?: string[];
+    },
+  ) {
+    await assertOwn(this.db, companyRoles, dto.roleIds, companyId, 'Role');
+    await assertOwn(
+      this.db,
+      departments,
+      dto.departmentIds,
+      companyId,
+      'Department',
+    );
+    await assertOwn(
+      this.db,
+      companyLocations,
+      dto.officeIds,
+      companyId,
+      'Office',
+    );
   }
 
   private async assertValidParentOrNull(
@@ -137,6 +174,9 @@ export class DocumentsFolderService {
 
     await this.assertValidParentOrNull(companyId, null, parentId);
     await this.assertUniqueNameInParent(companyId, createDto.name, parentId);
+    if (createDto.permissionControlled) {
+      await this.assertOwnAccess(companyId, createDto);
+    }
 
     const [newFolder] = await this.db
       .insert(companyFileFolders)
@@ -276,13 +316,13 @@ export class DocumentsFolderService {
     return roots;
   }
 
-  async findOne(id: string) {
-    return this.getFolderOrThrow(id);
+  async findOne(id: string, companyId: string) {
+    return this.getFolderOrThrow(id, companyId);
   }
 
   async update(id: string, dto: UpdateDocumentFoldersDto, user: User) {
     const userId = user.id;
-    const folder = await this.getFolderOrThrow(id);
+    const folder = await this.getFolderOrThrow(id, user.companyId);
 
     if (folder.isSystem) {
       throw new ForbiddenException('System folders cannot be updated.');
@@ -302,6 +342,9 @@ export class DocumentsFolderService {
       nextParentId,
       id,
     );
+    if (dto.permissionControlled) {
+      await this.assertOwnAccess(folder.companyId, dto);
+    }
 
     const [updated] = await this.db
       .update(companyFileFolders)
@@ -368,8 +411,9 @@ export class DocumentsFolderService {
     return updated;
   }
 
-  async remove(id: string, userId: string) {
-    const folder = await this.getFolderOrThrow(id);
+  async remove(id: string, user: User) {
+    const userId = user.id;
+    const folder = await this.getFolderOrThrow(id, user.companyId);
 
     if (folder.isSystem) {
       throw new ForbiddenException('System folders cannot be deleted.');

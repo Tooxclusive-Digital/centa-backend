@@ -43,8 +43,8 @@ export class PaySchedulesController extends BaseController {
   @Get(':scheduleId')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['payroll.pay_schedules.read'])
-  findOne(@Param('scheduleId') scheduleId: string) {
-    return this.paySchedulesService.findOne(scheduleId);
+  findOne(@Param('scheduleId') scheduleId: string, @CurrentUser() user: User) {
+    return this.paySchedulesService.findOne(scheduleId, user.companyId);
   }
 
   @Get('next-pay-date')

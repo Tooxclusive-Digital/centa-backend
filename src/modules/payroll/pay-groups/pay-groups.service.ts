@@ -1,4 +1,9 @@
-import { Injectable, Inject, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  Inject,
+  BadRequestException,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreatePayGroupDto } from './dto/create-pay-group.dto';
 import { UpdatePayGroupDto } from './dto/update-pay-group.dto';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -9,6 +14,7 @@ import { payGroups } from '../schema/pay-groups.schema';
 import { paySchedules } from '../schema/pay-schedules.schema';
 import { CacheService } from 'src/common/cache/cache.service';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
 
@@ -35,20 +41,6 @@ export class PayGroupsService {
 
     if (!row?.companyId) {
       throw new BadRequestException('Employee not found');
-    }
-    return row.companyId;
-  }
-
-  private async getCompanyIdByGroupId(groupId: string): Promise<string> {
-    const [row] = await this.db
-      .select({ companyId: payGroups.companyId })
-      .from(payGroups)
-      .where(eq(payGroups.id, groupId))
-      .limit(1)
-      .execute();
-
-    if (!row?.companyId) {
-      throw new BadRequestException('Pay group not found');
     }
     return row.companyId;
   }
@@ -115,9 +107,7 @@ export class PayGroupsService {
     );
   }
 
-  async findOne(groupId: string) {
-    const companyId = await this.getCompanyIdByGroupId(groupId);
-
+  async findOne(groupId: string, companyId: string) {
     return this.cacheService.getOrSetVersioned(
       companyId,
       ['payGroups', 'byId', groupId],
@@ -125,11 +115,13 @@ export class PayGroupsService {
         const [group] = await this.db
           .select()
           .from(payGroups)
-          .where(eq(payGroups.id, groupId))
+          .where(
+            and(eq(payGroups.id, groupId), eq(payGroups.companyId, companyId)),
+          )
           .execute();
 
         if (!group) {
-          throw new BadRequestException('Pay group not found');
+          throw new NotFoundException('Pay group not found');
         }
         return group;
       },
@@ -144,9 +136,7 @@ export class PayGroupsService {
   }
 
   async findEmployeesInGroup(groupId: string, companyId: string) {
-    if ((await this.getCompanyIdByGroupId(groupId)) !== companyId) {
-      throw new BadRequestException('Pay group not found');
-    }
+    await assertOwn(this.db, payGroups, groupId, companyId, 'Pay group');
 
     return this.cacheService.getOrSetVersioned(
       companyId,
@@ -256,7 +246,15 @@ export class PayGroupsService {
     user: User,
     ip: string,
   ) {
-    await this.findOne(groupId); // Validate existence (cached)
+    const { companyId } = user;
+    await assertOwn(this.db, payGroups, groupId, companyId, 'Pay group');
+    await assertOwn(
+      this.db,
+      paySchedules,
+      dto.payScheduleId,
+      companyId,
+      'Pay schedule',
+    );
 
     await this.db
       .update(payGroups)
@@ -291,7 +289,9 @@ export class PayGroupsService {
     return { message: 'Pay group updated successfully' };
   }
 
-  async remove(groupId: string, user: any, ip: string) {
+  async remove(groupId: string, user: User, ip: string) {
+    await assertOwn(this.db, payGroups, groupId, user.companyId, 'Pay group');
+
     // ensure no employees assigned
     const employeesInGroup = await this.db
       .select({ id: employees.id })
@@ -346,15 +346,9 @@ export class PayGroupsService {
   ) {
     const idsArray = Array.isArray(employeeIds) ? employeeIds : [employeeIds];
 
-    const existingEmployees = await this.db
-      .select({ id: employees.id })
-      .from(employees)
-      .where(inArray(employees.id, idsArray))
-      .execute();
-
-    if (existingEmployees.length !== idsArray.length) {
-      throw new BadRequestException('Some employees not found');
-    }
+    const { companyId } = user;
+    await assertOwn(this.db, payGroups, groupId, companyId, 'Pay group');
+    await assertOwn(this.db, employees, idsArray, companyId, 'Employee');
 
     await this.db
       .update(employees)
@@ -397,6 +391,8 @@ export class PayGroupsService {
     ip: string,
   ) {
     const idsArray = Array.isArray(employeeIds) ? employeeIds : [employeeIds];
+
+    await assertOwn(this.db, employees, idsArray, user.companyId, 'Employee');
 
     // Find the distinct groupIds these employees currently belong to (for targeted invalidation)
     const currentGroups = await this.db

@@ -62,8 +62,8 @@ export class PipelineController extends BaseController {
   @Get('template/:id')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['jobs.manage'])
-  findOne(@Param('id') id: string) {
-    return this.pipelineService.findTemplateWithStages(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.pipelineService.findTemplateWithStages(id, user.companyId);
   }
 
   @Patch('template/:id')

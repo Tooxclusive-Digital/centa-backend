@@ -9,7 +9,9 @@ import { UpdatePayrollAdjustmentDto } from './dto/update-payroll-adjustment.dto'
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { and, eq } from 'drizzle-orm';
+import { employees } from 'src/drizzle/schema';
 import { payrollAdjustments } from '../schema/payroll-adjustments.schema';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { AuditService } from 'src/modules/audit/audit.service';
 import { CacheService } from 'src/common/cache/cache.service';
@@ -26,6 +28,14 @@ export class PayrollAdjustmentsService {
   // Create
   // ---------------------------------------------------------------------------
   async create(dto: CreatePayrollAdjustmentDto, user: User) {
+    await assertOwn(
+      this.db,
+      employees,
+      dto.employeeId,
+      user.companyId,
+      'Employee',
+    );
+
     const [created] = await this.db
       .insert(payrollAdjustments)
       .values({

@@ -3,6 +3,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { CreatePayScheduleDto } from './dto/create-pay-schedule.dto';
 import { paySchedules } from '../schema/pay-schedules.schema';
@@ -69,38 +70,31 @@ export class PaySchedulesService {
   // Reads (cached, versioned)
   // ---------------------------------------------------------------------------
 
-  async findOne(scheduleId: string) {
-    // First, get the companyId for versioning
-    const [owner] = await this.db
-      .select({ companyId: paySchedules.companyId })
-      .from(paySchedules)
-      .where(eq(paySchedules.id, scheduleId))
-      .limit(1)
-      .execute();
-
-    if (!owner?.companyId) {
-      throw new BadRequestException('Pay schedule not found');
-    }
-
+  async findOne(scheduleId: string, companyId: string) {
     return this.cache.getOrSetVersioned(
-      owner.companyId,
+      companyId,
       ['paySchedule', 'byId', scheduleId],
       async () => {
         const rows = await this.db
           .select()
           .from(paySchedules)
-          .where(eq(paySchedules.id, scheduleId))
+          .where(
+            and(
+              eq(paySchedules.id, scheduleId),
+              eq(paySchedules.companyId, companyId),
+            ),
+          )
           .execute();
 
         if (!rows.length) {
-          throw new BadRequestException('Pay schedule not found');
+          throw new NotFoundException('Pay schedule not found');
         }
         return rows[0];
       },
       {
         tags: [
           'paySchedules',
-          `company:${owner.companyId}:paySchedules`,
+          `company:${companyId}:paySchedules`,
           `paySchedule:${scheduleId}`,
         ],
       },
@@ -407,6 +401,8 @@ export class PaySchedulesService {
     dto: CreatePayScheduleDto,
     payFrequencyId: string,
   ) {
+    await this.findOne(payFrequencyId, user.companyId);
+
     const schedule = await this.generatePaySchedule(
       new Date(dto.startDate),
       dto.payFrequency,
@@ -464,7 +460,7 @@ export class PaySchedulesService {
 
   async deletePaySchedule(scheduleId: string, user: User, ip: string) {
     // ensure exists (cached path will throw if not)
-    await this.findOne(scheduleId);
+    await this.findOne(scheduleId, user.companyId);
 
     // ensure no pay group uses it
     const payGroup = await this.db

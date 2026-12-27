@@ -93,8 +93,10 @@ export class FeedbackQuestionService {
           .select()
           .from(feedbackQuestions)
           .where(
-            eq(feedbackQuestions.id, id) &&
+            and(
+              eq(feedbackQuestions.id, id),
               eq(feedbackQuestions.companyId, companyId),
+            ),
           )
           .execute();
 
@@ -115,8 +117,10 @@ export class FeedbackQuestionService {
       .update(feedbackQuestions)
       .set(dto)
       .where(
-        eq(feedbackQuestions.id, id) &&
+        and(
+          eq(feedbackQuestions.id, id),
           eq(feedbackQuestions.companyId, companyId),
+        ),
       )
       .returning()
       .execute();
@@ -135,8 +139,10 @@ export class FeedbackQuestionService {
       .select()
       .from(feedbackQuestions)
       .where(
-        eq(feedbackQuestions.id, id) &&
+        and(
+          eq(feedbackQuestions.id, id),
           eq(feedbackQuestions.companyId, companyId),
+        ),
       )
       .execute();
 
@@ -149,8 +155,10 @@ export class FeedbackQuestionService {
       .select({ count: drizzleCount() })
       .from(feedbackQuestions)
       .where(
-        eq(feedbackQuestions.companyId, companyId) &&
+        and(
+          eq(feedbackQuestions.companyId, companyId),
           eq(feedbackQuestions.type, existing.type),
+        ),
       )
       .execute();
 
@@ -165,8 +173,10 @@ export class FeedbackQuestionService {
     await this.db
       .delete(feedbackQuestions)
       .where(
-        eq(feedbackQuestions.id, id) &&
+        and(
+          eq(feedbackQuestions.id, id),
           eq(feedbackQuestions.companyId, companyId),
+        ),
       )
       .execute();
 
@@ -175,8 +185,10 @@ export class FeedbackQuestionService {
       .select()
       .from(feedbackQuestions)
       .where(
-        eq(feedbackQuestions.companyId, companyId) &&
+        and(
+          eq(feedbackQuestions.companyId, companyId),
           eq(feedbackQuestions.type, existing.type),
+        ),
       )
       .orderBy(asc(feedbackQuestions.order))
       .execute();
@@ -208,9 +220,11 @@ export class FeedbackQuestionService {
       .select({ id: feedbackQuestions.id })
       .from(feedbackQuestions)
       .where(
-        inArray(feedbackQuestions.id, ids) &&
-          eq(feedbackQuestions.companyId, companyId) &&
+        and(
+          inArray(feedbackQuestions.id, ids),
+          eq(feedbackQuestions.companyId, companyId),
           eq(feedbackQuestions.type, type),
+        ),
       )
       .execute();
 
@@ -228,8 +242,10 @@ export class FeedbackQuestionService {
         .update(feedbackQuestions)
         .set({ order })
         .where(
-          eq(feedbackQuestions.id, id) &&
+          and(
+            eq(feedbackQuestions.id, id),
             eq(feedbackQuestions.companyId, companyId),
+          ),
         )
         .execute();
     }

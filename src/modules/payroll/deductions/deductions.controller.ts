@@ -15,7 +15,6 @@ import type { User } from 'src/common/types/user.type';
 import { PermissionsService } from 'src/modules/auth/permissions/permissions.service';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { BaseController } from 'src/common/interceptor/base.controller';
-import { CreateDeductionTypeDto } from './dto/create-deduction-type.dto';
 import { CreateEmployeeDeductionDto } from './dto/create-employee-deduction.dto';
 
 @Controller('deductions')
@@ -29,52 +28,12 @@ export class DeductionsController extends BaseController {
 
   // Deduction Types
 
-  @Post('types')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['payroll.deductions.types.manage'])
-  createDeductionType(
-    @Body() createDeductionTypeDto: CreateDeductionTypeDto,
-    @CurrentUser() user: User,
-  ) {
-    return this.deductionsService.createDeductionType(
-      createDeductionTypeDto,
-      user,
-    );
-  }
-
   @Get('types')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['payroll.deductions.types.read'])
   findAllDeductionTypes() {
     return this.deductionsService.getDeductionTypes();
   }
-
-  @Patch('types/:deductionTypeId')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['payroll.deductions.types.manage'])
-  updateDeductionType(
-    @CurrentUser() user: User,
-    @Param('deductionTypeId') deductionTypeId: string,
-    @Body() updateDeductionTypeDto: CreateDeductionTypeDto,
-  ) {
-    return this.deductionsService.updateDeductionType(
-      user,
-      updateDeductionTypeDto,
-      deductionTypeId,
-    );
-  }
-
-  @Delete('types/:deductionTypeId')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['payroll.deductions.types.manage'])
-  removeDeductionType(
-    @Param('deductionTypeId') deductionTypeId: string,
-    @CurrentUser() user: User,
-  ) {
-    return this.deductionsService.deleteDeductionType(deductionTypeId, user.id);
-  }
-
-  // Employee deductions
 
   @Post('employee-deductions')
   @UseGuards(JwtAuthGuard)
@@ -133,7 +92,7 @@ export class DeductionsController extends BaseController {
   ) {
     return this.deductionsService.removeEmployeeDeduction(
       employeeDeductionId,
-      user.id,
+      user,
     );
   }
 }

@@ -1,10 +1,16 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateBenefitPlanDto } from './dto/create-benefit-plan.dto';
 import { UpdateBenefitPlanDto } from './dto/update-benefit-plan.dto';
 import { eq, and, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { benefitPlans } from '../schema/benefit-plan.schema';
 import { benefitEnrollments } from '../schema/benefit-enrollments.schema';
@@ -40,6 +46,13 @@ export class BenefitPlanService {
 
   // ----------------------- Create -----------------------
   async create(dto: CreateBenefitPlanDto, user: User) {
+    await assertOwn(
+      this.db,
+      benefitGroups,
+      dto.benefitGroupId,
+      user.companyId,
+      'Benefit group',
+    );
     const { name, startDate, endDate } = dto;
 
     const [existingPlan] = await this.db
@@ -110,45 +123,38 @@ export class BenefitPlanService {
   }
 
   // ----------------------- Read (one) — cached -----------------------
-  async findOne(id: string, companyId?: string) {
-    // If companyId is not supplied, fetch it so we can use versioned cache keys.
-    let cid = companyId;
-    if (!cid) {
-      const [row] = await this.db
-        .select({ companyId: benefitPlans.companyId })
-        .from(benefitPlans)
-        .where(eq(benefitPlans.id, id))
-        .limit(1)
-        .execute();
-      cid = row?.companyId;
-    }
-
-    if (!cid) {
-      throw new BadRequestException('Benefit plan not found');
-    }
-
+  async findOne(id: string, companyId: string) {
     return this.cache.getOrSetVersioned(
-      cid,
+      companyId,
       ['benefits', 'plans', 'one', id],
       async () => {
         const [benefitPlan] = await this.db
           .select()
           .from(benefitPlans)
-          .where(and(eq(benefitPlans.id, id), eq(benefitPlans.companyId, cid!)))
+          .where(
+            and(eq(benefitPlans.id, id), eq(benefitPlans.companyId, companyId)),
+          )
           .execute();
 
         if (!benefitPlan) {
-          throw new BadRequestException('Benefit plan not found');
+          throw new NotFoundException('Benefit plan not found');
         }
         return benefitPlan;
       },
-      { tags: this.tags(cid) },
+      { tags: this.tags(companyId) },
     );
   }
 
   // ----------------------- Update -----------------------
   async update(id: string, dto: UpdateBenefitPlanDto, user: User) {
     await this.findOne(id, user.companyId);
+    await assertOwn(
+      this.db,
+      benefitGroups,
+      dto.benefitGroupId,
+      user.companyId,
+      'Benefit group',
+    );
 
     const { startDate, endDate } = dto;
     if (startDate && endDate && new Date(startDate) >= new Date(endDate)) {

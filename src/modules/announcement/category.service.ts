@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, Inject } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Inject,
+  NotFoundException,
+} from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { announcementCategories } from './schema/announcements.schema';
@@ -71,12 +76,15 @@ export class CategoryService {
     const [existing] = await this.db
       .select()
       .from(announcementCategories)
-      .where(eq(announcementCategories.id, id))
+      .where(
+        and(
+          eq(announcementCategories.id, id),
+          eq(announcementCategories.companyId, user.companyId),
+        ),
+      )
       .execute();
 
-    if (!existing) {
-      throw new BadRequestException('Category not found');
-    }
+    if (!existing) throw new NotFoundException('Category not found');
 
     const [updated] = await this.db
       .update(announcementCategories)
@@ -108,12 +116,15 @@ export class CategoryService {
     const [existing] = await this.db
       .select()
       .from(announcementCategories)
-      .where(eq(announcementCategories.id, id))
+      .where(
+        and(
+          eq(announcementCategories.id, id),
+          eq(announcementCategories.companyId, user.companyId),
+        ),
+      )
       .execute();
 
-    if (!existing) {
-      throw new BadRequestException('Category not found');
-    }
+    if (!existing) throw new NotFoundException('Category not found');
 
     await this.db
       .delete(announcementCategories)

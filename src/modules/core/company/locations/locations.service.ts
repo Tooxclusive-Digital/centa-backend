@@ -12,6 +12,7 @@ import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import { eq, and } from 'drizzle-orm';
 import { companyLocations } from '../schema/company-location.schema';
 import { companies } from '../schema/company.schema';
+import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
 import { locationManagers } from '../schema/location-managers.schema';
 import { employees } from '../../schema';
@@ -117,25 +118,28 @@ export class LocationsService {
     );
   }
 
-  async findOne(id: string) {
-    // get the record (also gives us companyId for versioned cache)
+  /** One of this company's offices, open or closed. */
+  private async ownLocation(id: string, companyId: string) {
     const [row] = await this.db
       .select()
       .from(companyLocations)
-      .where(eq(companyLocations.id, id))
+      .where(
+        and(
+          eq(companyLocations.id, id),
+          eq(companyLocations.companyId, companyId),
+        ),
+      )
       .execute();
 
-    if (!row) throw new BadRequestException('CompanyLocation not found');
+    if (!row) throw new NotFoundException('Office not found');
+    return row;
+  }
+
+  async findOne(id: string, companyId: string) {
+    const row = await this.ownLocation(id, companyId);
     if (!row.isActive)
       throw new BadRequestException('CompanyLocation is inactive');
-
-    // wrap in cache so repeated hits are cheap
-    return this.cache.getOrSetVersioned(
-      row.companyId,
-      ['locations', 'one', id],
-      async () => row, // we already have it
-      { tags: this.tags(row.companyId) },
-    );
+    return row;
   }
 
   async update(
@@ -145,17 +149,7 @@ export class LocationsService {
     ip: string,
   ) {
     const { id: userId } = user;
-
-    const currentRows = await this.db
-      .select()
-      .from(companyLocations)
-      .where(eq(companyLocations.id, locationId))
-      .execute();
-
-    if (currentRows.length === 0) {
-      throw new BadRequestException('CompanyLocation not found');
-    }
-    const before = currentRows[0];
+    const before = await this.ownLocation(locationId, user.companyId);
 
     const [updated] = await this.db
       .update(companyLocations)
@@ -186,7 +180,9 @@ export class LocationsService {
     return updated;
   }
 
-  async softDelete(id: string) {
+  async softDelete(id: string, companyId: string) {
+    await this.ownLocation(id, companyId);
+
     // verify no employees assigned
     const employeesInLocation = await this.db
       .select()
@@ -200,17 +196,6 @@ export class LocationsService {
       );
     }
 
-    // fetch to get companyId for cache bump
-    const [existing] = await this.db
-      .select()
-      .from(companyLocations)
-      .where(eq(companyLocations.id, id))
-      .execute();
-
-    if (!existing) {
-      throw new NotFoundException('CompanyLocation not found');
-    }
-
     const [deletedRecord] = await this.db
       .update(companyLocations)
       .set({ isActive: false, updatedAt: new Date() })
@@ -218,25 +203,18 @@ export class LocationsService {
       .returning()
       .execute();
 
-    await this.cache.bumpCompanyVersion(existing.companyId);
+    await this.cache.bumpCompanyVersion(companyId);
 
     return deletedRecord;
   }
 
   // -------- Location Managers --------
 
-  async getLocationManagers(locationId: string) {
-    // ensure location exists (also to fetch companyId for caching)
-    const [loc] = await this.db
-      .select()
-      .from(companyLocations)
-      .where(eq(companyLocations.id, locationId))
-      .execute();
-
-    if (!loc) return [];
+  async getLocationManagers(locationId: string, companyId: string) {
+    await this.ownLocation(locationId, companyId);
 
     return this.cache.getOrSetVersioned(
-      loc.companyId,
+      companyId,
       ['locations', 'managers', locationId],
       async () => {
         const managers = await this.db
@@ -257,24 +235,17 @@ export class LocationsService {
 
         return managers; // [] if none
       },
-      { tags: this.tags(loc.companyId) },
+      { tags: this.tags(companyId) },
     );
   }
 
-  async addLocationManager(locationId: string, managerId: string) {
-    const [loc] = await this.db
-      .select()
-      .from(companyLocations)
-      .where(eq(companyLocations.id, locationId))
-      .execute();
-    if (!loc) return [];
-
-    const [mgr] = await this.db
-      .select()
-      .from(employees)
-      .where(eq(employees.id, managerId))
-      .execute();
-    if (!mgr) return [];
+  async addLocationManager(
+    locationId: string,
+    managerId: string,
+    companyId: string,
+  ) {
+    await this.ownLocation(locationId, companyId);
+    await assertOwn(this.db, employees, managerId, companyId, 'Employee');
 
     const inserted = await this.db
       .insert(locationManagers)
@@ -282,18 +253,17 @@ export class LocationsService {
       .returning()
       .execute();
 
-    await this.cache.bumpCompanyVersion(loc.companyId);
+    await this.cache.bumpCompanyVersion(companyId);
 
     return inserted;
   }
 
-  async removeLocationManager(locationId: string, managerId: string) {
-    const [loc] = await this.db
-      .select()
-      .from(companyLocations)
-      .where(eq(companyLocations.id, locationId))
-      .execute();
-    if (!loc) return [];
+  async removeLocationManager(
+    locationId: string,
+    managerId: string,
+    companyId: string,
+  ) {
+    await this.ownLocation(locationId, companyId);
 
     const removed = await this.db
       .delete(locationManagers)
@@ -306,7 +276,7 @@ export class LocationsService {
       .returning()
       .execute();
 
-    await this.cache.bumpCompanyVersion(loc.companyId);
+    await this.cache.bumpCompanyVersion(companyId);
 
     return removed;
   }

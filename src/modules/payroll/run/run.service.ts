@@ -40,7 +40,7 @@ import { SalaryAdvanceService } from '../salary-advance/salary-advance.service';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
 import Decimal from 'decimal.js';
 import { annualPaye } from './paye';
-import { startsAfterPayMonth } from './started';
+import { endOfPayMonth, startsAfterPayMonth } from './started';
 import { salaryAdvance } from '../salary-advance/schema/salary-advance.schema';
 import { expenses } from 'src/modules/expenses/schema/expense.schema';
 import { PayrollApprovalEmailService } from 'src/modules/notification/services/payroll-approval.service';
@@ -196,8 +196,8 @@ export class RunService {
       // HOT: adjustments exactly on payrollDate
       this.hot.adjustmentsByDate(companyId, employeeId, payrollDate),
 
-      // HOT: expenses in range
-      this.hot.expensesByRange(employeeId, startISO, endISO),
+      // HOT: approved claims this run pays
+      this.hot.claimsToPay(employeeId, endOfPayMonth(payrollDate), payrollDate),
     ]);
 
     const unpaidAdvanceAmount = toDec(
@@ -910,7 +910,11 @@ export class RunService {
       this.hot.payGroupsByIds(payGroupIds), // -> [{id: pay_group_id, ...}, ...]
       this.hot.groupAllowancesForPayGroups(payGroupIds), // -> [{pay_group_id, ...}, ...]
       this.hot.adjustmentsByDateForMany(companyId, empIds, payrollDate), // -> [{employee_id, ...}, ...]
-      this.hot.expensesByRangeForMany(empIds, startISO, endISOstr), // -> [{employee_id, ...}, ...]
+      this.hot.claimsToPayForMany(
+        empIds,
+        endOfPayMonth(payrollDate),
+        payrollDate,
+      ), // -> [{employee_id, ...}, ...]
     ]);
 
     // Build lookup maps the `this.hot` layer can read without querying again.

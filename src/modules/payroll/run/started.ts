@@ -9,3 +9,12 @@ export function startsAfterPayMonth(startDate: string, payDate: string) {
   if (!/^\d{4}-\d{2}/.test(startDate)) return false;
   return startDate.slice(0, 7) > payDate.slice(0, 7);
 }
+
+/**
+ * The moment the month being paid ends, which is the start of the next one.
+ * Anything before it, including on the last day, belongs to the month.
+ */
+export function endOfPayMonth(payDate: string) {
+  const [year, month] = payDate.split('-').map(Number);
+  return new Date(Date.UTC(year, month, 1)).toISOString();
+}

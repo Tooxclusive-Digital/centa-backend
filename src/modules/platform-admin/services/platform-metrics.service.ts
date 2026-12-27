@@ -2,7 +2,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import { count, desc, eq, gte, sql } from 'drizzle-orm';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
-import { companies, employees } from 'src/drizzle/schema';
+import { companies, companySignupSources, employees } from 'src/drizzle/schema';
+import { companySubscriptions } from 'src/modules/billing/schema/company-subscriptions.schema';
 import { payroll } from 'src/modules/payroll/schema/payroll-run.schema';
 import { taxFilings } from 'src/modules/payroll/schema/tax.schema';
 
@@ -592,6 +593,42 @@ export class PlatformMetricsService {
         errorRate: false,
       },
     };
+  }
+
+  /**
+   * Which ads and links bring companies, and whether those companies stay:
+   * how many added someone besides whoever signed up, and how many pay.
+   * Companies from before this was recorded are left out.
+   */
+  async getSignupSources(since?: Date) {
+    const team = this.db
+      .select({
+        companyId: employees.companyId,
+        people: count().as('people'),
+      })
+      .from(employees)
+      .groupBy(employees.companyId)
+      .as('team');
+
+    const signups = sql<number>`count(*)::int`;
+    return this.db
+      .select({
+        source: companySignupSources.source,
+        campaign: companySignupSources.campaign,
+        signups,
+        addedStaff: sql<number>`count(*) filter (where ${team.people} > 1)::int`,
+        paying: sql<number>`count(*) filter (where ${companySubscriptions.status} in ('active', 'past_due'))::int`,
+        latest: sql<string>`max(${companySignupSources.createdAt})`,
+      })
+      .from(companySignupSources)
+      .leftJoin(team, eq(team.companyId, companySignupSources.companyId))
+      .leftJoin(
+        companySubscriptions,
+        eq(companySubscriptions.companyId, companySignupSources.companyId),
+      )
+      .where(since ? gte(companySignupSources.createdAt, since) : undefined)
+      .groupBy(companySignupSources.source, companySignupSources.campaign)
+      .orderBy(desc(signups), companySignupSources.source);
   }
 
   /** Per-company table: plan, country, live headcount, last payroll date. */

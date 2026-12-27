@@ -15,6 +15,7 @@ import { OneOnOneEmailService } from './services/one-on-one-email.service';
 import { GoalNotificationService } from './services/goal-notification.service';
 import { PushNotificationService } from './services/push-notification.service';
 import { ContactEmailService } from './services/contact-email.service';
+import { SignupAlertEmailService } from './services/signup-alert-email.service';
 import { NewsletterEmailService } from './services/newsletter-email.service';
 import { AnnouncementNotificationService } from './services/announcement-notification.service';
 import { EmailQueueProcessor } from './services/email-queue.processor';
@@ -54,6 +55,7 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
     PushNotificationService,
     NotificationMirrorService,
     ContactEmailService,
+    SignupAlertEmailService,
     NewsletterEmailService,
     AnnouncementNotificationService,
     LeaveNotificationService,
@@ -67,6 +69,7 @@ import { BirthdaysService } from 'src/modules/core/employees/birthdays/birthdays
   exports: [
     ContactEmailService,
     NewsletterEmailService,
+    SignupAlertEmailService,
     SupportAccessEmailService,
     PasswordResetEmailService,
     InvitationService,

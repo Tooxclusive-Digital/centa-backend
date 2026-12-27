@@ -18,6 +18,7 @@ import { newsletterHtml } from '../../templates/newsletter.html';
 import { offerHtml } from '../../templates/offer.html';
 import { oneOnOneHtml } from '../../templates/one-on-one.html';
 import { passwordResetHtml } from '../../templates/password-reset.html';
+import { signupAlertHtml } from '../../templates/signup-alert.html';
 import { payrollApprovalHtml } from '../../templates/payroll-approval.html';
 import { subscriptionRenewalHtml } from '../../templates/subscription-renewal.html';
 import {
@@ -196,6 +197,18 @@ describe('every CentaHR email', () => {
       companyName: 'Acme',
       url,
     }),
+    signupAlert: signupAlertHtml({
+      companyName: 'Acme <b>Ltd</b>',
+      domain: 'acme',
+      country: 'nigeria',
+      name: 'Ada Obi',
+      email: 'ada@example.com',
+      source: 'Google ad',
+      campaign: '<i>payroll</i>',
+      page: '/pricing',
+      when: 'Thursday 17 December 2026 at 10:15',
+      adminUrl: url,
+    }),
     contactMessage: contactMessageHtml({
       name: 'Ada',
       email: 'ada@example.com',
@@ -304,6 +317,9 @@ describe('every CentaHR email', () => {
   );
 
   it('escapes what people typed', () => {
+    expect(emails.signupAlert).toContain('Acme &lt;b&gt;Ltd');
+    expect(emails.signupAlert).not.toContain('Acme <b>Ltd');
+    expect(emails.signupAlert).not.toContain('<i>payroll');
     expect(emails.leaveRequest).toContain('Ada &lt;b&gt;');
     expect(emails.leaveRequest).not.toContain('Ada <b>');
   });

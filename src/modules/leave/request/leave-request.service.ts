@@ -66,6 +66,12 @@ export class LeaveRequestService {
 
     // a. Check if employee exists
     await assertOwn(this.db, employees, dto.employeeId, companyId, 'Employee');
+    await this.scope.assertCanSee(
+      user,
+      'leave',
+      dto.employeeId,
+      'You can only request leave for yourself and people who report to you.',
+    );
     const employee = await this.employeesService.findEmployeeSummaryByUserId(
       dto.employeeId,
     );

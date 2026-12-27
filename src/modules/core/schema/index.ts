@@ -1,4 +1,5 @@
 export * from '../company/schema/company.schema';
+export * from '../company/schema/company-signup-source.schema';
 export * from '../company/schema/company-location.schema';
 export * from '../company/documents/schema/company-file-folders.schema';
 export * from '../company/documents/schema/company-files.schema';

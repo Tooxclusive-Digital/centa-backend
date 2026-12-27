@@ -1,5 +1,6 @@
 // src/modules/auth/dto/register.dto.ts
 import {
+  Allow,
   IsString,
   MinLength,
   IsNotEmpty,
@@ -61,4 +62,11 @@ export class RegisterDto {
   })
   @ValidateIf((o) => o.password !== o.passwordConfirmation)
   passwordConfirmation: string;
+
+  /**
+   * Which ad or link brought them (see readSignupSource). Unchecked here on
+   * purpose: an odd one is tidied up later and never stops a sign-up.
+   */
+  @Allow()
+  arrival?: unknown;
 }

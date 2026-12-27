@@ -160,7 +160,11 @@ export async function startApp() {
 
   const unique = () => randomUUID().slice(0, 8);
 
-  async function registerCompany(role: 'hr_manager' | 'super_admin') {
+  async function registerCompany(
+    role: 'hr_manager' | 'super_admin',
+    /** Which ad or link brought them, as the sign-up page sends it. */
+    arrival?: Record<string, unknown>,
+  ) {
     const id = unique();
     const email = `${role}-${id}@example.test`;
     const password = 'Password123!';
@@ -176,6 +180,7 @@ export async function startApp() {
         role,
         terms: true,
         domain: `company-${id}`,
+        arrival,
       },
     });
     if (res.status !== 201) {

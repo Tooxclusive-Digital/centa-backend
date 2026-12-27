@@ -106,6 +106,11 @@ export class PlatformMetricsController {
     );
   }
 
+  @Get('companies/sources')
+  getSignupSources(@Query('since') since?: string) {
+    return this.metrics.getSignupSources(parseSince(since));
+  }
+
   @Get('companies/list')
   getCompanyList(
     @Query('limit') limit?: string,

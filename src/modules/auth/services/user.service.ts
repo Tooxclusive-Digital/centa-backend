@@ -4,6 +4,7 @@ import { TRIAL_DAYS } from 'src/modules/billing/subscription-rules';
 import {
   Injectable,
   Inject,
+  Logger,
   BadRequestException,
   ForbiddenException,
   NotFoundException,
@@ -24,11 +25,13 @@ import {
   companyFileFolders,
   companyLocations,
   companyRoles,
+  companySignupSources,
   employees,
   users,
 } from 'src/drizzle/schema';
 import { RegisterDto } from '../dto/register-user.dto';
 import { InvitationService } from 'src/modules/notification/services/invitation.service';
+import { SignupAlertEmailService } from 'src/modules/notification/services/signup-alert-email.service';
 import { CompanySettingsService } from 'src/company-settings/company-settings.service';
 import { PermissionsService } from '../permissions/permissions.service';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -38,9 +41,12 @@ import { FeedbackQuestionService } from 'src/modules/performance/feedback/feedba
 import { FeedbackSettingsService } from 'src/modules/performance/feedback/feedback-settings/feedback-settings.service';
 import { CacheService } from 'src/common/cache/cache.service';
 import { decodeInviteToken } from './invite-token';
+import { readSignupSource, type SignupSource } from './signup-source';
 
 @Injectable()
 export class UserService {
+  private readonly logger = new Logger(UserService.name);
+
   constructor(
     @Inject(DRIZZLE) private db: db,
     private readonly verificationService: VerificationService,
@@ -56,6 +62,7 @@ export class UserService {
     private readonly feedbackQuestionService: FeedbackQuestionService,
     private readonly feedbackSettingService: FeedbackSettingsService,
     private readonly cacheService: CacheService,
+    private readonly signupAlert: SignupAlertEmailService,
   ) {}
 
   private async checkCompanyExists(domain: string): Promise<void> {
@@ -176,6 +183,20 @@ export class UserService {
     await this.verificationService.sendVerificationCode(user.id, company.name);
   }
 
+  /** Which ad or link brought the company. Never throws: it mustn't cost a sign-up. */
+  private async saveSignupSource(
+    companyId: string,
+    signup: SignupSource,
+  ): Promise<void> {
+    try {
+      await this.db
+        .insert(companySignupSources)
+        .values({ companyId, ...signup });
+    } catch (error) {
+      this.logger.error('Could not save where a sign-up came from', error);
+    }
+  }
+
   async register(dto: RegisterDto) {
     await this.checkCompanyExists(dto.domain);
     await this.checkUserExists(dto.email);
@@ -187,6 +208,20 @@ export class UserService {
     });
 
     await this.postRegistration(company, user);
+
+    const signup = readSignupSource(dto.arrival);
+    if (signup) await this.saveSignupSource(company.id, signup);
+
+    // Tell CentaHR. In the background: it never fails or slows the sign-up.
+    void this.signupAlert.send({
+      companyName: company.name,
+      domain: dto.domain,
+      country: dto.country,
+      firstName: dto.firstName,
+      lastName: dto.lastName,
+      email: dto.email,
+      cameFrom: signup,
+    });
 
     return { user, company: { id: company.id, domain: dto.domain } };
   }

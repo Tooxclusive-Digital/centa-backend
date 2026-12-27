@@ -58,6 +58,11 @@ export class OffCycleService {
     const nhfPct = new Decimal(settings.nhf_percent || 2.5);
     const multi = settings.multi_level_approval;
 
+    // The same switches as an ordinary run (see RunService.calculatePayroll).
+    const applyPaye = Boolean(settings.apply_paye ?? true);
+    const applyPension = Boolean(settings.apply_pension ?? false);
+    const applyNhf = Boolean(settings.apply_nhf ?? false);
+
     const results = await Promise.all(
       entries.map(async (entry) => {
         const payrollDate = entry.payrollDate;
@@ -71,24 +76,23 @@ export class OffCycleService {
           .limit(1)
           .execute();
 
-        const shouldApplyNHF = comp?.applyNHf ?? true;
-
         const grossSalary = new Decimal(entry.amount);
-        const employeePension = entry.taxable
+        const takesPension = entry.taxable && applyPension;
+        const employeePension = takesPension
           ? grossSalary.mul(empPct.div(100))
           : new Decimal(0);
-        const employerPension = entry.taxable
+        const employerPension = takesPension
           ? grossSalary.mul(erPct.div(100))
           : new Decimal(0);
         const nhf =
-          entry.taxable && shouldApplyNHF
+          entry.taxable && applyNhf && comp?.applyNHf
             ? grossSalary.mul(nhfPct.div(100))
             : new Decimal(0);
 
         let paye = new Decimal(0);
         let taxableIncome = new Decimal(0);
 
-        if (entry.taxable) {
+        if (entry.taxable && applyPaye) {
           const [ytd] = await this.db
             .select({
               totalGross: sql<number>`COALESCE(SUM(${payrollYtd.grossSalary}), 0)`,

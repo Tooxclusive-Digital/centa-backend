@@ -148,25 +148,11 @@ export class HotQueries {
     return rows;
   }
 
-  async expensesByRange(empId: string, startISO: string, endISO: string) {
+  async claimsToPay(empId: string, sentBefore: string, payrollDate: string) {
     const cached = this.runCache?.expensesByEmp?.get(empId);
     if (cached) return cached;
 
-    const query: QueryConfig = {
-      name: 'expenses_by_range_v1',
-      text: `
-        select id, category, amount, employee_id
-        from expenses
-        where employee_id   = $1
-          and status        = 'pending'
-          and submitted_at >= $2
-          and submitted_at <= $3
-      `,
-      values: [empId, startISO, endISO],
-    };
-
-    const { rows } = await this.pool.query(query);
-    return rows as Array<{ id: string; category: string; amount: string }>;
+    return this.claimsToPayForMany([empId], sentBefore, payrollDate);
   }
 
   async employeeName(empId: string) {
@@ -329,10 +315,19 @@ export class HotQueries {
     return out;
   }
 
-  async expensesByRangeForMany(
+  /**
+   * The claims a run on this date pays: approved ("pending"), sent before the
+   * end of its month, however long ago. One approved after its own month was
+   * run is paid in the next run.
+   *
+   * A claim is only marked paid when its run is, so two runs can be open at
+   * once. One that's already in another run is left out, or it would be paid
+   * twice. Nothing is added to a run that's been paid.
+   */
+  async claimsToPayForMany(
     empIds: string[],
-    startISO: string,
-    endISO: string,
+    sentBefore: string,
+    payrollDate: string,
   ): Promise<Row[]> {
     if (empIds.length === 0) return [];
     const chunks = chunk(empIds, 10_000);
@@ -340,16 +335,28 @@ export class HotQueries {
 
     for (const part of chunks) {
       const q: QueryConfig = {
-        name: 'expenses_by_range_many_v1',
+        name: 'claims_to_pay_many_v1',
         text: `
-          select id, category, amount, employee_id
-          from expenses
-          where employee_id   = any($1::uuid[])
-            and status        = 'pending'
-            and submitted_at >= $2
-            and submitted_at <= $3
+          select e.id, e.category, e.amount, e.employee_id
+          from expenses e
+          where e.employee_id  = any($1::uuid[])
+            and e.status       = 'pending'
+            and e.deleted_at   is null
+            and e.submitted_at < $2::timestamptz
+            and not exists (
+              select 1
+              from payroll p
+              where p.employee_id = e.employee_id
+                and (
+                  (p.payroll_date <> $3::date
+                    and p.reimbursements @> jsonb_build_array(
+                      jsonb_build_object('id', e.id)))
+                  or (p.payroll_date = $3::date and p.payment_status = 'paid')
+                )
+            )
+          order by e.submitted_at, e.id
         `,
-        values: [part, startISO, endISO],
+        values: [part, sentBefore, payrollDate],
       };
 
       const { rows } = await this.pool.query(q);

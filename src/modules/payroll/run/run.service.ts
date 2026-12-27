@@ -38,7 +38,7 @@ import { paySlips } from '../schema/payslip.schema';
 import { SalaryAdvanceService } from '../salary-advance/salary-advance.service';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
 import Decimal from 'decimal.js';
-import { annualPaye } from './paye';
+import { monthlyPaye } from './paye';
 import { endOfPayMonth, startsAfterPayMonth } from './started';
 import { leavingIn, shareOfMonth } from './left';
 import { expenses } from 'src/modules/expenses/schema/expense.schema';
@@ -108,28 +108,12 @@ export class RunService {
     return { allowed: false, covering: false };
   }
 
-  /** A year's PAYE under the Nigeria Tax Act 2025; see ./paye.ts. */
   /** A pay run, only when it's this company's. */
   private ownRun(runId: string, companyId: string) {
     return and(
       eq(payroll.payrollRunId, runId),
       eq(payroll.companyId, companyId),
     );
-  }
-
-  private calculatePAYE(
-    annualSalary: Decimal.Value,
-    pensionDeduction: Decimal.Value,
-    nhfDeduction: Decimal.Value,
-    annualRent: Decimal.Value | null | undefined,
-  ): { paye: Decimal; taxableIncome: Decimal } {
-    const { paye, taxableIncome } = annualPaye({
-      annualGross: annualSalary,
-      annualPension: new Decimal(pensionDeduction).mul(12),
-      annualNhf: new Decimal(nhfDeduction).mul(12),
-      annualRent,
-    });
-    return { paye, taxableIncome };
   }
 
   private percentOf(base: Decimal.Value, pct: Decimal.Value): Decimal {
@@ -188,8 +172,13 @@ export class RunService {
       // HOT: employee deductions active around a date
       this.hot.activeDeductions(employeeId, payrollDate),
 
-      // HOT: bonuses by month range
-      this.hot.bonusesByRange(employeeId, startISO, endOfPayMonth(payrollDate)),
+      // HOT: bonuses this run pays
+      this.hot.bonusesToPay(
+        employeeId,
+        startISO,
+        endOfPayMonth(payrollDate),
+        payrollDate,
+      ),
 
       // HOT: pay group by id
       this.hot.payGroupById(employee.payGroupId!),
@@ -218,6 +207,12 @@ export class RunService {
       (sum, b: any) => sum.plus(toDec(b.amount ?? b.amount_value ?? 0)),
       D_ZERO,
     );
+
+    const bonusesPaid = (bonuses || []).map((b: any) => ({
+      id: b.id,
+      type: b.bonus_type,
+      amount: toDec(b.amount ?? 0).toFixed(2),
+    }));
 
     const totalTaxableAdjustments = taxableAdjustments.reduce(
       (sum, a: any) => sum.plus(toDec(a.amount ?? 0)),
@@ -283,11 +278,10 @@ export class RunService {
       .filter((a) => a.valueType === 'fixed')
       .map((a) => ({
         type: a.type,
-        // A leaver's are for the days they worked, like the rest of their
-        // pay. In full they could be more than it, which stops the whole run.
-        fixed: lastDay
-          ? share.mul(Number(a.fixed)).toDecimalPlaces(2).toNumber()
-          : Number(a.fixed),
+        // In the month they start or leave these are for the days they work,
+        // like the rest of their pay. In full they could be more than it,
+        // which stops the whole run.
+        fixed: share.mul(Number(a.fixed)).toDecimalPlaces(2).toNumber(),
       }));
 
     const fixedSum = fixedAllowances.reduce(
@@ -374,27 +368,36 @@ export class RunService {
 
     const nhfContribution = applyNHF ? percentOf(basicAmt, nhfPct) : D_ZERO;
 
-    const annualizedGross = grossSalary.mul(12);
-
     const applyPAYE = payrollSettings.apply_paye ?? true;
 
     let monthlyPAYE = D_ZERO;
     let monthlyTaxableIncome = D_ZERO;
 
     if (applyPAYE) {
-      const { paye, taxableIncome } = this.calculatePAYE(
-        annualizedGross,
-        employeePensionContribution,
-        nhfContribution,
-        employee.annualRent,
-      );
-
-      monthlyPAYE = toDec(paye)
-        .div(12)
-        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-      monthlyTaxableIncome = toDec(taxableIncome)
-        .div(12)
-        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+      // Bonuses and adjustments come once, so they're one month's pay in the
+      // year, not twelve. Allowances paid as a percentage are the only part of
+      // them that pension leaves out; what's left over goes to basic.
+      const once = totalBonuses.plus(totalTaxableAdjustments);
+      const oncePension = applyPension
+        ? percentOf(percentOf(once, 100 - pctAllowTotal), empPct)
+        : D_ZERO;
+      const onceNhf = applyNHF
+        ? percentOf(
+            percentOf(once, 100 - pctAllowTotal - housingPct - transportPct),
+            nhfPct,
+          )
+        : D_ZERO;
+      const month = monthlyPaye({
+        usual: {
+          gross: grossPay,
+          pension: employeePensionContribution.minus(oncePension),
+          nhf: nhfContribution.minus(onceNhf),
+        },
+        once: { gross: once, pension: oncePension, nhf: onceNhf },
+        annualRent: employee.annualRent,
+      });
+      monthlyPAYE = month.paye;
+      monthlyTaxableIncome = month.taxableIncome;
     }
 
     // Custom & non-taxable
@@ -475,6 +478,7 @@ export class RunService {
           pensionContribution: employeePensionContribution.toFixed(2),
           employerPensionContribution: employerPensionContribution.toFixed(2),
           bonuses: totalBonuses.toFixed(2),
+          bonusItems: bonusesPaid,
           nhfContribution: nhfContribution.toFixed(2),
           payeTax: monthlyPAYE.toFixed(2),
           voluntaryDeductions: deductionBreakdown,
@@ -506,6 +510,7 @@ export class RunService {
             pensionContribution: sql`EXCLUDED.pension_contribution`,
             employerPensionContribution: sql`EXCLUDED.employer_pension_contribution`,
             bonuses: sql`EXCLUDED.bonuses`,
+            bonusItems: sql`EXCLUDED.bonus_items`,
             nhfContribution: sql`EXCLUDED.nhf_contribution`,
             payeTax: sql`EXCLUDED.paye_tax`,
             voluntaryDeductions: sql`EXCLUDED.voluntary_deductions`,
@@ -930,10 +935,11 @@ export class RunService {
       expensesRows,
     ] = await Promise.all([
       this.hot.activeDeductionsForMany(empIds, payrollDate), // -> [{employee_id, ...}, ...]
-      this.hot.bonusesByRangeForMany(
+      this.hot.bonusesToPayForMany(
         empIds,
         startISO,
         endOfPayMonth(payrollDate),
+        payrollDate,
       ), // -> [{employee_id, ...}, ...]
       this.hot.payGroupsByIds(payGroupIds), // -> [{id: pay_group_id, ...}, ...]
       this.hot.groupAllowancesForPayGroups(payGroupIds), // -> [{pay_group_id, ...}, ...]

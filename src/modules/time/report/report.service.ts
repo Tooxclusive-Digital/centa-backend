@@ -25,9 +25,11 @@ import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import {
   dayKeysBetween,
   isWeekendKey,
+  workDayOf,
   workingDayKeys,
   zonedTimeOn,
 } from '../lib/attendance-days';
+import { workDaySql, workedBetween } from '../lib/worked-between';
 import { AT_WORK_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 
 type DailyStatus =
@@ -37,6 +39,11 @@ type DailyStatus =
   | 'weekend'
   | 'holiday'
   | 'on_leave';
+
+const lastDayOf = (yearMonth: string) => {
+  const [year, month] = yearMonth.split('-').map(Number);
+  return `${yearMonth}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
+};
 
 /** Expected at work: on leave isn't absent. */
 const atWork = (status: string | null) =>
@@ -187,13 +194,6 @@ export class ReportService {
       'yyyy-MM-dd',
     );
 
-    // ---- UTC windows for querying DB ----
-    const todayStartUtc = fromZonedTime(`${todayKey}T00:00:00.000`, tz);
-    const todayEndUtc = fromZonedTime(`${todayKey}T23:59:59.999`, tz);
-
-    const yesterdayStartUtc = fromZonedTime(`${yesterdayKey}T00:00:00.000`, tz);
-    const yesterdayEndUtc = fromZonedTime(`${yesterdayKey}T23:59:59.999`, tz);
-
     const s =
       await this.attendanceSettingsService.getAllAttendanceSettings(companyId);
     const workingDaysPerWeek = Number(s['default_working_days'] ?? 5);
@@ -211,8 +211,7 @@ export class ReportService {
           .where(
             and(
               eq(attendanceRecords.companyId, companyId),
-              gte(attendanceRecords.clockIn, todayStartUtc),
-              lte(attendanceRecords.clockIn, todayEndUtc),
+              workedBetween(todayKey, todayKey, tz),
             ),
           )
           .execute(),
@@ -222,8 +221,7 @@ export class ReportService {
           .where(
             and(
               eq(attendanceRecords.companyId, companyId),
-              gte(attendanceRecords.clockIn, yesterdayStartUtc),
-              lte(attendanceRecords.clockIn, yesterdayEndUtc),
+              workedBetween(yesterdayKey, yesterdayKey, tz),
             ),
           )
           .execute(),
@@ -283,23 +281,16 @@ export class ReportService {
       end: new Date(),
     }).map((d) => formatInTimeZone(d, tz, 'yyyy-MM-dd'));
 
-    // One query for last 7 days (UTC window)
-    const last7StartUtc = fromZonedTime(`${last7DayKeys[0]}T00:00:00.000`, tz);
-    const last7EndUtc = fromZonedTime(
-      `${last7DayKeys[last7DayKeys.length - 1]}T23:59:59.999`,
-      tz,
-    );
-
     const last7Recs = await this.db
       .select({
         clockIn: attendanceRecords.clockIn,
+        workDate: attendanceRecords.workDate,
       })
       .from(attendanceRecords)
       .where(
         and(
           eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, last7StartUtc),
-          lte(attendanceRecords.clockIn, last7EndUtc),
+          workedBetween(last7DayKeys[0], todayKey, tz),
         ),
       )
       .execute();
@@ -307,7 +298,7 @@ export class ReportService {
     // group counts by local day key
     const byDayCount = new Map<string, number>();
     for (const r of last7Recs) {
-      const k = formatInTimeZone(new Date(r.clockIn), tz, 'yyyy-MM-dd');
+      const k = workDayOf(r, tz);
       byDayCount.set(k, (byDayCount.get(k) ?? 0) + 1);
     }
 
@@ -331,17 +322,16 @@ export class ReportService {
     );
     const mondayKey = formatInTimeZone(mondayLocal, tz, 'yyyy-MM-dd');
 
-    const wtdStartUtc = fromZonedTime(`${mondayKey}T00:00:00.000`, tz);
-    const wtdEndUtc = todayEndUtc;
-
     const wtdRecs = await this.db
-      .select({ clockIn: attendanceRecords.clockIn })
+      .select({
+        clockIn: attendanceRecords.clockIn,
+        workDate: attendanceRecords.workDate,
+      })
       .from(attendanceRecords)
       .where(
         and(
           eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, wtdStartUtc),
-          lte(attendanceRecords.clockIn, wtdEndUtc),
+          workedBetween(mondayKey, todayKey, tz),
         ),
       )
       .execute();
@@ -364,16 +354,15 @@ export class ReportService {
       workingDayKeys(mondayKey, todayKey, workingDayOptions),
     );
     const wtdAttended = wtdRecs.filter((r) =>
-      wtdKeys.has(formatInTimeZone(new Date(r.clockIn), tz, 'yyyy-MM-dd')),
+      wtdKeys.has(workDayOf(r, tz)),
     ).length;
     const wtdExpected = allEmployees.length * wtdKeys.size;
 
     const wtdAttendanceRate =
       (wtdExpected ? (wtdAttended / wtdExpected) * 100 : 0).toFixed(2) + '%';
 
-    // Month-to-date overtime (clockIn window from month start to today end)
+    // Month-to-date overtime
     const monthStartKey = formatInTimeZone(new Date(), tz, 'yyyy-MM-01');
-    const monthStartUtc = fromZonedTime(`${monthStartKey}T00:00:00.000`, tz);
 
     const overtimeAgg = await this.db
       .select({
@@ -383,8 +372,7 @@ export class ReportService {
       .where(
         and(
           eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, monthStartUtc),
-          lte(attendanceRecords.clockIn, todayEndUtc),
+          workedBetween(monthStartKey, todayKey, tz),
         ),
       )
       .execute();
@@ -402,8 +390,7 @@ export class ReportService {
       .where(
         and(
           eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, monthStartUtc),
-          lte(attendanceRecords.clockIn, todayEndUtc),
+          workedBetween(monthStartKey, todayKey, tz),
           eq(attendanceRecords.isLateArrival, true),
         ),
       )
@@ -432,22 +419,17 @@ export class ReportService {
     }));
 
     // Rolling 30-day absenteeism: expected working days, less approved leave
-    const thirtyDaysAgoUtc = fromZonedTime(
-      `${thirtyDaysAgoKey}T00:00:00.000`,
-      tz,
-    );
-
     const recs30 = await this.db
       .select({
         employeeId: attendanceRecords.employeeId,
         clockIn: attendanceRecords.clockIn,
+        workDate: attendanceRecords.workDate,
       })
       .from(attendanceRecords)
       .where(
         and(
           eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, thirtyDaysAgoUtc),
-          lte(attendanceRecords.clockIn, todayEndUtc),
+          workedBetween(thirtyDaysAgoKey, todayKey, tz),
         ),
       )
       .execute();
@@ -471,7 +453,7 @@ export class ReportService {
     const activeIds = new Set(allEmployees.map((emp: any) => emp.id));
     const attended30 = new Set(
       recs30.flatMap((r) => {
-        const key = formatInTimeZone(new Date(r.clockIn), tz, 'yyyy-MM-dd');
+        const key = workDayOf(r, tz);
         return activeIds.has(r.employeeId) &&
           expectedSet30.has(key) &&
           !leaveDays.get(r.employeeId)?.has(key)
@@ -529,9 +511,6 @@ export class ReportService {
     const tzByEmployee =
       await this.attendanceSettingsService.getEmployeeTimeZones(companyId);
     const dayKey = formatInTimeZone(now, tz, 'yyyy-MM-dd');
-    const startOfDayUtc = fromZonedTime(`${dayKey}T00:00:00.000`, tz);
-    const endOfDayUtc = fromZonedTime(`${dayKey}T23:59:59.999`, tz);
-
     const s =
       await this.attendanceSettingsService.getAllAttendanceSettings(companyId);
 
@@ -544,8 +523,7 @@ export class ReportService {
           .where(
             and(
               eq(attendanceRecords.companyId, companyId),
-              gte(attendanceRecords.clockIn, startOfDayUtc),
-              lte(attendanceRecords.clockIn, endOfDayUtc),
+              workedBetween(dayKey, dayKey, tz),
             ),
           )
           .execute(),
@@ -649,9 +627,6 @@ export class ReportService {
       ? formatInTimeZone(new Date(date), tz, 'yyyy-MM-dd')
       : date;
 
-    const startOfDayUtc = fromZonedTime(`${dayKey}T00:00:00.000`, tz);
-    const endOfDayUtc = fromZonedTime(`${dayKey}T23:59:59.999`, tz);
-
     const s =
       await this.attendanceSettingsService.getAllAttendanceSettings(companyId);
     const isWeekend = isWeekendKey(
@@ -669,8 +644,7 @@ export class ReportService {
           .where(
             and(
               eq(attendanceRecords.companyId, companyId),
-              gte(attendanceRecords.clockIn, startOfDayUtc),
-              lte(attendanceRecords.clockIn, endOfDayUtc),
+              workedBetween(dayKey, dayKey, tz),
             ),
           )
           .execute(),
@@ -767,8 +741,6 @@ export class ReportService {
     const firstKey = `${yearMonth}-01`;
     const lastKey = `${yearMonth}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
     const todayKey = formatInTimeZone(new Date(), tz, 'yyyy-MM-dd');
-    const startOfMonthDay = fromZonedTime(`${firstKey}T00:00:00.000`, tz);
-    const endOfMonthDay = fromZonedTime(`${lastKey}T23:59:59.999`, tz);
 
     // 2) Load all attendance settings in one go
     const s =
@@ -786,31 +758,26 @@ export class ReportService {
     // 4) Approved leave only
     const leaveMap = await this.loadApprovedLeaveDays(companyId);
 
-    // 5) Load attendance by clockIn timestamp instead of a date column
+    // 5) Load attendance
     const recs = await this.db
       .select()
       .from(attendanceRecords)
       .where(
         and(
           eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, startOfMonthDay),
-          lte(attendanceRecords.clockIn, endOfMonthDay),
+          workedBetween(firstKey, lastKey, tz),
         ),
       )
       .execute();
 
-    // build map keyed by “YYYY-MM-DD” derived from clockIn
+    // build map keyed by the “YYYY-MM-DD” each clock-in counts on
     const attendanceMap = new Map<
       string,
       Map<string, typeof attendanceRecords.$inferSelect>
     >();
 
     for (const rec of recs) {
-      const dayKey = formatInTimeZone(
-        rec.clockIn,
-        tzByEmployee.get(rec.employeeId) ?? tz,
-        'yyyy-MM-dd',
-      );
+      const dayKey = workDayOf(rec, tzByEmployee.get(rec.employeeId) ?? tz);
       if (!attendanceMap.has(rec.employeeId)) {
         attendanceMap.set(rec.employeeId, new Map());
       }
@@ -974,6 +941,7 @@ export class ReportService {
     const defaultWorkingDays = Number(s['default_working_days'] ?? 5);
     const lateToleranceMins = Number(s['late_tolerance_minutes'] ?? 10);
 
+    const day = sql<string>`coalesce(${attendanceRecords.workDate}::text, TO_CHAR(${attendanceRecords.clockIn}, 'YYYY-MM-DD'))`;
     const [allEmployees, leaves, holidayRows, attendanceRows, shiftRows] =
       await Promise.all([
         this.employeesService.findAllEmployees(companyId),
@@ -996,9 +964,7 @@ export class ReportService {
         this.db
           .select({
             employeeId: attendanceRecords.employeeId,
-            day: sql<string>`TO_CHAR(${attendanceRecords.clockIn}, 'YYYY-MM-DD')`.as(
-              'day',
-            ),
+            day: day.as('day'),
             firstClockIn: sql<string>`MIN(${attendanceRecords.clockIn})`.as(
               'first_clock_in',
             ),
@@ -1011,10 +977,7 @@ export class ReportService {
               lte(attendanceRecords.clockIn, rangeEnd),
             ),
           )
-          .groupBy(
-            attendanceRecords.employeeId,
-            sql`TO_CHAR(${attendanceRecords.clockIn}, 'YYYY-MM-DD')`,
-          )
+          .groupBy(attendanceRecords.employeeId, day)
           .execute(),
 
         // Shift assignments for the range, loaded once instead of per day.
@@ -1164,9 +1127,7 @@ export class ReportService {
   }
 
   async getLateArrivalsReport(companyId: string, yearMonth: string) {
-    const [year, month] = yearMonth.split('-').map(Number);
-    const start = new Date(year, month - 1, 1);
-    const end = new Date(year, month, 0); // Last day of month
+    const tz = await this.companyTz(companyId);
 
     const lateArrivals = await this.db
       .select({
@@ -1174,14 +1135,14 @@ export class ReportService {
         employeeNumber: employees.employeeNumber,
         name: sql`${employees.firstName} || ' ' || ${employees.lastName}`,
         clockIn: attendanceRecords.clockIn,
+        workDate: attendanceRecords.workDate,
       })
       .from(attendanceRecords)
       .innerJoin(employees, eq(attendanceRecords.employeeId, employees.id))
       .where(
         and(
           eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, start),
-          lte(attendanceRecords.clockIn, end),
+          workedBetween(`${yearMonth}-01`, lastDayOf(yearMonth), tz),
           eq(attendanceRecords.isLateArrival, true),
         ),
       )
@@ -1193,22 +1154,20 @@ export class ReportService {
   // OVERTIME REPORT
 
   async getOvertimeReport(companyId: string, yearMonth: string) {
-    const [year, month] = yearMonth.split('-').map(Number);
-    const start = new Date(year, month - 1, 1);
-    const end = new Date(year, month, 0);
+    const tz = await this.companyTz(companyId);
 
     const overtimeRecords = await this.db
       .select({
         employeeId: attendanceRecords.employeeId,
         clockIn: attendanceRecords.clockIn,
+        workDate: attendanceRecords.workDate,
         overtimeMinutes: attendanceRecords.overtimeMinutes,
       })
       .from(attendanceRecords)
       .where(
         and(
           eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, start),
-          lte(attendanceRecords.clockIn, end),
+          workedBetween(`${yearMonth}-01`, lastDayOf(yearMonth), tz),
           gte(attendanceRecords.overtimeMinutes, 1), // only those who have overtime
         ),
       )
@@ -1223,10 +1182,7 @@ export class ReportService {
     startDate: string,
     endDate: string,
   ) {
-    const startOfMonthDay = new Date(startDate);
-    startOfMonthDay.setHours(0, 0, 0, 0);
-    const endOfMonthDay = new Date(endDate);
-    endOfMonthDay.setHours(23, 59, 59, 999);
+    const tz = await this.companyTz(companyId);
     const allEmployees =
       await this.employeesService.findAllEmployees(companyId);
 
@@ -1234,20 +1190,20 @@ export class ReportService {
       .select({
         employeeId: attendanceRecords.employeeId,
         clockIn: attendanceRecords.clockIn,
+        workDate: attendanceRecords.workDate,
       })
       .from(attendanceRecords)
       .where(
         and(
           eq(attendanceRecords.companyId, companyId),
-          gte(attendanceRecords.clockIn, startOfMonthDay),
-          lte(attendanceRecords.clockIn, endOfMonthDay),
+          workedBetween(startDate.slice(0, 10), endDate.slice(0, 10), tz),
         ),
       )
       .execute();
 
     const attendanceSet = new Set(
       attendanceRecordsList.map(
-        (rec) => `${rec.employeeId}-${rec.clockIn.toISOString().split('T')[0]}`,
+        (rec) => `${rec.employeeId}-${workDayOf(rec, tz)}`,
       ),
     );
 
@@ -1303,19 +1259,13 @@ export class ReportService {
           .select({
             employeeId: attendanceRecords.employeeId,
             clockIn: attendanceRecords.clockIn,
+            workDate: attendanceRecords.workDate,
           })
           .from(attendanceRecords)
           .where(
             and(
               eq(attendanceRecords.companyId, companyId),
-              gte(
-                attendanceRecords.clockIn,
-                fromZonedTime(`${firstKey}T00:00:00.000`, tz),
-              ),
-              lte(
-                attendanceRecords.clockIn,
-                fromZonedTime(`${lastKey}T23:59:59.999`, tz),
-              ),
+              workedBetween(firstKey, lastKey, tz),
             ),
           )
           .execute(),
@@ -1333,11 +1283,7 @@ export class ReportService {
 
     const attendedByEmployee = new Map<string, Set<string>>();
     for (const rec of recs) {
-      const key = formatInTimeZone(
-        new Date(rec.clockIn),
-        tzByEmployee.get(rec.employeeId) ?? tz,
-        'yyyy-MM-dd',
-      );
+      const key = workDayOf(rec, tzByEmployee.get(rec.employeeId) ?? tz);
       const days = attendedByEmployee.get(rec.employeeId) ?? new Set<string>();
       days.add(key);
       attendedByEmployee.set(rec.employeeId, days);
@@ -1413,6 +1359,7 @@ export class ReportService {
     yearMonth: string,
     filters?: { locationId?: string; departmentId?: string },
   ) {
+    const tz = await this.companyTz(companyId);
     const from = `${yearMonth}-01`;
     const to = new Date(
       new Date(from).getFullYear(),
@@ -1481,10 +1428,7 @@ export class ReportService {
           attendanceRecords,
           and(
             eq(attendanceRecords.employeeId, employeeShifts.employeeId),
-            eq(
-              sql`${attendanceRecords.clockIn}::date`,
-              employeeShifts.shiftDate,
-            ),
+            eq(workDaySql(tz), employeeShifts.shiftDate),
             eq(attendanceRecords.companyId, companyId),
           ),
         )
@@ -1574,7 +1518,7 @@ export class ReportService {
              AND COALESCE(${attendanceRecords.isLateArrival}, false) = true
             THEN GREATEST(0, ROUND(
               EXTRACT(EPOCH FROM (
-                ${attendanceRecords.clockIn}
+                (${attendanceRecords.clockIn} at time zone 'UTC' at time zone ${tz})
                 - (${employeeShifts.shiftDate}::date + ${shifts.startTime}::time)
               )) / 60
             ))
@@ -1590,7 +1534,7 @@ export class ReportService {
         and(
           eq(attendanceRecords.employeeId, employeeShifts.employeeId),
           eq(attendanceRecords.companyId, companyId),
-          eq(sql`${attendanceRecords.clockIn}::date`, employeeShifts.shiftDate),
+          eq(workDaySql(tz), employeeShifts.shiftDate),
         ),
       )
       .leftJoin(companyLocations, eq(companyLocations.id, shifts.locationId))
@@ -1639,6 +1583,7 @@ export class ReportService {
     yearMonth: string,
     filters?: { locationId?: string; departmentId?: string },
   ) {
+    const tz = await this.companyTz(companyId);
     const from = `${yearMonth}-01`;
     const to = new Date(
       new Date(from).getFullYear(),
@@ -1710,10 +1655,7 @@ export class ReportService {
           and(
             eq(attendanceRecords.employeeId, employeeShifts.employeeId),
             eq(attendanceRecords.companyId, companyId),
-            eq(
-              sql`${attendanceRecords.clockIn}::date`,
-              employeeShifts.shiftDate,
-            ),
+            eq(workDaySql(tz), employeeShifts.shiftDate),
           ),
         )
         .where(and(...conditions))
@@ -1758,10 +1700,7 @@ export class ReportService {
           and(
             eq(attendanceRecords.employeeId, employeeShifts.employeeId),
             eq(attendanceRecords.companyId, companyId),
-            eq(
-              sql`${attendanceRecords.clockIn}::date`,
-              employeeShifts.shiftDate,
-            ),
+            eq(workDaySql(tz), employeeShifts.shiftDate),
           ),
         )
         .leftJoin(companyLocations, eq(companyLocations.id, shifts.locationId))

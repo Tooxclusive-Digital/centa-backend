@@ -6,11 +6,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, asc, count, eq, inArray } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, or } from 'drizzle-orm';
 import { format } from 'date-fns';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { companies, employees } from 'src/drizzle/schema';
+import { companies, companyRoles, employees, users } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
 import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 import { SubscriptionRenewalEmailService } from 'src/modules/notification/services/subscription-renewal-email.service';
@@ -531,23 +531,69 @@ export class SubscriptionsService {
     return { bankName, accountName, accountNumber };
   }
 
-  /** Notices go to the billing email on file, and only there. */
+  /**
+   * Notices go to the billing email. Sign-up doesn't ask for one, so without
+   * it they go to the company's main contact, and failing that to whoever has
+   * run the account longest: the person who signed up, unless they've left.
+   */
   private async recipientsFor(companyId: string) {
     const [company] = await this.db
       .select({
         name: companies.name,
         billingEmail: companies.billingEmail,
         billingContactName: companies.billingContactName,
+        primaryContactEmail: companies.primaryContactEmail,
+        primaryContactName: companies.primaryContactName,
       })
       .from(companies)
       .where(eq(companies.id, companyId))
       .limit(1)
       .execute();
-    if (!company?.billingEmail) return null;
+    if (!company) return null;
+    if (company.billingEmail) {
+      return {
+        company,
+        to: [company.billingEmail],
+        contactName: company.billingContactName,
+        isBillingEmail: true,
+      };
+    }
+    if (company.primaryContactEmail) {
+      return {
+        company,
+        to: [company.primaryContactEmail],
+        contactName: company.primaryContactName,
+        isBillingEmail: false,
+      };
+    }
+
+    const [admin] = await this.db
+      .select({ email: users.email, firstName: users.firstName })
+      .from(users)
+      .innerJoin(companyRoles, eq(companyRoles.id, users.companyRoleId))
+      .leftJoin(employees, eq(employees.userId, users.id))
+      .where(
+        and(
+          eq(users.companyId, companyId),
+          eq(users.isVerified, true),
+          inArray(companyRoles.name, ['super_admin', 'admin', 'hr_manager']),
+          or(
+            isNull(employees.id),
+            inArray(employees.employmentStatus, [
+              ...CURRENT_EMPLOYMENT_STATUSES,
+            ]),
+          ),
+        ),
+      )
+      .orderBy(asc(users.createdAt))
+      .limit(1)
+      .execute();
+    if (!admin) return null;
     return {
       company,
-      to: [company.billingEmail],
-      contactName: company.billingContactName,
+      to: [admin.email],
+      contactName: admin.firstName,
+      isBillingEmail: false,
     };
   }
 
@@ -582,7 +628,9 @@ export class SubscriptionsService {
     const recipients = await this.recipientsFor(companyId);
     if (!recipients?.to.length) {
       if (opts?.force) {
-        throw new BadRequestException('This company has no billing email.');
+        throw new BadRequestException(
+          'This company has no billing email, main contact or admin to write to.',
+        );
       }
       return false;
     }
@@ -593,6 +641,7 @@ export class SubscriptionsService {
     const props = {
       contactName: recipients.contactName,
       companyName: recipients.company.name,
+      isBillingEmail: recipients.isBillingEmail,
       planName: sub.plan.name,
       cycleLabel: CYCLE_LABELS[sub.billingCycle],
       amount: amount != null ? naira(amount) : null,

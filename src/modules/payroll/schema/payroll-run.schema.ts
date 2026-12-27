@@ -56,6 +56,8 @@ export const payroll = pgTable(
 
     // Additions
     bonuses: decimal('bonuses', { precision: 15, scale: 2 }).default('0.00'),
+    /** The bonuses in it, so each is only ever in one run. */
+    bonusItems: jsonb('bonus_items').default([]),
     reimbursements: jsonb('reimbursements').default('[]'),
 
     salaryAdvance: decimal('salary_advance', {

@@ -1,4 +1,5 @@
 import { CacheService } from 'src/common/cache/cache.service';
+import { annualPaye } from 'src/modules/payroll/run/paye';
 import { GenerateReportService } from 'src/modules/payroll/report/generate-report.service';
 import { addReferenceData, importDemoEmployees } from './fixtures';
 import { startApp, type Harness } from './harness';
@@ -120,6 +121,62 @@ describe('bonuses in a pay run', () => {
     expect(await payOf(ada, '2026-11-30')).toMatchObject({ bonuses: 30 });
   });
 
+  const items = async (employeeId: string, date: string) => {
+    const [row] = await h.sql<{ items: { type: string; amount: string }[] }>(
+      `select bonus_items as items from payroll
+       where employee_id = $1 and payroll_date = $2`,
+      [employeeId, date],
+    );
+    return row.items.map((item) => item.amount);
+  };
+  const monthsOf = async (employeeId: string) =>
+    (
+      (await h.api('GET', '/api/bonuses', { token })).data as {
+        employee_id: string;
+        amount: string;
+        payroll_month: string | null;
+      }[]
+    )
+      .filter((b) => b.employee_id === employeeId)
+      .map((b) => `${Number(b.amount)}:${b.payroll_month}`);
+
+  it('pays one added after its month was run in the next run, once', async () => {
+    await run('2027-01-31');
+    await h.sql(
+      `update payroll set payment_status = 'paid' where payroll_date = '2027-01-31' and company_id = $1`,
+      [companyId],
+    );
+    await bonus(ada, '7000', '2027-01-31');
+    expect(await monthsOf(ada)).toContain('7000:null');
+    await bonus(ada, '500', '2027-02-10');
+    // From before late ones were carried over: only its own month pays it.
+    await bonus(ada, '9000', '2026-12-05');
+    await h.sql(
+      'update payroll_bonuses set carry_over = false where employee_id = $1 and amount = 9000',
+      [ada],
+    );
+
+    // A second run in the month, and working one out again, pay nothing twice.
+    for (const date of ['2027-02-14', '2027-02-14', '2027-02-28']) {
+      await run(date);
+    }
+    expect(await payOf(ada, '2027-02-14')).toMatchObject({ bonuses: 7500 });
+    expect(await items(ada, '2027-02-14')).toEqual(['7000.00', '500.00']);
+    expect(await payOf(ada, '2027-02-28')).toMatchObject({ bonuses: 0 });
+    expect(await monthsOf(ada)).toEqual(
+      expect.arrayContaining(['7000:2027-02', '500:2027-02', '9000:2026-12']),
+    );
+
+    // Thrown away, the next run takes them.
+    const [{ id }] = await h.sql<{ id: string }>(
+      `select payroll_run_id as id from payroll where company_id = $1 and payroll_date = '2027-02-14' limit 1`,
+      [companyId],
+    );
+    await h.api('DELETE', `/api/payroll/${id}/discard`, { token });
+    await run('2027-02-28');
+    expect(await payOf(ada, '2027-02-28')).toMatchObject({ bonuses: 7500 });
+  });
+
   describe('with taxes on', () => {
     let runId: string;
     let paid: Pay;
@@ -135,6 +192,31 @@ describe('bonuses in a pay run', () => {
       expect(paid.bonuses).toBe(100000);
       expect(paid.deductions).toBeGreaterThan(0);
       expect(paid.net).toBeCloseTo(paid.gross - paid.deductions, 2);
+    });
+
+    it('counts the bonus once in the year for tax', async () => {
+      await run('2027-03-31');
+      await bonus(kemi, '1000000', '2027-04-15');
+      await run('2027-04-30');
+      const taxOf = async (date: string) =>
+        (
+          await h.sql<{ paye: number; gross: number; pension: number }>(
+            `select paye_tax::float as paye, gross_salary::float as gross,
+                    pension_contribution::float as pension
+             from payroll where employee_id = $1 and payroll_date = $2`,
+            [kemi, date],
+          )
+        )[0];
+      const usual = await taxOf('2027-03-31');
+      const april = await taxOf('2027-04-30');
+      const year = (bonusGross: number, bonusPension: number) =>
+        annualPaye({
+          annualGross: usual.gross * 12 + bonusGross,
+          annualPension: usual.pension * 12 + bonusPension,
+        }).paye.toNumber();
+      const added = year(1000000, april.pension - usual.pension) - year(0, 0);
+      expect(added).toBeGreaterThan(0);
+      expect(april.paye - usual.paye).toBeCloseTo(added, 0);
     });
 
     it('makes the payment schedule add up', async () => {

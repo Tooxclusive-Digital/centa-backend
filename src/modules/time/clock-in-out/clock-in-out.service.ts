@@ -5,7 +5,7 @@ import {
   attendanceRecords,
   companyLocations,
 } from 'src/drizzle/schema';
-import { eq, and, gte, lte, or, isNull } from 'drizzle-orm';
+import { eq, and, or, isNull } from 'drizzle-orm';
 import { holidays } from 'src/modules/leave/schema/holidays.schema';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
@@ -23,7 +23,9 @@ import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import { AdjustAttendanceDto } from './dto/adjust-attendance.dto';
 import { CacheService } from 'src/common/cache/cache.service';
 import { employeeAllowedLocations } from 'src/modules/core/company/schema/employee-allowed-locations.schema';
-import { zonedTimeOn } from '../lib/attendance-days';
+import { addDaysKey, shiftOn, workDayOf } from '../lib/attendance-days';
+import { workedBetween } from '../lib/worked-between';
+import { WorkingHoursService } from './working-hours.service';
 import { TeamScopeService } from 'src/common/team-scope/team-scope.service';
 
 type DayStatus =
@@ -40,7 +42,7 @@ type DayStatus =
  * Part of every cache key for results the attendance rules shape. Change it
  * when those rules change, so results cached under the old rules are ignored.
  */
-const RULES = 'rules:rota-v2';
+const RULES = 'rules:nights-v3';
 @Injectable()
 export class ClockInOutService {
   constructor(
@@ -52,6 +54,7 @@ export class ClockInOutService {
     private readonly reportService: ReportService,
     private readonly cache: CacheService,
     private readonly scope: TeamScopeService,
+    private readonly hours: WorkingHoursService,
   ) {}
 
   /** ---------- small helpers ---------- */
@@ -91,14 +94,6 @@ export class ClockInOutService {
     return R * c <= radiusInKm;
   }
 
-  /** local yyyy-MM-dd + its UTC window for that timezone */
-  private getTodayWindow(tz: string) {
-    const localDate = formatInTimeZone(new Date(), tz, 'yyyy-MM-dd');
-    const startOfDayUtc = fromZonedTime(`${localDate}T00:00:00.000`, tz);
-    const endOfDayUtc = fromZonedTime(`${localDate}T23:59:59.999`, tz);
-    return { localDate, startOfDayUtc, endOfDayUtc };
-  }
-
   /** Settings are stored as JSON, but older rows can hold "true" or "false". */
   private isOn(value: unknown) {
     return value === true || value === 'true';
@@ -122,15 +117,8 @@ export class ClockInOutService {
     return Boolean(row);
   }
 
-  /** per-request memo for settings (avoid multiple reads in same request) */
-  private settingsMemo = new Map<string, Record<string, any>>();
-  private async getSettings(companyId: string) {
-    const cached = this.settingsMemo.get(companyId);
-    if (cached) return cached;
-    const s =
-      await this.attendanceSettingsService.getAllAttendanceSettings(companyId);
-    this.settingsMemo.set(companyId, s);
-    return s;
+  private getSettings(companyId: string) {
+    return this.attendanceSettingsService.getAllAttendanceSettings(companyId);
   }
 
   /** ---------- location checks (cached) ---------- */
@@ -244,79 +232,51 @@ export class ClockInOutService {
         )),
     );
     const now = new Date(); // UTC
-    const { localDate, startOfDayUtc, endOfDayUtc } = this.getTodayWindow(tz);
+    const localDate = formatInTimeZone(now, tz, 'yyyy-MM-dd');
 
-    // check duplicate in local day
-    const [existing] = await this.db
-      .select({ id: attendanceRecords.id })
-      .from(attendanceRecords)
-      .where(
-        and(
-          eq(attendanceRecords.employeeId, employee.id),
-          eq(attendanceRecords.companyId, user.companyId),
-          gte(attendanceRecords.clockIn, startOfDayUtc),
-          lte(attendanceRecords.clockIn, endOfDayUtc),
-        ),
-      )
-      .limit(1)
-      .execute();
-
-    if (existing)
+    if (await this.hours.recordOn(employee.id, user.companyId, localDate, tz)) {
       throw new BadRequestException('You have already clocked in today.');
+    }
+
+    // After midnight, someone late for last night's shift is on that one.
+    const dayKey = await this.hours.dayForClockIn(
+      employee.id,
+      user.companyId,
+      tz,
+      now,
+    );
 
     const settings = await this.getSettings(user.companyId);
-    const useShifts = settings['use_shifts'] ?? false;
     const forceClockIn = dto.forceClockIn ?? false;
 
     if (
       this.isOn(settings['block_on_holiday']) &&
       !forceClockIn &&
-      (await this.isPublicHoliday(user.companyId, localDate))
+      (await this.isPublicHoliday(user.companyId, dayKey))
     ) {
       throw new BadRequestException('You cannot clock in on a public holiday.');
     }
 
     await this.checkLocation(dto.latitude, dto.longitude, employee);
 
-    if (useShifts) {
-      const shift = await this.employeeShiftsService.getActiveShiftForEmployee(
+    if (!forceClockIn) {
+      const due = await this.hours.hoursOn(
         employee.id,
         user.companyId,
-        localDate,
+        dayKey,
+        tz,
       );
-      if (!shift && !forceClockIn) {
+      if (!due) {
         throw new BadRequestException(
           'You do not have an active shift assigned today.',
         );
       }
-      if (shift) {
-        const shiftStartUtc = fromZonedTime(
-          `${localDate}T${shift.startTime}`,
-          tz,
+      if (now < due.earliest) {
+        throw new BadRequestException(
+          due.shift && !due.shift.allowEarlyClockIn
+            ? 'You cannot clock in before your shift start time.'
+            : 'You are clocking in too early.',
         );
-        if (shift.allowEarlyClockIn) {
-          const earliest = new Date(
-            shiftStartUtc.getTime() - (shift.earlyClockInMinutes ?? 0) * 60000,
-          );
-          if (now < earliest && !forceClockIn) {
-            throw new BadRequestException('You are clocking in too early.');
-          }
-        } else if (now < shiftStartUtc && !forceClockIn) {
-          throw new BadRequestException(
-            'You cannot clock in before your shift start time.',
-          );
-        }
-      }
-    } else {
-      const startTime = settings['default_start_time'] ?? '09:00';
-      const window = Number(settings['early_clock_in_window_minutes'] ?? 15);
-      const earlyWindow = Number.isFinite(window) ? window : 15;
-      const earliest = new Date(
-        fromZonedTime(`${localDate}T${startTime}:00`, tz).getTime() -
-          earlyWindow * 60000,
-      );
-      if (now < earliest && !forceClockIn) {
-        throw new BadRequestException('You are clocking in too early.');
       }
     }
 
@@ -326,6 +286,7 @@ export class ClockInOutService {
         companyId: user.companyId,
         employeeId: employee.id,
         clockIn: now,
+        workDate: dayKey === localDate ? null : dayKey,
         createdAt: now,
         updatedAt: now,
       })
@@ -344,22 +305,13 @@ export class ClockInOutService {
           user.companyId,
         )),
     );
-    const { localDate, startOfDayUtc, endOfDayUtc } = this.getTodayWindow(zone);
     const now = new Date();
-
-    const [attendance] = await this.db
-      .select()
-      .from(attendanceRecords)
-      .where(
-        and(
-          eq(attendanceRecords.employeeId, employee.id),
-          eq(attendanceRecords.companyId, user.companyId),
-          gte(attendanceRecords.clockIn, startOfDayUtc),
-          lte(attendanceRecords.clockIn, endOfDayUtc),
-        ),
-      )
-      .limit(1)
-      .execute();
+    const { record: attendance, dayKey } = await this.hours.current(
+      employee.id,
+      user.companyId,
+      zone,
+      now,
+    );
 
     if (!attendance)
       throw new BadRequestException('You have not clocked in today.');
@@ -374,58 +326,25 @@ export class ClockInOutService {
     );
 
     const s = await this.getSettings(user.companyId);
-    const useShifts = s['use_shifts'] ?? false;
-
     let isLateArrival = false;
     let isEarlyDeparture = false;
     let overtimeMinutes = 0;
 
-    if (useShifts) {
-      const shift = await this.employeeShiftsService.getActiveShiftForEmployee(
-        employee.id,
-        user.companyId,
-        localDate,
-      );
-      if (shift) {
-        const shiftStartUtc = fromZonedTime(
-          `${localDate}T${shift.startTime}`,
-          zone,
-        );
-        const shiftEndUtc = fromZonedTime(
-          `${localDate}T${shift.endTime}`,
-          zone,
-        );
-        const tol = shift.lateToleranceMinutes ?? 10;
-
-        if (checkInTime.getTime() > shiftStartUtc.getTime() + tol * 60000)
-          isLateArrival = true;
-        if (now.getTime() < shiftEndUtc.getTime()) isEarlyDeparture = true;
-        if (now.getTime() > shiftEndUtc.getTime()) {
-          // Time after the shift only counts up to its late clock-out
-          // allowance, and not at all when late clock-out is off.
-          const allowance = shift.allowLateClockOut
-            ? Math.max(shift.lateClockOutMinutes ?? 0, 0)
-            : 0;
-          overtimeMinutes = Math.min(
-            Math.floor((now.getTime() - shiftEndUtc.getTime()) / 60000),
-            allowance,
-          );
-        }
-      }
-    } else {
-      const startTime = s['default_start_time'] ?? '09:00';
-      const endTime = s['default_end_time'] ?? '17:00';
-      const tol = parseInt(s['late_tolerance_minutes'] ?? '10', 10);
-
-      const startUtc = fromZonedTime(`${localDate}T${startTime}:00`, zone);
-      const endUtc = fromZonedTime(`${localDate}T${endTime}:00`, zone);
-
-      if (checkInTime.getTime() > startUtc.getTime() + tol * 60000)
-        isLateArrival = true;
-      if (now.getTime() < endUtc.getTime()) isEarlyDeparture = true;
-      if (now.getTime() > endUtc.getTime()) {
-        overtimeMinutes = Math.floor(
-          (now.getTime() - endUtc.getTime()) / 60000,
+    const due = await this.hours.hoursOn(
+      employee.id,
+      user.companyId,
+      dayKey,
+      zone,
+    );
+    if (due) {
+      isLateArrival =
+        checkInTime.getTime() >
+        due.start.getTime() + due.toleranceMinutes * 60000;
+      isEarlyDeparture = now < due.end;
+      if (now > due.end) {
+        overtimeMinutes = Math.min(
+          Math.floor((now.getTime() - due.end.getTime()) / 60000),
+          due.overtimeUpTo,
         );
       }
     }
@@ -472,39 +391,13 @@ export class ClockInOutService {
           companyId,
         )),
     );
-    const todayLocal = formatInTimeZone(new Date(), zone, 'yyyy-MM-dd');
-    const startOfDayUtc = fromZonedTime(`${todayLocal}T00:00:00.000`, zone);
-    const endOfDayUtc = fromZonedTime(`${todayLocal}T23:59:59.999`, zone);
-
-    return this.cache.getOrSetVersioned(
-      companyId,
-      ['attendance', 'status', employeeId, todayLocal],
-      async () => {
-        const [attendance] = await this.db
-          .select({
-            clockIn: attendanceRecords.clockIn,
-            clockOut: attendanceRecords.clockOut,
-          })
-          .from(attendanceRecords)
-          .where(
-            and(
-              eq(attendanceRecords.employeeId, employeeId),
-              eq(attendanceRecords.companyId, companyId),
-              gte(attendanceRecords.clockIn, startOfDayUtc),
-              lte(attendanceRecords.clockIn, endOfDayUtc),
-            ),
-          )
-          .limit(1)
-          .execute();
-
-        if (!attendance) return { status: 'absent' as const };
-        return {
-          status: 'present' as const,
-          checkInTime: attendance.clockIn,
-          checkOutTime: attendance.clockOut ?? null,
-        };
-      },
-    );
+    const { record } = await this.hours.current(employeeId, companyId, zone);
+    if (!record) return { status: 'absent' as const };
+    return {
+      status: 'present' as const,
+      checkInTime: record.clockIn,
+      checkOutTime: record.clockOut ?? null,
+    };
   }
 
   async getDailyDashboardStats(companyId: string) {
@@ -606,35 +499,25 @@ export class ClockInOutService {
 
     return this.cache.getOrSetVersioned(
       companyId,
-      ['attendance', 'employee', employeeId, 'by-date', target],
+      ['attendance', 'employee', employeeId, 'by-date', target, RULES],
       async () => {
         // The employee's day and times, not the server's (UTC).
         const tz = await this.attendanceSettingsService.getEmployeeTimeZone(
           employeeId,
           companyId,
         );
-        const startOfDay = fromZonedTime(`${target}T00:00:00.000`, tz);
-        const endOfDay = fromZonedTime(`${target}T23:59:59.999`, tz);
-
         const s = await this.getSettings(companyId);
         const useShifts = s['use_shifts'] ?? false;
         const defaultStartTimeStr = s['default_start_time'] ?? '09:00';
         const lateToleranceMins = Number(s['late_tolerance_minutes'] ?? 10);
         const endDefault = s['default_end_time'] ?? '17:00';
 
-        const [rec] = await this.db
-          .select()
-          .from(attendanceRecords)
-          .where(
-            and(
-              eq(attendanceRecords.employeeId, employeeId),
-              eq(attendanceRecords.companyId, companyId),
-              gte(attendanceRecords.clockIn, startOfDay),
-              lte(attendanceRecords.clockIn, endOfDay),
-            ),
-          )
-          .limit(1)
-          .execute();
+        const rec = await this.hours.recordOn(
+          employeeId,
+          companyId,
+          target,
+          tz,
+        );
 
         if (!rec) {
           return {
@@ -668,8 +551,12 @@ export class ClockInOutService {
           }
         }
 
-        const shiftStart = zonedTimeOn(target, startTimeStr, tz);
-        const shiftEnd = zonedTimeOn(target, endTimeStr, tz);
+        const { start: shiftStart, end: shiftEnd } = shiftOn(
+          target,
+          startTimeStr,
+          endTimeStr,
+          tz,
+        );
         const checkIn = new Date(rec.clockIn);
         const checkOut = rec.clockOut ? new Date(rec.clockOut) : null;
 
@@ -709,6 +596,8 @@ export class ClockInOutService {
       checkInTime: string | null;
       checkOutTime: string | null;
       status: DayStatus;
+      /** Clock-out can be the next day, so the times alone don't say. */
+      workedMinutes?: number | null;
     }>;
   }> {
     const tz = await this.attendanceSettingsService.getEmployeeTimeZone(
@@ -727,9 +616,6 @@ export class ClockInOutService {
           new Date(y, m, 0).getDate(),
         ).padStart(2, '0')}`;
 
-        const startUtc = fromZonedTime(`${firstDay}T00:00:00.000`, tz);
-        const endUtc = fromZonedTime(`${lastDay}T23:59:59.999`, tz);
-
         const allDays = eachDayOfInterval({
           start: new Date(firstDay),
           end: new Date(lastDay),
@@ -742,21 +628,21 @@ export class ClockInOutService {
           .select({
             clockIn: attendanceRecords.clockIn,
             clockOut: attendanceRecords.clockOut,
+            workDate: attendanceRecords.workDate,
           })
           .from(attendanceRecords)
           .where(
             and(
               eq(attendanceRecords.employeeId, employeeId),
               eq(attendanceRecords.companyId, companyId),
-              gte(attendanceRecords.clockIn, startUtc),
-              lte(attendanceRecords.clockIn, endUtc),
+              workedBetween(firstDay, lastDay, tz),
             ),
           )
           .execute();
 
         const byDay = new Map<string, (typeof recs)[number]>();
         for (const r of recs) {
-          const key = formatInTimeZone(new Date(r.clockIn), tz, 'yyyy-MM-dd');
+          const key = workDayOf(r, tz);
           if (!byDay.has(key)) byDay.set(key, r);
         }
 
@@ -788,6 +674,7 @@ export class ClockInOutService {
           checkInTime: string | null;
           checkOutTime: string | null;
           status: DayStatus;
+          workedMinutes?: number | null;
         }[] = [];
 
         for (const dateKey of days) {
@@ -801,6 +688,9 @@ export class ClockInOutService {
               : null,
             checkOutTime: rec?.clockOut
               ? formatInTimeZone(new Date(rec.clockOut), tz, 'HH:mm:ss')
+              : null,
+            workedMinutes: rec?.clockOut
+              ? Math.floor((+rec.clockOut - +rec.clockIn) / 60000)
               : null,
           };
 
@@ -850,15 +740,11 @@ export class ClockInOutService {
             shiftStartUtc.getTime() + tol * 60000,
           );
 
-          const ci = new Date(rec.clockIn);
-          const isLate = ci.getTime() > lateBoundaryUtc.getTime();
-
+          const isLate =
+            new Date(rec.clockIn).getTime() > lateBoundaryUtc.getTime();
           out.push({
             date: dateKey,
-            checkInTime: formatInTimeZone(ci, tz, 'HH:mm:ss'),
-            checkOutTime: rec.clockOut
-              ? formatInTimeZone(new Date(rec.clockOut), tz, 'HH:mm:ss')
-              : null,
+            ...times,
             status: isLate ? 'late' : 'present',
           });
         }
@@ -875,7 +761,10 @@ export class ClockInOutService {
     ip: string,
   ) {
     const [target] = await this.db
-      .select({ employeeId: attendanceRecords.employeeId })
+      .select({
+        employeeId: attendanceRecords.employeeId,
+        workDate: attendanceRecords.workDate,
+      })
       .from(attendanceRecords)
       .where(
         and(
@@ -914,15 +803,36 @@ export class ClockInOutService {
     if (!attendanceRecord)
       throw new BadRequestException('Attendance record not found.');
 
+    // Still after midnight on last night's shift, or on its own day now.
+    let workDate = target.workDate;
+    if (workDate && dto.adjustedClockIn) {
+      const tz = await this.attendanceSettingsService.getEmployeeTimeZone(
+        target.employeeId,
+        user.companyId,
+      );
+      const day = formatInTimeZone(
+        new Date(dto.adjustedClockIn),
+        tz,
+        'yyyy-MM-dd',
+      );
+      if (day !== addDaysKey(workDate, 1)) workDate = null;
+    }
+
+    const clockIn = dto.adjustedClockIn
+      ? new Date(dto.adjustedClockIn)
+      : attendanceRecord.clockIn;
+    const clockOut = dto.adjustedClockOut
+      ? new Date(dto.adjustedClockOut)
+      : attendanceRecord.clockOut;
     await this.db
       .update(attendanceRecords)
       .set({
-        clockIn: dto.adjustedClockIn
-          ? new Date(dto.adjustedClockIn)
-          : attendanceRecords.clockIn,
-        clockOut: dto.adjustedClockOut
-          ? new Date(dto.adjustedClockOut)
-          : attendanceRecords.clockOut,
+        workDate,
+        clockIn,
+        clockOut,
+        workDurationMinutes: clockOut
+          ? Math.floor((clockOut.getTime() - clockIn.getTime()) / 60000)
+          : null,
       })
       .where(eq(attendanceRecords.id, attendanceRecordId))
       .execute();

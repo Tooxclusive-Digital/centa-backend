@@ -25,6 +25,8 @@ export interface SubscriptionRenewalHtmlProps {
   bank: { bankName: string; accountName: string; accountNumber: string };
   /** The dashboard's billing page, if we have its address. */
   billingUrl?: string;
+  /** False when it went to the main contact or an admin instead. */
+  isBillingEmail: boolean;
   replyTo: string;
 }
 
@@ -38,7 +40,8 @@ export function whenDue(daysLeft: number, dueOn: string): string {
 
 /**
  * The one billing email: the subscription is due, here's how to pay by
- * transfer. Sent to the company's billing email before the due date.
+ * transfer. Sent before the due date to the company's billing email, or its
+ * main contact or an admin while there isn't one.
  */
 export const subscriptionRenewalHtml = (
   p: SubscriptionRenewalHtmlProps,
@@ -115,6 +118,8 @@ export const subscriptionRenewalHtml = (
         showLink: true,
       },
     ],
-    footerNote: `You're getting this because this address is the billing email for ${esc(p.companyName)} on CentaHR. To change it, update the billing details in your company settings, or write to ${mailto(p.replyTo)}.`,
+    footerNote: p.isBillingEmail
+      ? `You're getting this because this address is the billing email for ${esc(p.companyName)} on CentaHR. To change it, update the billing details in your company settings, or write to ${mailto(p.replyTo)}.`
+      : `You're getting this because ${esc(p.companyName)} has no billing email on CentaHR yet. To send these to someone else, add one under Settings, Billing, or write to ${mailto(p.replyTo)}.`,
   });
 };

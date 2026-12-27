@@ -191,6 +191,20 @@ describe('marking a pay run as paid', () => {
       deductions: 1,
       filings: 2,
     });
+    // Each remittance knows the day staff were paid, for its due date.
+    const filings = await h
+      .get(TaxService)
+      .getCompanyTaxFilings(company.companyId);
+    const statutory = filings.filter((f) => 'paid_on' in f);
+    expect(statutory.map((f) => f.tax_type).sort()).toEqual([
+      'PAYE',
+      'Pension',
+    ]);
+    for (const filing of statutory) {
+      expect(filing).toMatchObject({
+        paid_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      });
+    }
     // This company's payslips only, though the other's are for the same month.
     const slips = await h.sql<{ company_id: string }>(
       'select distinct company_id from payslips where id = any($1::uuid[])',

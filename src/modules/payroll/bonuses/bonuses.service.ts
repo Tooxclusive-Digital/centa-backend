@@ -1,7 +1,7 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq, and } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 
 import { AuditService } from 'src/modules/audit/audit.service';
 import { CacheService } from 'src/common/cache/cache.service';
@@ -100,33 +100,38 @@ export class BonusesService {
   // read
   // -------------------------------------------------------
   async findAll(companyId: string) {
-    return this.cache.getOrSetVersioned(
-      companyId,
-      ['bonuses', 'active'],
-      async () => {
-        return await this.db
-          .select({
-            id: payrollBonuses.id,
-            employee_id: payrollBonuses.employeeId,
-            amount: payrollBonuses.amount,
-            bonus_type: payrollBonuses.bonusType,
-            first_name: employees.firstName,
-            last_name: employees.lastName,
-            effective_date: payrollBonuses.effectiveDate,
-            status: payrollBonuses.status,
-          })
-          .from(payrollBonuses)
-          .where(
-            and(
-              eq(payrollBonuses.companyId, companyId),
-              eq(payrollBonuses.status, 'active'),
-            ),
-          )
-          .leftJoin(employees, eq(payrollBonuses.employeeId, employees.id))
-          .execute();
-      },
-      { tags: ['bonuses:active'] },
-    );
+    // Not cached: a pay run changes the month without touching the bonus.
+    return this.db
+      .select({
+        id: payrollBonuses.id,
+        employee_id: payrollBonuses.employeeId,
+        amount: payrollBonuses.amount,
+        bonus_type: payrollBonuses.bonusType,
+        first_name: employees.firstName,
+        last_name: employees.lastName,
+        effective_date: payrollBonuses.effectiveDate,
+        status: payrollBonuses.status,
+        /** The month of the run it's in. Null: the next run takes it. */
+        payroll_month: sql<string | null>`coalesce(
+          (select p.payroll_month from payroll p
+           where p.employee_id = payroll_bonuses.employee_id
+             and p.bonus_items @> jsonb_build_array(
+               jsonb_build_object('id', payroll_bonuses.id))
+           limit 1),
+          case when not payroll_bonuses.carry_over
+            then to_char(payroll_bonuses.effective_date, 'YYYY-MM') end
+        )`,
+      })
+      .from(payrollBonuses)
+      .leftJoin(employees, eq(payrollBonuses.employeeId, employees.id))
+      .where(
+        and(
+          eq(payrollBonuses.companyId, companyId),
+          eq(payrollBonuses.status, 'active'),
+        ),
+      )
+      .orderBy(desc(payrollBonuses.effectiveDate), payrollBonuses.id)
+      .execute();
   }
 
   async findOne(bonusId: string, companyId: string) {

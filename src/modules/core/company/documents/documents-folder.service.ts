@@ -17,6 +17,8 @@ import {
   companyLocations,
   companyRoles,
   departments,
+  employees,
+  users,
 } from 'src/drizzle/schema';
 import { companyFiles } from './schema/company-files.schema';
 import { CreateDocumentFoldersDto } from './dto/create-folders.dto';
@@ -43,17 +45,93 @@ export class DocumentsFolderService {
     private readonly audit: AuditService,
   ) {}
 
-  private async getFolderOrThrow(id: string, companyId: string) {
-    const [folder] = await this.db
+  /**
+   * The company's folders this person can open. A restricted one is for the
+   * roles, departments and offices it was given, whoever made it, and the
+   * company's owner. What's inside a folder they can't open goes with it.
+   */
+  private async foldersFor(user: User): Promise<Folder[]> {
+    const folders = await this.db
       .select()
       .from(companyFileFolders)
-      .where(
-        and(
-          eq(companyFileFolders.id, id),
-          eq(companyFileFolders.companyId, companyId),
-        ),
-      );
+      .where(eq(companyFileFolders.companyId, user.companyId));
 
+    const restricted = folders
+      .filter((f) => f.permissionControlled && f.createdBy !== user.id)
+      .map((f) => f.id);
+    if (!restricted.length || user.role === 'super_admin') {
+      return folders;
+    }
+
+    const [me] = await this.db
+      .select({
+        roleId: users.companyRoleId,
+        departmentId: employees.departmentId,
+        officeId: employees.locationId,
+      })
+      .from(users)
+      .leftJoin(employees, eq(employees.userId, users.id))
+      .where(eq(users.id, user.id))
+      .limit(1);
+    const [byRole, byDepartment, byOffice] = await Promise.all([
+      me?.roleId
+        ? this.db
+            .select({ id: companyFileFolderRoles.folderId })
+            .from(companyFileFolderRoles)
+            .where(
+              and(
+                inArray(companyFileFolderRoles.folderId, restricted),
+                eq(companyFileFolderRoles.roleId, me.roleId),
+              ),
+            )
+        : [],
+      me?.departmentId
+        ? this.db
+            .select({ id: companyFileFolderDepartments.folderId })
+            .from(companyFileFolderDepartments)
+            .where(
+              and(
+                inArray(companyFileFolderDepartments.folderId, restricted),
+                eq(companyFileFolderDepartments.departmentId, me.departmentId),
+              ),
+            )
+        : [],
+      me?.officeId
+        ? this.db
+            .select({ id: companyFileFolderOffices.folderId })
+            .from(companyFileFolderOffices)
+            .where(
+              and(
+                inArray(companyFileFolderOffices.folderId, restricted),
+                eq(companyFileFolderOffices.officeId, me.officeId),
+              ),
+            )
+        : [],
+    ]);
+    const open = new Set(
+      [...byRole, ...byDepartment, ...byOffice].map((row) => row.id),
+    );
+    const closed = new Set(restricted.filter((id) => !open.has(id)));
+
+    const byId = new Map(folders.map((f) => [f.id, f]));
+    const canOpen = (folder: Folder) => {
+      const seen = new Set<string>();
+      for (
+        let at: Folder | undefined = folder;
+        at && !seen.has(at.id);
+        at = at.parentId ? byId.get(at.parentId) : undefined
+      ) {
+        if (closed.has(at.id)) return false;
+        seen.add(at.id);
+      }
+      return true;
+    };
+    return folders.filter(canOpen);
+  }
+
+  /** A folder, only when this person can open it. */
+  async folderFor(id: string, user: User) {
+    const folder = (await this.foldersFor(user)).find((f) => f.id === id);
     if (!folder) throw new NotFoundException('Folder not found');
     return folder;
   }
@@ -85,7 +163,7 @@ export class DocumentsFolderService {
   }
 
   private async assertValidParentOrNull(
-    companyId: string,
+    user: User,
     folderId: string | null,
     parentId: string | null,
   ) {
@@ -94,17 +172,7 @@ export class DocumentsFolderService {
       throw new BadRequestException('Folder cannot be its own parent.');
     }
 
-    const [parent] = await this.db
-      .select({ id: companyFileFolders.id })
-      .from(companyFileFolders)
-      .where(
-        and(
-          eq(companyFileFolders.id, parentId),
-          eq(companyFileFolders.companyId, companyId),
-        ),
-      )
-      .limit(1);
-
+    const parent = (await this.foldersFor(user)).some((f) => f.id === parentId);
     if (!parent) {
       throw new BadRequestException('Invalid parent folder.');
     }
@@ -172,7 +240,7 @@ export class DocumentsFolderService {
       );
     }
 
-    await this.assertValidParentOrNull(companyId, null, parentId);
+    await this.assertValidParentOrNull(user, null, parentId);
     await this.assertUniqueNameInParent(companyId, createDto.name, parentId);
     if (createDto.permissionControlled) {
       await this.assertOwnAccess(companyId, createDto);
@@ -238,11 +306,9 @@ export class DocumentsFolderService {
     return newFolder;
   }
 
-  async findAll(companyId: string) {
-    const folders = await this.db
-      .select()
-      .from(companyFileFolders)
-      .where(eq(companyFileFolders.companyId, companyId));
+  async findAll(user: User) {
+    const { companyId } = user;
+    const folders = await this.foldersFor(user);
 
     if (!folders.length) return [];
 
@@ -316,13 +382,13 @@ export class DocumentsFolderService {
     return roots;
   }
 
-  async findOne(id: string, companyId: string) {
-    return this.getFolderOrThrow(id, companyId);
+  async findOne(id: string, user: User) {
+    return this.folderFor(id, user);
   }
 
   async update(id: string, dto: UpdateDocumentFoldersDto, user: User) {
     const userId = user.id;
-    const folder = await this.getFolderOrThrow(id, user.companyId);
+    const folder = await this.folderFor(id, user);
 
     if (folder.isSystem) {
       throw new ForbiddenException('System folders cannot be updated.');
@@ -334,7 +400,9 @@ export class DocumentsFolderService {
         : (dto.parentId ?? null);
     const nextName = dto.name ?? folder.name;
 
-    await this.assertValidParentOrNull(folder.companyId, id, nextParentId);
+    if (nextParentId !== folder.parentId) {
+      await this.assertValidParentOrNull(user, id, nextParentId);
+    }
     await this.assertNoCycle(folder.companyId, id, nextParentId);
     await this.assertUniqueNameInParent(
       folder.companyId,
@@ -358,17 +426,20 @@ export class DocumentsFolderService {
 
     if (!updated) throw new NotFoundException('Folder not found');
 
-    await Promise.all([
-      this.db
-        .delete(companyFileFolderRoles)
-        .where(eq(companyFileFolderRoles.folderId, id)),
-      this.db
-        .delete(companyFileFolderDepartments)
-        .where(eq(companyFileFolderDepartments.folderId, id)),
-      this.db
-        .delete(companyFileFolderOffices)
-        .where(eq(companyFileFolderOffices.folderId, id)),
-    ]);
+    // A change that doesn't mention who can open it leaves that alone.
+    if (dto.permissionControlled !== undefined) {
+      await Promise.all([
+        this.db
+          .delete(companyFileFolderRoles)
+          .where(eq(companyFileFolderRoles.folderId, id)),
+        this.db
+          .delete(companyFileFolderDepartments)
+          .where(eq(companyFileFolderDepartments.folderId, id)),
+        this.db
+          .delete(companyFileFolderOffices)
+          .where(eq(companyFileFolderOffices.folderId, id)),
+      ]);
+    }
 
     if (dto.permissionControlled) {
       if (dto.roleIds?.length) {
@@ -413,7 +484,7 @@ export class DocumentsFolderService {
 
   async remove(id: string, user: User) {
     const userId = user.id;
-    const folder = await this.getFolderOrThrow(id, user.companyId);
+    const folder = await this.folderFor(id, user);
 
     if (folder.isSystem) {
       throw new ForbiddenException('System folders cannot be deleted.');

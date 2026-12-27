@@ -68,3 +68,40 @@ export function annualPaye(input: {
     rentRelief: relief.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
   };
 }
+
+type Pay = {
+  gross: Decimal.Value;
+  pension: Decimal.Value;
+  nhf: Decimal.Value;
+};
+
+/**
+ * One month's PAYE. Their usual pay is taxed as a twelfth of a year of it.
+ * What comes once, such as a bonus, is counted once in that year, so its tax
+ * is what it adds to the year's. Amounts are for the month, in naira.
+ */
+export function monthlyPaye(input: {
+  usual: Pay;
+  once: Pay;
+  annualRent?: Decimal.Value | null;
+}) {
+  const { usual, once, annualRent } = input;
+  const yearOf = (extra: Pay) =>
+    annualPaye({
+      annualGross: new Decimal(usual.gross).mul(12).plus(extra.gross),
+      annualPension: new Decimal(usual.pension).mul(12).plus(extra.pension),
+      annualNhf: new Decimal(usual.nhf).mul(12).plus(extra.nhf),
+      annualRent,
+    });
+  const year = yearOf({ gross: 0, pension: 0, nhf: 0 });
+  const withOnce = yearOf(once);
+  const month = (usualYear: Decimal, fullYear: Decimal) =>
+    Decimal.max(
+      usualYear.div(12).plus(fullYear.minus(usualYear)),
+      ZERO,
+    ).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  return {
+    paye: month(year.paye, withOnce.paye),
+    taxableIncome: month(year.taxableIncome, withOnce.taxableIncome),
+  };
+}

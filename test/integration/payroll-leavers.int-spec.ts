@@ -209,6 +209,42 @@ describe('paying people who leave', () => {
     await setting('payroll.proration_method', 'calendar_days');
   });
 
+  it('gives a new starter part of fixed allowances too', async () => {
+    const kemi = await idOf('kemi.adeyemi');
+    const { month } = (await payOf('kemi.adeyemi', '2026-11-30'))!;
+    const [{ start }] = await h.sql<{ start: string }>(
+      'select employment_start_date as start from employees where id = $1',
+      [kemi],
+    );
+    const starts = (date: string) =>
+      h.sql('update employees set employment_start_date = $1 where id = $2', [
+        date,
+        kemi,
+      ]);
+    // More than she earns in 15 days, which would stop the run if paid whole.
+    await h.sql(
+      `update employee_compensations set gross_salary = $1 where employee_id in
+         (select id from employees where company_id = $2)`,
+      [Math.round(month * 12), companyId],
+    );
+    await setting('payroll.allowance_others', [
+      { type: 'Fuel', fixedAmount: Math.round(month * 0.6) },
+    ]);
+    await starts('2026-11-16');
+    await run('2026-11-30');
+    const pay = (await payOf('kemi.adeyemi', '2026-11-30'))!;
+    expect(pay.gross).toBeCloseTo((pay.month * 15) / 30, 1);
+    const [fuel] = await h.sql<{ amount: number }>(
+      `select allowance_amount::float as amount from payroll_allowances a
+       join payroll p on p.payroll_run_id = a.payroll_run_id and p.employee_id = a.employee_id
+       where p.employee_id = $1 and p.payroll_date = '2026-11-30'`,
+      [kemi],
+    );
+    expect(fuel.amount).toBeCloseTo((Math.round(month * 0.6) * 15) / 30, 1);
+    await setting('payroll.allowance_others', []);
+    await starts(start);
+  });
+
   it('takes someone out of a run when they turn out to have left before it', async () => {
     const [{ id }] = await h.sql<{ id: string }>(
       'select id from termination_sessions where employee_id = $1',

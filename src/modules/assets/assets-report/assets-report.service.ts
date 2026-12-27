@@ -10,7 +10,7 @@ import type { User } from 'src/common/types/user.type';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
-import { eq, desc, sql, and } from 'drizzle-orm';
+import { eq, desc, sql, and, ne } from 'drizzle-orm';
 import { assetReports } from '../schema/asset-reports.schema';
 import { AwsService } from 'src/common/aws/aws.service';
 import { assets } from '../schema/assets.schema';
@@ -51,14 +51,22 @@ export class AssetsReportService {
       'Employee',
     );
 
-    // Uniqueness check
-    const [existingReport] = await this.db
-      .select()
+    // One at a time: it can be reported again once the last one is resolved.
+    const [open] = await this.db
+      .select({ id: assetReports.id })
       .from(assetReports)
-      .where(eq(assetReports.assetId, dto.assetId));
+      .where(
+        and(
+          eq(assetReports.assetId, dto.assetId),
+          ne(assetReports.status, 'resolved'),
+        ),
+      )
+      .limit(1);
 
-    if (existingReport) {
-      throw new BadRequestException('Report for this asset already exists');
+    if (open) {
+      throw new BadRequestException(
+        'This asset already has a report that isn’t resolved yet.',
+      );
     }
 
     // Upload (if base64 image)

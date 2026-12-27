@@ -244,6 +244,7 @@ describe('every CentaHR email', () => {
       companyName: 'Acme',
     }),
     subscriptionRenewal: subscriptionRenewalHtml({
+      isBillingEmail: true,
       contactName: 'Ada',
       companyName: 'Acme',
       planName: 'Growth',

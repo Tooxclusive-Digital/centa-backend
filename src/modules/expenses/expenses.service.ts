@@ -11,7 +11,7 @@ import { UpdateExpenseDto } from './dto/update-expense.dto';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from '../audit/audit.service';
-import { eq, and, desc, sql, isNull } from 'drizzle-orm';
+import { eq, and, desc, sql, isNull, inArray } from 'drizzle-orm';
 import { expenses } from './schema/expense.schema';
 import { assertOwn } from 'src/common/records/own-records';
 import type { User } from 'src/common/types/user.type';
@@ -34,7 +34,15 @@ import { BellService } from 'src/modules/notification/services/bell.service';
 import { CacheService } from 'src/common/cache/cache.service';
 import { PushNotificationService } from '../notification/services/push-notification.service';
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
-import { stepLabel, stepsFor } from 'src/common/approvals/approval-steps';
+import {
+  stepLabel,
+  stepsFor,
+  type ApprovalStep,
+} from 'src/common/approvals/approval-steps';
+
+type Transaction = Parameters<Parameters<db['transaction']>[0]>[0];
+/** Who approves a claim. `multi` false: it's approved as soon as it's sent. */
+type Approvers = { chain: ApprovalStep[]; multi: boolean };
 
 @Injectable()
 export class ExpensesService {
@@ -75,10 +83,14 @@ export class ExpensesService {
     // "requested" until every step approves; "pending" then means
     // approved and waiting to be paid.
     if (expense.status !== 'requested') {
-      throw new BadRequestException(
-        `This reimbursement has been decided, so it can’t be ${change}.`,
-      );
+      throw this.alreadyDecided(change);
     }
+  }
+
+  private alreadyDecided(change: 'changed' | 'deleted') {
+    return new BadRequestException(
+      `This reimbursement has been decided, so it can’t be ${change}.`,
+    );
   }
 
   /** The employee behind this login, for a claim they file for themselves. */
@@ -93,7 +105,7 @@ export class ExpensesService {
     return employeeId;
   }
 
-  /** When the current step started waiting: the last approval, else when it was raised. */
+  /** When the current step started waiting: the last approval, else when the steps were set. */
   private async waitingSince(
     expenseId: string,
     raisedAt: Date | string | null,
@@ -104,7 +116,7 @@ export class ExpensesService {
       .where(
         and(
           eq(expenseApprovals.expenseId, expenseId),
-          eq(expenseApprovals.action, 'approved'),
+          inArray(expenseApprovals.action, ['approved', 'pending']),
         ),
       )
       .orderBy(desc(expenseApprovals.createdAt))
@@ -169,18 +181,41 @@ export class ExpensesService {
   // ---------- approval flow ----------
 
   async handleExpenseApprovalFlow(expenseId: string, user: User) {
-    const expenseSettings =
-      await this.expenseSettingsService.getExpenseSettings(user.companyId);
     const [{ amount }] = await this.db
       .select({ amount: expenses.amount })
       .from(expenses)
       .where(eq(expenses.id, expenseId))
       .execute();
-    // In approval order, skipping steps this amount doesn't reach.
-    const chain = stepsFor(expenseSettings.approverChain, Number(amount));
-    const multi = expenseSettings.multiLevelApproval && chain.length > 0;
+    const approvers = await this.approversFor(user.companyId, Number(amount));
+    const { workflowId } = await this.db.transaction((tx) =>
+      this.setSteps(tx, expenseId, approvers, user),
+    );
+    if (!approvers.multi) await this.autoApprove(expenseId, workflowId, user);
+  }
 
-    let [workflow] = await this.db
+  /** In approval order, skipping steps this amount doesn't reach. */
+  private async approversFor(
+    companyId: string,
+    amount: number,
+  ): Promise<Approvers> {
+    const settings =
+      await this.expenseSettingsService.getExpenseSettings(companyId);
+    const chain = stepsFor(settings.approverChain, amount);
+    return { chain, multi: settings.multiLevelApproval && chain.length > 0 };
+  }
+
+  /**
+   * Sets a claim's approval steps, unless it has some. `restart` clears those
+   * first, with any approvals given, and returns who had approved.
+   */
+  private async setSteps(
+    tx: Transaction,
+    expenseId: string,
+    { chain, multi }: Approvers,
+    user: User,
+    { restart = false } = {},
+  ) {
+    let [workflow] = await tx
       .select()
       .from(approvalWorkflows)
       .where(
@@ -192,7 +227,7 @@ export class ExpensesService {
       .execute();
 
     if (!workflow) {
-      [workflow] = await this.db
+      [workflow] = await tx
         .insert(approvalWorkflows)
         .values({
           name: 'Expense Approval',
@@ -206,97 +241,122 @@ export class ExpensesService {
     }
 
     const workflowId = workflow.id;
-
-    const existingSteps = await this.db
-      .select()
+    const existingSteps = await tx
+      .select({ id: approvalSteps.id })
       .from(approvalSteps)
       .where(eq(approvalSteps.workflowId, workflowId))
       .execute();
+    if (existingSteps.length && !restart) return { workflowId, cleared: [] };
 
-    if (existingSteps.length === 0) {
-      const steps = multi
-        ? chain.map((step, idx) => ({
+    const cleared = existingSteps.length
+      ? await tx
+          .select({
+            step: approvalSteps.role,
+            approvedBy: expenseApprovals.actorId,
+          })
+          .from(expenseApprovals)
+          .innerJoin(
+            approvalSteps,
+            eq(approvalSteps.id, expenseApprovals.stepId),
+          )
+          .where(
+            and(
+              eq(approvalSteps.workflowId, workflowId),
+              eq(expenseApprovals.action, 'approved'),
+            ),
+          )
+          .execute()
+      : [];
+    // The approvals go with their steps.
+    await tx
+      .delete(approvalSteps)
+      .where(eq(approvalSteps.workflowId, workflowId))
+      .execute();
+
+    const steps = multi
+      ? chain.map((step, idx) => ({
+          workflowId,
+          sequence: idx + 1,
+          role: step.approver,
+          minApprovals: 1,
+          maxApprovals: 1,
+          createdAt: new Date(),
+        }))
+      : [
+          {
             workflowId,
-            sequence: idx + 1,
-            role: step.approver,
+            sequence: 1,
+            role: 'finance_manager',
+            status: 'approved',
             minApprovals: 1,
             maxApprovals: 1,
             createdAt: new Date(),
-          }))
-        : [
-            {
-              workflowId,
-              sequence: 1,
-              role: 'finance_manager',
-              status: 'approved',
-              minApprovals: 1,
-              maxApprovals: 1,
-              createdAt: new Date(),
-            },
-          ];
+          },
+        ];
 
-      const createdSteps = await this.db
-        .insert(approvalSteps)
-        .values(steps)
-        .returning({ id: approvalSteps.id })
-        .execute();
+    const createdSteps = await tx
+      .insert(approvalSteps)
+      .values(steps)
+      .returning({ id: approvalSteps.id })
+      .execute();
 
+    await tx
+      .insert(expenseApprovals)
+      .values({
+        expenseId,
+        stepId: createdSteps[0].id,
+        actorId: user.id,
+        action: multi ? 'pending' : 'approved',
+        remarks: multi ? 'Pending approval' : 'Auto-approved',
+        createdAt: new Date(),
+      })
+      .execute();
+
+    return { workflowId, cleared };
+  }
+
+  private async autoApprove(expenseId: string, workflowId: string, user: User) {
+    const [step] = await this.db
+      .select()
+      .from(approvalSteps)
+      .where(
+        and(
+          eq(approvalSteps.workflowId, workflowId),
+          eq(approvalSteps.sequence, 1),
+        ),
+      )
+      .execute();
+
+    const [expense] = await this.db
+      .update(expenses)
+      .set({ status: 'pending' })
+      .where(eq(expenses.id, expenseId))
+      .returning()
+      .execute();
+
+    await this.pusher.createEmployeeNotification(
+      user.companyId,
+      expense.employeeId,
+      `Your reimbursement request has been auto-approved`,
+      'expense',
+    );
+
+    if (step) {
       await this.db
         .insert(expenseApprovals)
         .values({
           expenseId,
-          stepId: createdSteps[0].id,
+          stepId: step.id,
           actorId: user.id,
-          action: multi ? 'pending' : 'approved',
-          remarks: multi ? 'Pending approval' : 'Auto-approved',
+          action: 'approved',
+          remarks: 'Auto-approved',
           createdAt: new Date(),
         })
         .execute();
     }
 
-    if (!multi) {
-      const [step] = await this.db
-        .select()
-        .from(approvalSteps)
-        .where(
-          and(
-            eq(approvalSteps.workflowId, workflowId),
-            eq(approvalSteps.sequence, 1),
-          ),
-        )
-        .execute();
-
-      const [expense] = await this.db
-        .update(expenses)
-        .set({ status: 'pending' })
-        .where(eq(expenses.id, expenseId))
-        .returning()
-        .execute();
-
-      await this.pusher.createEmployeeNotification(
-        user.companyId,
-        expense.employeeId,
-        `Your reimbursement request has been auto-approved`,
-        'expense',
-      );
-
-      if (step) {
-        await this.db
-          .insert(expenseApprovals)
-          .values({
-            expenseId,
-            stepId: step.id,
-            actorId: user.id,
-            action: 'approved',
-            remarks: 'Auto-approved',
-            createdAt: new Date(),
-          })
-          .execute();
-      }
-
-      // any status/write -> bump version to invalidate caches
-      await this.cache.bumpCompanyVersion(user.companyId);
-    }
+    // any status/write -> bump version to invalidate caches
+    await this.cache.bumpCompanyVersion(user.companyId);
   }
 
   // ---------- writes (bump cache version) ----------
@@ -499,13 +559,17 @@ export class ExpensesService {
       'Employee',
     );
 
-    let receiptUrl = dto.receiptUrl;
-    const [meta = '', base64Data = ''] = dto.receiptUrl
-      ? dto.receiptUrl.split(',')
+    // A new file comes as data. The saved receipt's own address, or nothing,
+    // means it hasn't changed; an empty one removes it.
+    const isNewFile = Boolean(dto.receiptUrl?.startsWith('data:'));
+    let receiptUrl =
+      isNewFile || dto.receiptUrl === '' ? dto.receiptUrl : undefined;
+    const [meta = '', base64Data = ''] = isNewFile
+      ? dto.receiptUrl!.split(',')
       : [];
     const isPdf = meta.includes('application/pdf');
 
-    if (dto.receiptUrl) {
+    if (isNewFile) {
       if (isPdf) {
         const pdfBuffer = Buffer.from(base64Data, 'base64');
         const fileName = `receipt-${Date.now()}.pdf`;
@@ -524,14 +588,40 @@ export class ExpensesService {
       }
     }
 
-    const [updated] = await this.db
-      .update(expenses)
-      .set({
-        ...dto,
-        receiptUrl: receiptUrl ?? expense.receiptUrl,
-      })
-      .where(eq(expenses.id, id))
-      .returning();
+    // Approvals were given for the old amount, and a new one can need other
+    // approvers, so a waiting claim starts over when its amount changes.
+    const restart =
+      expense.status === 'requested' &&
+      dto.amount !== undefined &&
+      Number(dto.amount) !== Number(expense.amount);
+    const approvers = restart
+      ? await this.approversFor(user.companyId, Number(dto.amount))
+      : null;
+
+    const { updated, steps } = await this.db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(expenses)
+        .set({
+          ...dto,
+          receiptUrl: receiptUrl ?? expense.receiptUrl,
+        })
+        .where(
+          and(
+            eq(expenses.id, id),
+            // Decided since it was read above.
+            this.runsClaims(user)
+              ? undefined
+              : eq(expenses.status, 'requested'),
+          ),
+        )
+        .returning();
+      if (!updated) throw this.alreadyDecided('changed');
+      const steps =
+        approvers && updated.status === 'requested'
+          ? await this.setSteps(tx, id, approvers, user, { restart })
+          : null;
+      return { updated, steps };
+    });
 
     await this.auditService.logAction({
       action: 'update',
@@ -548,8 +638,25 @@ export class ExpensesService {
         submittedAt: updated.submittedAt,
         receiptUrl: updated.receiptUrl,
         paymentMethod: updated.paymentMethod,
+        ...(steps && {
+          previousAmount: expense.amount,
+          clearedApprovals: steps.cleared,
+        }),
       },
     });
+
+    if (steps && !approvers!.multi) {
+      await this.autoApprove(id, steps.workflowId, user);
+      return this.findOne(id);
+    }
+    if (steps?.cleared.length) {
+      await this.bell.requestMade({
+        companyId: updated.companyId,
+        employeeId: updated.employeeId,
+        message: `${user.firstName} ${user.lastName} changed the amount of the reimbursement for ${updated.purpose}, so it needs approving again.`,
+        type: 'expense',
+      });
+    }
 
     // write -> invalidate
     await this.cache.bumpCompanyVersion(updated.companyId);

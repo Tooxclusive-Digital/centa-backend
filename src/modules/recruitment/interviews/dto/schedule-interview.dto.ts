@@ -43,6 +43,8 @@ export class ScheduleInterviewDto {
   @IsNotEmpty()
   scorecardTemplateId: string;
 
+  /** The email the candidate gets, unless a calendar invites them. */
+  @IsOptional()
   @IsUUID()
   emailTemplateId?: string;
 

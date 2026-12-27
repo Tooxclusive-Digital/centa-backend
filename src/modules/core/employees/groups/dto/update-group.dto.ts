@@ -1,6 +1,7 @@
 /** Update group/team details */
 
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
   IsOptional,
@@ -41,7 +42,12 @@ export class UpdateGroupDto {
   @IsInt()
   headcountCap?: number;
 
-  /** Replace or update members in one request */
+  /** Added to the team, or updated if they're already in it. */
   @IsOptional()
   members?: CreateGroupMemberDto[];
+
+  /** `members` is the whole team, so anyone else in it is taken out. */
+  @IsOptional()
+  @IsBoolean()
+  replaceMembers?: boolean;
 }

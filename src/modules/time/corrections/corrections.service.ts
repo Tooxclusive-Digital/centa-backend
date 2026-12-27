@@ -5,8 +5,9 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, gte, lte } from 'drizzle-orm';
-import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
+import { and, desc, eq } from 'drizzle-orm';
+import { addDays } from 'date-fns';
+import { formatInTimeZone } from 'date-fns-tz';
 
 import { ApprovalRoutingService } from 'src/common/approvals/approval-routing.service';
 import { CacheService } from 'src/common/cache/cache.service';
@@ -16,6 +17,7 @@ import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
 
+import { WorkingHoursService } from '../clock-in-out/working-hours.service';
 import { attendanceAdjustments } from '../schema/attendance-adjustments.schema';
 import { attendanceCorrections } from '../schema/attendance-corrections.schema';
 import { attendanceRecords } from '../schema/attendance-records.schema';
@@ -31,36 +33,8 @@ export class AttendanceCorrectionsService {
     private readonly attendanceSettings: AttendanceSettingsService,
     private readonly cache: CacheService,
     private readonly audit: AuditService,
+    private readonly hours: WorkingHoursService,
   ) {}
-
-  /** The attendance record for a company-time day, if there is one. */
-  private async recordFor(
-    companyId: string,
-    employeeId: string,
-    workDate: string,
-  ) {
-    const tz = await this.attendanceSettings.getCompanyTimeZone(companyId);
-    const [record] = await this.db
-      .select()
-      .from(attendanceRecords)
-      .where(
-        and(
-          eq(attendanceRecords.companyId, companyId),
-          eq(attendanceRecords.employeeId, employeeId),
-          gte(
-            attendanceRecords.clockIn,
-            fromZonedTime(`${workDate}T00:00:00.000`, tz),
-          ),
-          lte(
-            attendanceRecords.clockIn,
-            fromZonedTime(`${workDate}T23:59:59.999`, tz),
-          ),
-        ),
-      )
-      .limit(1)
-      .execute();
-    return record ?? null;
-  }
 
   async create(user: User, dto: CreateCorrectionDto) {
     const employeeId = await this.scope.employeeIdOf(user);
@@ -70,11 +44,8 @@ export class AttendanceCorrectionsService {
     if (!dto.clockIn && !dto.clockOut) {
       throw new BadRequestException('Give a clock-in or clock-out time.');
     }
-    const clockIn = dto.clockIn ? new Date(dto.clockIn) : null;
-    const clockOut = dto.clockOut ? new Date(dto.clockOut) : null;
-    if (clockIn && clockOut && clockOut <= clockIn) {
-      throw new BadRequestException('Clock-out must be after clock-in.');
-    }
+    let clockIn = dto.clockIn ? new Date(dto.clockIn) : null;
+    let clockOut = dto.clockOut ? new Date(dto.clockOut) : null;
 
     const workDate = dto.workDate.slice(0, 10);
     const tz = await this.attendanceSettings.getCompanyTimeZone(user.companyId);
@@ -100,7 +71,33 @@ export class AttendanceCorrectionsService {
       );
     }
 
-    const record = await this.recordFor(user.companyId, employeeId, workDate);
+    const record = await this.hours.recordOn(
+      employeeId,
+      user.companyId,
+      workDate,
+      tz,
+    );
+
+    // The form asks for times on one day. On a shift that runs past
+    // midnight, an early one is the morning after.
+    const due = await this.hours.hoursOn(
+      employeeId,
+      user.companyId,
+      workDate,
+      tz,
+    );
+    if (due?.overnight) {
+      if (clockIn && addDays(clockIn, 1) < due.end) {
+        clockIn = addDays(clockIn, 1);
+      }
+      const startedAt = clockIn ?? record?.clockIn;
+      if (clockOut && startedAt && clockOut <= startedAt) {
+        clockOut = addDays(clockOut, 1);
+      }
+    }
+    if (clockIn && clockOut && clockOut <= clockIn) {
+      throw new BadRequestException('Clock-out must be after clock-in.');
+    }
     if (!record && !clockIn) {
       throw new BadRequestException(
         'There’s no clock-in that day, so give the time you started.',
@@ -179,6 +176,13 @@ export class AttendanceCorrectionsService {
       throw new ForbiddenException('Only their line manager can decide this.');
     }
 
+    const tz = await this.attendanceSettings.getCompanyTimeZone(user.companyId);
+    // Last night's shift, started after midnight, still counts on its day.
+    const workDateFor = (clockIn: Date) =>
+      formatInTimeZone(clockIn, tz, 'yyyy-MM-dd') === request.workDate
+        ? null
+        : request.workDate;
+
     await this.db.transaction(async (tx) => {
       if (approve) {
         let record = request.attendanceRecordId
@@ -204,6 +208,7 @@ export class AttendanceCorrectionsService {
               employeeId: request.employeeId,
               clockIn: request.requestedClockIn,
               clockOut: request.requestedClockOut,
+              workDate: workDateFor(request.requestedClockIn),
             })
             .returning();
         }
@@ -226,6 +231,9 @@ export class AttendanceCorrectionsService {
           .set({
             clockIn,
             clockOut,
+            ...(request.requestedClockIn
+              ? { workDate: workDateFor(request.requestedClockIn) }
+              : {}),
             workDurationMinutes: clockOut
               ? Math.floor((clockOut.getTime() - clockIn.getTime()) / 60000)
               : null,

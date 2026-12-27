@@ -4,7 +4,16 @@ import { UpdateGroupDto } from './dto/update-group.dto';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { AuditService } from 'src/modules/audit/audit.service';
-import { eq, and, desc, inArray, count, sql, ne } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  inArray,
+  ne,
+  notInArray,
+  sql,
+} from 'drizzle-orm';
 import { groupMemberships, groups } from '../schema/group.schema';
 import type { User } from 'src/common/types/user.type';
 import { employees } from '../schema/employee.schema';
@@ -453,7 +462,24 @@ export class GroupsService {
       updateGroupDto.parentGroupId,
     );
 
+    let removed: string[] = [];
     await this.db.transaction(async (tx) => {
+      if (incomingMembers && updateGroupDto.replaceMembers) {
+        const staying = incomingMembers.map((m) => m.employeeId as string);
+        const gone = await tx
+          .delete(this.tableMembers)
+          .where(
+            and(
+              eq(this.tableMembers.groupId, groupId),
+              staying.length
+                ? notInArray(this.tableMembers.employeeId, staying)
+                : undefined,
+            ),
+          )
+          .returning({ employeeId: this.tableMembers.employeeId })
+          .execute();
+        removed = gone.map((m) => m.employeeId);
+      }
       if (incomingMembers && incomingMembers.length) {
         for (const m of incomingMembers) {
           if (m.isPrimary) {
@@ -534,6 +560,7 @@ export class GroupsService {
       changes: {
         name: { before: base.name, after: updatedGroup?.name },
         companyId: { before: base.companyId, after: base.companyId },
+        ...(removed.length ? { removedMembers: removed } : {}),
       },
     });
 

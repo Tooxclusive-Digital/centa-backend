@@ -232,6 +232,12 @@ export class TaxService {
             )`.as('total_deductions'),
             status: taxFilings.status,
             month: taxFilings.payrollMonth,
+            // Pension and NHF are due so many days after this.
+            paid_on: sql<
+              string | null
+            >`(select max(coalesce(p.payment_date, p.payroll_date))::text
+               from payroll p
+               where p.id = ${taxFilings.payrollId})`.as('paid_on'),
           })
           .from(taxFilings)
           .innerJoin(

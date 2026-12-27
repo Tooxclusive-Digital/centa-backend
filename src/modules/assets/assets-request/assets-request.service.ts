@@ -215,21 +215,23 @@ export class AssetsRequestService {
       'Employee',
     );
 
-    const [existRequest] = await this.db
-      .select()
+    // One at a time: a decided request doesn't stop them asking again.
+    const [waiting] = await this.db
+      .select({ id: assetRequests.id })
       .from(assetRequests)
       .where(
         and(
           eq(assetRequests.employeeId, dto.employeeId),
           eq(assetRequests.assetType, dto.assetType),
           eq(assetRequests.companyId, user.companyId),
+          eq(assetRequests.status, 'requested'),
         ),
       )
       .limit(1);
 
-    if (existRequest) {
+    if (waiting) {
       throw new BadRequestException(
-        'You already have a request pending or active.',
+        `There’s already a request for this (${dto.assetType}) waiting for a decision.`,
       );
     }
 

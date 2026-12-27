@@ -8,5 +8,6 @@ import { CandidatesController } from './candidates.controller';
   imports: [NotificationModule],
   controllers: [CandidatesController],
   providers: [CandidatesService, CandidateMessagesService],
+  exports: [CandidateMessagesService],
 })
 export class CandidatesModule {}

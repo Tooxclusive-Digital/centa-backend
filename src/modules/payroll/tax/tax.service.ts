@@ -23,6 +23,42 @@ export class TaxService {
     private readonly deductions: DeductionsService,
   ) {}
 
+  /**
+   * Checked before a run is marked paid: tax it took is filed under the
+   * company's TIN, so that has to be there. A company can run payroll with
+   * PAYE, pension and NHF switched off, and then needs no tax details.
+   */
+  async checkTaxDetails(companyId: string, payrollRunId: string) {
+    const [tookTax] = await this.db
+      .select({ id: payroll.id })
+      .from(payroll)
+      .where(
+        and(
+          eq(payroll.companyId, companyId),
+          eq(payroll.payrollRunId, payrollRunId),
+          sql`(${payroll.payeTax} > 0 or ${payroll.pensionContribution} > 0 or ${payroll.nhfContribution} > 0)`,
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (tookTax) await this.companyTin(companyId);
+  }
+
+  private async companyTin(companyId: string) {
+    const [details] = await this.db
+      .select({ tin: companyTaxDetails.tin })
+      .from(companyTaxDetails)
+      .where(eq(companyTaxDetails.companyId, companyId))
+      .limit(1)
+      .execute();
+    if (!details) {
+      throw new BadRequestException(
+        'This run took PAYE, pension or NHF, and your company’s TIN isn’t saved yet. In Pay settings, under Statutory deductions, switch PAYE off and on again to add it, then mark the run as paid.',
+      );
+    }
+    return details.tin;
+  }
+
   async onPayrollApproval(
     company_id: string,
     payrollMonth: string,
@@ -68,25 +104,9 @@ export class TaxService {
       throw new BadRequestException('No approved payroll records found');
     }
 
-    const [company] = await this.db
-      .select({
-        company_id: companies.id,
-        company_tin: companyTaxDetails.tin,
-      })
-      .from(companies)
-      .where(eq(companies.id, company_id))
-      .innerJoin(
-        companyTaxDetails,
-        eq(companies.id, companyTaxDetails.companyId),
-      )
-      .execute();
-
-    if (!company) {
-      throw new BadRequestException('Company not found');
-    }
-
     type TaxType = 'PAYE' | 'Pension' | 'NHF';
     const filingMap = new Map<TaxType, { filingId: string; details: any[] }>();
+    let companyTin: string | undefined;
 
     for (const record of payrollRecords) {
       const taxEntries: [TaxType, Decimal][] = [
@@ -99,11 +119,12 @@ export class TaxService {
         if (amount.lte(0)) continue;
 
         if (!filingMap.has(taxType)) {
+          companyTin ??= await this.companyTin(company_id);
           const filingId = await this.db
             .insert(taxFilings)
             .values({
-              companyId: company.company_id,
-              companyTin: company.company_tin,
+              companyId: company_id,
+              companyTin,
               taxType,
               payrollMonth: record.payrollMonth.toString(),
               referenceNumber: taxType,
@@ -151,6 +172,9 @@ export class TaxService {
       `company:${company_id}:tax_filings`,
       `company:${company_id}:voluntary_deductions`,
     ]);
+
+    // With taxes switched off there's nothing to file.
+    if (!filingMap.size) return { message: 'No tax to file' };
 
     await this.pusher.createNotification(
       company_id,

@@ -6,7 +6,7 @@ import {
   type SubscriptionRenewalHtmlProps,
 } from '../templates/subscription-renewal.html';
 
-/** Sends the renewal notice: what's due, and the bank details to pay by transfer. */
+/** Sends the renewal notice: what's due, and how it gets paid. */
 @Injectable()
 export class SubscriptionRenewalEmailService {
   private readonly logger = new Logger(SubscriptionRenewalEmailService.name);

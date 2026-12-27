@@ -20,6 +20,10 @@ import { oneOnOneHtml } from '../../templates/one-on-one.html';
 import { passwordResetHtml } from '../../templates/password-reset.html';
 import { signupAlertHtml } from '../../templates/signup-alert.html';
 import { payrollApprovalHtml } from '../../templates/payroll-approval.html';
+import {
+  billingReceiptHtml,
+  cardDeclinedHtml,
+} from '../../templates/billing-emails.html';
 import { subscriptionRenewalHtml } from '../../templates/subscription-renewal.html';
 import {
   supportAccessConsentHtml,
@@ -253,11 +257,43 @@ describe('every CentaHR email', () => {
       dueOn: '5 Dec 2026',
       daysLeft: 3,
       trial: false,
-      bank: {
-        bankName: 'GTBank',
-        accountName: 'CentaHR',
-        accountNumber: '0123456789',
+      pay: {
+        by: 'our account',
+        bank: {
+          bankName: 'GTBank',
+          accountName: 'CentaHR',
+          accountNumber: '0123456789',
+        },
       },
+      replyTo: 'billing@centahr.com',
+    }),
+    billingReceipt: billingReceiptHtml({
+      companyName: 'Acme',
+      planName: 'Growth',
+      receiptNumber: 'CHR-2026-1001',
+      lines: [
+        {
+          label: 'Growth for a month from 14 December 2026',
+          note: '40 people at ₦1,500 a month',
+          amount: 60000,
+        },
+      ],
+      amountNGN: 60000,
+      paidWith: 'Visa ending 4081',
+      paidOn: '14 December 2026',
+      paidTo: '14 January 2027',
+      billingUrl: url,
+      replyTo: 'billing@centahr.com',
+    }),
+    cardDeclined: cardDeclinedHtml({
+      contactName: 'Ada',
+      companyName: 'Acme',
+      planName: 'Growth',
+      amountNGN: 60000,
+      card: 'Visa ending 4081',
+      nextTryOn: '17 January 2027',
+      lastDay: '22 January 2027',
+      billingUrl: url,
       replyTo: 'billing@centahr.com',
     }),
     goalCheckin: goalCheckinHtml({ firstName: 'Ada', title: 'Q4 sales', url }),

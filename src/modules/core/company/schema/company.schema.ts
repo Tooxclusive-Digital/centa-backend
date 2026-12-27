@@ -46,6 +46,7 @@ export const companies = pgTable(
     billingContactName: varchar('billing_contact_name', { length: 255 }),
     billingPhone: varchar('billing_phone', { length: 20 }),
     billingAddress: varchar('billing_address', { length: 500 }),
+    billingTaxId: varchar('billing_tax_id', { length: 50 }),
 
     subscriptionPlan: planEnum('subscription_plan').notNull().default('free'),
     trialEndsAt: timestamp('trial_ends_at'),

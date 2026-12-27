@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { PlatformAuthGuard } from './guards/platform-auth.guard';
+import { BillingPaymentsService } from 'src/modules/billing/payments.service';
 import { SubscriptionsService } from 'src/modules/billing/subscriptions.service';
 import {
   RecordPaymentDto,
@@ -20,12 +21,15 @@ import {
 
 /**
  * Platform admins set the plans and their prices, manage each company's
- * subscription and record transfers.
+ * subscription and record transfers that came to our own bank account.
  */
 @Controller('platform/billing')
 @UseGuards(PlatformAuthGuard)
 export class PlatformBillingController {
-  constructor(private readonly subscriptions: SubscriptionsService) {}
+  constructor(
+    private readonly subscriptions: SubscriptionsService,
+    private readonly payments: BillingPaymentsService,
+  ) {}
 
   @Get('plans')
   plans() {
@@ -57,7 +61,14 @@ export class PlatformBillingController {
     @Param('companyId', ParseUUIDPipe) companyId: string,
     @Body() dto: RecordPaymentDto,
   ) {
-    return this.subscriptions.recordPayment(companyId, dto);
+    return this.payments.recordPayment(companyId, dto);
+  }
+
+  /** The transfer for a company's bill is in our bank account. */
+  @Post('payments/:reference/received')
+  @HttpCode(HttpStatus.OK)
+  recordTransfer(@Param('reference') reference: string) {
+    return this.payments.recordTransfer(reference);
   }
 
   /** Sends the renewal notice now, whatever the date. */

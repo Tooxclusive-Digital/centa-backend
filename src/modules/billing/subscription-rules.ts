@@ -9,7 +9,7 @@ type SubscriptionDates = Pick<
   'status' | 'trialEndsAt' | 'currentPeriodEnd'
 >;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Days after a paid period ends before the company turns read-only. */
 export const GRACE_DAYS = 8;
@@ -99,11 +99,14 @@ export function noticeStage(sub: SubscriptionDates, now = new Date()) {
  * Whether a renewal notice should go out now. Each of the 7, 3 and 1 day
  * notices goes once per due date; a missed one isn't sent late, the next
  * one is. After the due date, one notice goes only if none was sent.
+ *
+ * A company whose card we charge gets one notice, before we charge it.
  */
 export function shouldSendRenewalNotice(
   sub: SubscriptionDates &
     Pick<CompanySubscription, 'renewalNoticeFor' | 'renewalNoticeStage'>,
   now = new Date(),
+  autoPay = false,
 ): boolean {
   if (sub.status === 'cancelled') return false;
   const stage = noticeStage(sub, now);
@@ -112,25 +115,29 @@ export function shouldSendRenewalNotice(
   const sentForThisDue =
     !!sub.renewalNoticeFor &&
     new Date(sub.renewalNoticeFor).getTime() === due.getTime();
+  if (autoPay) return !sentForThisDue && stage > 0;
   if (!sentForThisDue) return true;
   if (stage === 0) return false;
   return sub.renewalNoticeStage == null || stage < sub.renewalNoticeStage;
 }
 
 /**
- * The period a payment buys. Paying before the current period ends adds
- * the next one on to it; paying after it has lapsed starts from today.
+ * When the period a payment buys starts. During a trial it's the day the
+ * trial ends, so paying early never costs any free days. Paying before a
+ * period ends, or in the days of grace after it, carries on from its end.
+ * Later than that, the account has been read-only, so it starts today.
  */
 export function nextPeriod(
-  sub: Pick<CompanySubscription, 'status' | 'currentPeriodEnd'>,
+  sub: SubscriptionDates,
   cycle: BillingCycle,
   now = new Date(),
 ): { start: Date; end: Date } {
-  const currentEnd =
-    sub.status !== 'trialing' && sub.currentPeriodEnd
-      ? new Date(sub.currentPeriodEnd)
-      : null;
-  const start = currentEnd && currentEnd > now ? currentEnd : now;
+  const due = dueDate(sub);
+  const from =
+    due && sub.status !== 'cancelled'
+      ? due.getTime() + (sub.status === 'trialing' ? 0 : GRACE_DAYS * DAY_MS)
+      : 0;
+  const start = due && from > now.getTime() ? due : now;
   return { start, end: addBillingCycle(start, cycle) };
 }
 

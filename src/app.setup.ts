@@ -6,6 +6,7 @@ import { ValidationPipe } from '@nestjs/common';
 import fastifyCompress from '@fastify/compress';
 import fastifyCookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
+import { keepRawBody } from './common/http/raw-body';
 import { useClientIp } from './common/http/client-ip';
 
 /**
@@ -31,6 +32,8 @@ export async function configureApp(app: NestFastifyApplication) {
   await app.register(multipart, {
     limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB max
   });
+
+  keepRawBody(fastify, '/api/webhooks/paystack');
 
   await fastify.register(fastifyCompress as any);
 

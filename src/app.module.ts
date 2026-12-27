@@ -51,6 +51,15 @@ import { ApprovalRoutingModule } from 'src/common/approvals/approval-routing.mod
         AWS_REGION: Joi.string().required(),
         AWS_BUCKET_NAME: Joi.string().required(),
         PAYSTACK_SECRET_KEY: Joi.string().required(),
+        // CentaHR's own bills. Without it, companies pay by bank transfer
+        // to the BILLING_BANK_* account and we confirm each one by hand.
+        PAYSTACK_BILLING_SECRET_KEY: Joi.string().allow('').optional(),
+        // The bank that companies' own account numbers are with.
+        PAYSTACK_BILLING_BANK: Joi.string().optional(),
+        // Who receipts are from.
+        BILLING_SELLER_NAME: Joi.string().optional(),
+        BILLING_SELLER_ADDRESS: Joi.string().allow('').optional(),
+        BILLING_SELLER_TAX_ID: Joi.string().allow('').optional(),
         PUSHER_APP_ID: Joi.string().required(),
         PUSHER_KEY: Joi.string().required(),
         PUSHER_SECRET: Joi.string().required(),

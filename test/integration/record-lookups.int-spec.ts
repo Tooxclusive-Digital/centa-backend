@@ -230,13 +230,14 @@ describe('looking up records by ID', () => {
         company_id,
         type: 'peer',
         question: 'What went well?',
-        order: 1,
+        // After the questions every company starts with.
+        order: 11,
       }),
       otherQuestion: await add('performance_feedback_questions', {
         company_id,
         type: 'peer',
         question: 'What could be better?',
-        order: 2,
+        order: 12,
       }),
       competency: await add('performance_competencies', {
         company_id,

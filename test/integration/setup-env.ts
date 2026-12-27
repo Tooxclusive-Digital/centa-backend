@@ -26,6 +26,8 @@ for (const key of [
   'EXPO_ACCESS_TOKEN',
   'GOOGLE_CLIENT_ID',
   'GOOGLE_REDIRECT_URI',
+  'PAYSTACK_BILLING_SECRET_KEY',
+  'PAYSTACK_BILLING_BANK',
 ]) {
   delete process.env[key];
 }

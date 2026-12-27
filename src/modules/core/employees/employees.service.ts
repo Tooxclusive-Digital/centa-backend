@@ -57,7 +57,11 @@ import { ConfigService } from '@nestjs/config';
 import { EmployeeInvitationService } from 'src/modules/notification/services/employee-invitation.service';
 import { CacheService } from 'src/common/cache/cache.service';
 import { payGroups } from 'src/modules/payroll/schema/pay-groups.schema';
-import { statusesFor, type EmployeeListScope } from './employment-status';
+import {
+  lastDayFor,
+  statusesFor,
+  type EmployeeListScope,
+} from './employment-status';
 import { findGaps } from './employee-gaps';
 import { employeeTemplate } from './employee-template';
 import { CreateEmployeeMultiDetailsDto } from './dto/create-employee-multi-details.dto';
@@ -1429,6 +1433,7 @@ export class EmployeesService {
       .update(this.table)
       .set({
         employmentStatus: dto.employmentStatus as any,
+        ...lastDayFor(employee.employmentStatus, dto.employmentStatus),
         departmentId: dto.departmentId,
         jobRoleId: dto.jobRoleId,
         locationId: dto.locationId,

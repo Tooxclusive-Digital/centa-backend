@@ -3,7 +3,6 @@ import { payslipTotals, voluntaryDeductionList } from './payslip-figures';
 describe('payslip figures', () => {
   const base = {
     gross: 500_000,
-    bonus: 0,
     paye: 62_255,
     pension: 34_000,
     nhf: 6_250,
@@ -29,7 +28,7 @@ describe('payslip figures', () => {
   });
 
   it('shows what the other lines miss as other payments', () => {
-    const result = payslipTotals({ ...base, bonus: 50_000, netPay: 467_495 });
+    const result = payslipTotals({ ...base, netPay: 417_495 });
     expect(result.otherPayments).toBe(20_000);
   });
 

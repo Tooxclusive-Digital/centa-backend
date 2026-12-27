@@ -423,7 +423,8 @@ export class GenerateReportService {
       const totalDeductionsRaw = p.total_deductions;
       const bonusesRaw = p.bonuses;
 
-      const grossNum = Number(grossRaw ?? 0);
+      // Bonuses are part of the gross, and have a column of their own here.
+      const grossNum = Number(grossRaw ?? 0) - Number(bonusesRaw ?? 0);
       const netNum = Number(netRaw ?? 0);
       const salaryAdvanceNum = Number(salaryAdvanceRaw ?? 0);
 

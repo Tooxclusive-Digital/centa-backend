@@ -19,6 +19,7 @@ import {
 
 import { CacheService } from 'src/common/cache/cache.service';
 import type { User } from 'src/common/types/user.type';
+import { companyToday } from 'src/utils/company-today';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import {
   departments,
@@ -64,10 +65,6 @@ type Db = db | Tx;
  * whether or not the tasks are done; finishing the tasks early doesn't make
  * them leave early.
  */
-
-/** Today's date where the companies are, yyyy-mm-dd. */
-export const companyToday = (now = new Date()) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(now);
 
 const dateOnly = (value: string) => value.slice(0, 10);
 

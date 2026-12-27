@@ -94,7 +94,6 @@ export class PdfService {
     const netPay = Number(payslip.net_salary);
     const { totalDeductions, otherPayments } = payslipTotals({
       gross: Number(payslip.gross_salary),
-      bonus,
       paye: Number(payslip.paye_tax),
       pension: Number(payslip.pension_contribution),
       nhf: Number(payslip.nhf_contribution),
@@ -300,8 +299,7 @@ export class PdfService {
           <table>
             <thead><tr><th>Description</th><th class="amount">Amount</th></tr></thead>
             <tbody>
-              <tr><td>Gross Earnings</td><td class="amount">${money(Number(payslip.gross_salary))}</td></tr>
-              ${bonus > 0 ? `<tr><td>+ Bonus</td><td class="amount">${money(bonus)}</td></tr>` : ''}
+              <tr><td>Gross Earnings${bonus > 0 ? `, including a bonus of ${money(bonus)}` : ''}</td><td class="amount">${money(Number(payslip.gross_salary))}</td></tr>
               ${otherPayments !== 0 ? `<tr><td>+ Other Payments</td><td class="amount">${money(otherPayments)}</td></tr>` : ''}
               <tr><td>- Total Deductions</td><td class="amount">- ${money(totalDeductions)}</td></tr>
               <tr><td>+ Reimbursements</td><td class="amount">${money(reimbursementTotal)}</td></tr>

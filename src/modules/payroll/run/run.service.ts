@@ -35,13 +35,12 @@ import { Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
 import { PayslipService } from '../payslip/payslip.service';
 import { paySlips } from '../schema/payslip.schema';
-import { countWorkingDays } from 'src/utils/workingDays.utils';
 import { SalaryAdvanceService } from '../salary-advance/salary-advance.service';
 import { PusherService } from 'src/modules/notification/services/pusher.service';
 import Decimal from 'decimal.js';
 import { annualPaye } from './paye';
 import { endOfPayMonth, startsAfterPayMonth } from './started';
-import { salaryAdvance } from '../salary-advance/schema/salary-advance.schema';
+import { leavingIn, shareOfMonth } from './left';
 import { expenses } from 'src/modules/expenses/schema/expense.schema';
 import { PayrollApprovalEmailService } from 'src/modules/notification/services/payroll-approval.service';
 import { ConfigService } from '@nestjs/config';
@@ -145,6 +144,8 @@ export class RunService {
     companyId: string,
     userId: string,
     workflowId: string,
+    /** Their last day, if they leave in the month being paid. */
+    lastDay: string | null = null,
   ) {
     const payrollMonth = format(payrollDate, 'yyyy-MM');
 
@@ -158,7 +159,6 @@ export class RunService {
     endDate.setDate(0);
 
     const startISO = startDate.toISOString().slice(0, 10);
-    const endISO = endDate.toISOString().slice(0, 10);
 
     const isStarter =
       new Date(employee.startDate) >= startDate &&
@@ -166,7 +166,7 @@ export class RunService {
 
     // 2) Parallel fetch — switched to HotQueries for the hot reads
     const [
-      unpaidAdvance,
+      advanceDue,
       activeDeductions,
       bonuses,
       payGroupRow,
@@ -175,14 +175,13 @@ export class RunService {
       adjustments,
       activeExpenses,
     ] = await Promise.all([
-      // keep service if it already optimizes internally
-      this.salaryAdvanceService.getUnpaidAdvanceDeductions(employee.employeeId),
+      this.salaryAdvanceService.partDue(employeeId, payrollDate),
 
       // HOT: employee deductions active around a date
       this.hot.activeDeductions(employeeId, payrollDate),
 
       // HOT: bonuses by month range
-      this.hot.bonusesByRange(employeeId, startISO, endISO),
+      this.hot.bonusesByRange(employeeId, startISO, endOfPayMonth(payrollDate)),
 
       // HOT: pay group by id
       this.hot.payGroupById(employee.payGroupId!),
@@ -199,10 +198,6 @@ export class RunService {
       // HOT: approved claims this run pays
       this.hot.claimsToPay(employeeId, endOfPayMonth(payrollDate), payrollDate),
     ]);
-
-    const unpaidAdvanceAmount = toDec(
-      unpaidAdvance?.[0]?.monthlyDeduction || 0,
-    );
 
     // Split by taxability
     const taxableAdjustments = adjustments.filter((a) => a.taxable);
@@ -224,47 +219,19 @@ export class RunService {
     // 3) Gross salary (monthly)
     let grossPay = toDec(employee.grossSalary).div(12);
 
-    // 3a) Proration
-    if (payrollSettings.enable_proration && isStarter) {
-      const joinDate = new Date(employee.startDate);
-      const leaveDate = employee.endDate ? new Date(employee.endDate) : null;
-
-      let fromDate = startDate;
-      if (joinDate >= startDate && joinDate <= endDate) fromDate = joinDate;
-
-      let toDate = endDate;
-      if (leaveDate && leaveDate >= startDate && leaveDate <= endDate) {
-        toDate = leaveDate;
-      }
-
-      const countDays = (d1: Date, d2: Date) => {
-        const MS_PER_DAY = 1000 * 60 * 60 * 24;
-        const utc1 = Date.UTC(
-          d1.getUTCFullYear(),
-          d1.getUTCMonth(),
-          d1.getUTCDate(),
-        );
-        const utc2 = Date.UTC(
-          d2.getUTCFullYear(),
-          d2.getUTCMonth(),
-          d2.getUTCDate(),
-        );
-        return Math.round((utc2 - utc1) / MS_PER_DAY) + 1;
-      };
-
-      let daysInPeriod: number;
-      let daysWorked: number;
-
-      if (payrollSettings.proration_method === 'working_days') {
-        daysInPeriod = countWorkingDays(startDate, endDate);
-        daysWorked = countWorkingDays(fromDate, toDate);
-      } else {
-        daysInPeriod = countDays(startDate, endDate);
-        daysWorked = countDays(fromDate, toDate);
-      }
-
-      grossPay = grossPay.mul(toDec(daysWorked).div(daysInPeriod));
-    }
+    // 3a) Part pay for the month they start or leave in
+    const share =
+      payrollSettings.enable_proration && (isStarter || lastDay)
+        ? shareOfMonth({
+            payDate: payrollDate,
+            from: isStarter
+              ? new Date(employee.startDate).toISOString().slice(0, 10)
+              : null,
+            to: lastDay,
+            method: payrollSettings.proration_method,
+          })
+        : new Decimal(1);
+    grossPay = grossPay.mul(share);
 
     const grossSalary = grossPay
       .plus(totalBonuses)
@@ -306,7 +273,14 @@ export class RunService {
 
     const fixedAllowances = merged
       .filter((a) => a.valueType === 'fixed')
-      .map((a) => ({ type: a.type, fixed: Number(a.fixed) }));
+      .map((a) => ({
+        type: a.type,
+        // A leaver's are for the days they worked, like the rest of their
+        // pay. In full they could be more than it, which stops the whole run.
+        fixed: lastDay
+          ? share.mul(Number(a.fixed)).toDecimalPlaces(2).toNumber()
+          : Number(a.fixed),
+      }));
 
     const fixedSum = fixedAllowances.reduce(
       (sum, a) => sum.plus(a.fixed),
@@ -460,15 +434,18 @@ export class RunService {
       .plus(nhfContribution)
       .plus(totalPostTaxDeductions);
 
-    const netSalary = Decimal.max(
+    // Bonuses are already in the gross, so they aren't added again.
+    const payBeforeAdvance = Decimal.max(
       grossSalary
-        .plus(totalBonuses)
         .plus(totalNonTaxable)
         .plus(reimbursedTotal)
-        .minus(unpaidAdvanceAmount)
         .minus(totalDeductions),
       D_ZERO,
     ).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+    // Only what their pay covers is taken, and only that is repaid.
+    const advanceTaken = Decimal.min(advanceDue, payBeforeAdvance);
+    const netSalary = payBeforeAdvance.minus(advanceTaken);
 
     // ---------- UPSERT + minimal deletes (allowances only) ----------
     const savedPayroll = await this.db.transaction(async (trx) => {
@@ -496,7 +473,7 @@ export class RunService {
           totalDeductions: totalDeductions.toFixed(2),
           taxableIncome: monthlyTaxableIncome.toFixed(2),
           netSalary: netSalary.toFixed(2),
-          salaryAdvance: unpaidAdvanceAmount.toFixed(2),
+          salaryAdvance: advanceTaken.toFixed(2),
           reimbursements: reimbursedExpenses,
           payrollDate,
           payrollMonth,
@@ -507,7 +484,8 @@ export class RunService {
           workflowId,
           currentStep: multi ? 0 : 1,
           isStarter: !!isStarter,
-          updatedAt: new Date(),
+          isLeaver: !!lastDay,
+          updatedAt: sql`now()`,
         })
         .onConflictDoUpdate({
           target: [payroll.employeeId, payroll.payrollDate, payroll.companyId],
@@ -535,6 +513,7 @@ export class RunService {
             workflowId: sql`EXCLUDED.workflow_id`,
             currentStep: sql`EXCLUDED.current_step`,
             isStarter: sql`EXCLUDED.is_starter`,
+            isLeaver: sql`EXCLUDED.is_leaver`,
             updatedAt: sql`now()`,
             payrollMonth: sql`EXCLUDED.payroll_month`,
           },
@@ -621,6 +600,54 @@ export class RunService {
   }
 
   /**
+   * Everyone on the staff list, current and former, with where they stand in
+   * the month a date falls in (see leavingIn). The last day of someone working
+   * out their notice is on their offboarding until it passes.
+   */
+  private async peopleFor(companyId: string, payDate: string, groupId = '') {
+    const people = await this.db
+      .select({
+        id: employees.id,
+        firstName: employees.firstName,
+        lastName: employees.lastName,
+        employmentStatus: employees.employmentStatus,
+        payGroupId: employees.payGroupId,
+        startDate: employees.employmentStartDate,
+        endDate: sql<
+          string | null
+        >`to_char(employees.employment_end_date, 'YYYY-MM-DD')`,
+        offboardingDate: sql<string | null>`(
+          select left(t.termination_date, 10) from termination_sessions t
+          where t.employee_id = employees.id
+            and t.applied_at is null
+            and t.status in ('in_progress', 'completed')
+          order by t.started_at desc
+          limit 1
+        )`,
+        hasSalary: sql<boolean>`exists (
+          select 1 from employee_compensations c
+          where c.employee_id = employees.id
+        )`,
+      })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.companyId, companyId),
+          inArray(employees.employmentStatus, [
+            ...CURRENT_EMPLOYMENT_STATUSES,
+            ...LEAVER_EMPLOYMENT_STATUSES,
+          ]),
+          groupId ? eq(employees.payGroupId, groupId) : undefined,
+        ),
+      )
+      .execute();
+    return people.map((person) => ({
+      ...person,
+      leaving: leavingIn(person, payDate),
+    }));
+  }
+
+  /**
    * Who to sort out before a run on this date: people it would leave out (no
    * salary yet, or still onboarding after their start date), then people it
    * pays who have no pay group or no bank account to pay into. People who
@@ -630,10 +657,18 @@ export class RunService {
     const payDate = /^\d{4}-\d{2}-\d{2}/.test(date ?? '')
       ? date!.slice(0, 10)
       : new Date().toISOString().slice(0, 10);
-    const everyone = await findGaps(this.db, companyId, [
-      ...CURRENT_EMPLOYMENT_STATUSES,
-      'onboarding',
+    const [gaps, staff] = await Promise.all([
+      findGaps(this.db, companyId, [
+        ...CURRENT_EMPLOYMENT_STATUSES,
+        ...LEAVER_EMPLOYMENT_STATUSES,
+        'onboarding',
+      ]),
+      this.peopleFor(companyId, payDate),
     ]);
+    const gone = new Set(
+      staff.filter((p) => p.leaving.is === 'left').map((p) => p.id),
+    );
+    const everyone = gaps.filter((person) => !gone.has(person.id));
     const startsLater = (person: (typeof everyone)[number]) =>
       startsAfterPayMonth(person.employmentStartDate, payDate);
     const people = everyone.filter((person) => !startsLater(person));
@@ -687,33 +722,11 @@ export class RunService {
   ) {
     const companyId = user.companyId;
 
-    // 1) Who are we paying?
-    const baseConditions = [eq(employees.companyId, companyId)];
-    if (groupId) baseConditions.push(eq(employees.payGroupId, groupId));
-
-    const allEmployees = await this.db
-      .select({
-        id: employees.id,
-        firstName: employees.firstName,
-        lastName: employees.lastName,
-        employmentStatus: employees.employmentStatus,
-        payGroupId: employees.payGroupId,
-        startDate: employees.employmentStartDate,
-        hasSalary: sql<boolean>`exists (
-          select 1 from employee_compensations c
-          where c.employee_id = employees.id
-        )`,
-      })
-      .from(employees)
-      .where(and(...baseConditions))
-      .execute();
-
-    // Everyone still employed is paid, including people on probation or leave.
-    const current = allEmployees.filter((e) =>
-      (CURRENT_EMPLOYMENT_STATUSES as readonly string[]).includes(
-        e.employmentStatus,
-      ),
-    );
+    // 1) Who are we paying? Everyone employed for any of the month, including
+    // people on probation or leave and those who leave during it.
+    const allEmployees = await this.peopleFor(companyId, payrollDate, groupId);
+    const gone = allEmployees.filter((e) => e.leaving.is === 'left');
+    const current = allEmployees.filter((e) => e.leaving.is !== 'left');
 
     if (current.length === 0) {
       throw new BadRequestException(
@@ -778,7 +791,7 @@ export class RunService {
         companyId,
         payrollRunId,
         payrollDate,
-        notStarted.map((e) => e.id),
+        [...notStarted, ...gone].map((e) => e.id),
       );
     }
 
@@ -897,11 +910,6 @@ export class RunService {
     // derive month window (yyyy-MM-dd boundaries) once
     const month = payrollDate.slice(0, 7); // 'YYYY-MM'
     const startISO = `${month}-01`;
-    // little helper to end of month yyyy-MM-dd (safe enough for batching)
-    const endISO = new Date(`${month}-01T00:00:00Z`);
-    endISO.setMonth(endISO.getMonth() + 1);
-    endISO.setDate(0);
-    const endISOstr = endISO.toISOString().slice(0, 10);
 
     // Call your batch prepared statements (names mirror your single-emp ones).
     // Implement these inside your HotQueries using named prepared statements + WHERE … IN (…) batching.
@@ -914,7 +922,11 @@ export class RunService {
       expensesRows,
     ] = await Promise.all([
       this.hot.activeDeductionsForMany(empIds, payrollDate), // -> [{employee_id, ...}, ...]
-      this.hot.bonusesByRangeForMany(empIds, startISO, endISOstr), // -> [{employee_id, ...}, ...]
+      this.hot.bonusesByRangeForMany(
+        empIds,
+        startISO,
+        endOfPayMonth(payrollDate),
+      ), // -> [{employee_id, ...}, ...]
       this.hot.payGroupsByIds(payGroupIds), // -> [{id: pay_group_id, ...}, ...]
       this.hot.groupAllowancesForPayGroups(payGroupIds), // -> [{pay_group_id, ...}, ...]
       this.hot.adjustmentsByDateForMany(companyId, empIds, payrollDate), // -> [{employee_id, ...}, ...]
@@ -976,6 +988,7 @@ export class RunService {
             companyId,
             user.id,
             workflowId,
+            employee.leaving.is === 'leaving' ? employee.leaving.lastDay : null,
           ),
         { concurrency: 12 }, // you can tune this
       );
@@ -1003,7 +1016,8 @@ export class RunService {
 
   /**
    * Removes people from a run worked out earlier, such as someone whose start
-   * date has since moved to a later month. What's been paid stays.
+   * date has since moved to a later month, or who turns out to have left
+   * before this one. What's been paid stays.
    */
   private async takeOutOfRun(
     companyId: string,
@@ -1072,6 +1086,7 @@ export class RunService {
         voluntaryDeductions: payroll.voluntaryDeductions,
 
         isStarter: payroll.isStarter,
+        isLeaver: payroll.isLeaver,
         approvalStatus: payroll.approvalStatus,
 
         firstName: employees.firstName,
@@ -1084,14 +1099,8 @@ export class RunService {
       )
       .execute();
 
-    // Compute isLeaver per employee for the payroll month window.
-    // (You can push this into SQL if you prefer.)
     const out = rows.map((r) => {
       const name = [r.firstName, r.lastName].filter(Boolean).join(' ');
-      const startDate = new Date(`${r.payrollMonth}-01T00:00:00Z`);
-      const endDate = new Date(startDate);
-      endDate.setMonth(endDate.getMonth() + 1);
-      endDate.setDate(0);
 
       return {
         employeeId: r.employeeId,
@@ -1100,6 +1109,7 @@ export class RunService {
         payrollMonth: r.payrollMonth,
         name,
         isStarter: Boolean(r.isStarter),
+        isLeaver: Boolean(r.isLeaver),
 
         basic: r.basic,
         housing: r.housing,
@@ -1639,6 +1649,7 @@ export class RunService {
         salaryAdvance: payroll.salaryAdvance,
         employeeId: payroll.employeeId,
         expenses: payroll.reimbursements,
+        workedOutAt: payroll.updatedAt,
       })
       .execute();
 
@@ -1662,19 +1673,14 @@ export class RunService {
       );
     }
 
-    // remove salary advance
+    // What the run took for salary advances is now repaid.
     for (const entry of result) {
-      if (entry.salaryAdvance !== null && Number(entry.salaryAdvance) > 0) {
-        const [advance] = await this.db
-          .select()
-          .from(salaryAdvance)
-          .where(eq(salaryAdvance.employeeId, entry.employeeId))
-          .limit(1)
-          .execute();
-
-        await this.salaryAdvanceService.repayAdvance(
-          advance.id,
-          Number(advance.preferredMonthlyPayment),
+      if (Number(entry.salaryAdvance ?? 0) > 0) {
+        await this.salaryAdvanceService.repayFromPay(
+          user.companyId,
+          entry.employeeId,
+          entry.salaryAdvance!,
+          entry.workedOutAt,
         );
       }
     }

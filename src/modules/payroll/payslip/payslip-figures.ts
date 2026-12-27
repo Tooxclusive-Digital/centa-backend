@@ -21,13 +21,13 @@ export function voluntaryDeductionList(value: unknown): StoredDeduction[] {
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
- * Totals for a payslip. Net pay is the amount the pay run saved; anything in
- * it the other lines don't explain, such as non-taxable allowances, is shown
- * as other payments so the sum always adds up.
+ * Totals for a payslip. Gross pay already includes any bonus. Net pay is the
+ * amount the pay run saved; anything in it the other lines don't explain, such
+ * as non-taxable allowances, is shown as other payments so the sum always adds
+ * up.
  */
 export function payslipTotals(f: {
   gross: number;
-  bonus: number;
   paye: number;
   pension: number;
   nhf: number;
@@ -40,7 +40,7 @@ export function payslipTotals(f: {
   const totalDeductions = round2(
     f.paye + f.pension + f.nhf + otherDeductionsTotal + f.salaryAdvance,
   );
-  const counted = f.gross + f.bonus - totalDeductions + f.reimbursements;
+  const counted = f.gross - totalDeductions + f.reimbursements;
   const difference = round2(f.netPay - counted);
   return {
     totalDeductions,

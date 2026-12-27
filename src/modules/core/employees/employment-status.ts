@@ -1,3 +1,4 @@
+import { companyToday } from 'src/utils/company-today';
 import { employeeStatus } from './schema/employee.schema';
 
 export type EmploymentStatus = (typeof employeeStatus.enumValues)[number];
@@ -18,6 +19,16 @@ export const LEAVER_EMPLOYMENT_STATUSES = [
 
 export const isLeaver = (status: string | null | undefined) =>
   (LEAVER_EMPLOYMENT_STATUSES as readonly string[]).includes(status ?? '');
+
+/**
+ * What to save beside a status changed by hand. Offboarding sets a last day;
+ * without it, the day they're marked as left is the last day on record, and
+ * their final pay goes by it.
+ */
+export const lastDayFor = (before: string, after: string) =>
+  isLeaver(after) && !isLeaver(before)
+    ? { employmentEndDate: new Date(`${companyToday()}T00:00:00Z`) }
+    : {};
 
 /** Which people a staff list or export shows. */
 export type EmployeeListScope = 'current' | 'former' | 'all';

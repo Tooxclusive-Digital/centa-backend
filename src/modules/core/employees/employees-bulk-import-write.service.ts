@@ -45,7 +45,11 @@ import {
   type ImportStatus,
 } from './employee-import-fields';
 import { reserveEmployeeNumbers } from './employee-numbers';
-import { isLeaver, LEAVER_EMPLOYMENT_STATUSES } from './employment-status';
+import {
+  isLeaver,
+  lastDayFor,
+  LEAVER_EMPLOYMENT_STATUSES,
+} from './employment-status';
 
 /** Lists a row can name that the upload adds when they don't exist yet. */
 export const NAME_LISTS = ['departments', 'jobRoles', 'locations'] as const;
@@ -342,7 +346,10 @@ export class EmployeesBulkImportWriteService {
         if (row.firstName) set.firstName = row.firstName;
         if (row.lastName) set.lastName = row.lastName;
         if (row.startDate) set.employmentStartDate = row.startDate;
-        if (row.status) set.employmentStatus = row.status;
+        if (row.status) {
+          set.employmentStatus = row.status;
+          Object.assign(set, lastDayFor(existing.employmentStatus, row.status));
+        }
         if (row.confirmed !== undefined) set.confirmed = row.confirmed;
         const departmentId = idFor(row, 'departments');
         const jobRoleId = idFor(row, 'jobRoles');

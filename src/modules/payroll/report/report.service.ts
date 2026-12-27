@@ -375,7 +375,6 @@ export class ReportService {
         SUM(
           ${payroll.grossSalary}
         + ${payroll.employerPensionContribution}
-        + ${payroll.bonuses}
         )
       `.as('costPerRun'),
       })
@@ -492,6 +491,10 @@ export class ReportService {
           'monthBonuses',
         ),
         monthNet: sql<number>`SUM(${payrollYtd.netSalary})`.as('monthNet'),
+        // Bonuses and deductions are already part of the gross.
+        monthCost: sql<string>`SUM(
+          ${payrollYtd.grossSalary} + ${payrollYtd.employerPension}
+        )`.as('monthCost'),
       })
       .from(payrollYtd)
       .where(
@@ -506,12 +509,11 @@ export class ReportService {
 
     const costTrend = rawTrend.map((row, idx, arr) => {
       const prev = arr[idx - 1];
-      const monthCost = row.monthGross + row.monthBonuses + row.monthDeductions;
+      const monthCost = Number(row.monthCost);
       let deltaCost = 0,
         pctChange = 0;
       if (prev) {
-        const prevCost =
-          prev.monthGross + prev.monthBonuses + prev.monthDeductions;
+        const prevCost = Number(prev.monthCost);
         deltaCost = monthCost - prevCost;
         pctChange = prevCost ? (deltaCost / prevCost) * 100 : 0;
       }

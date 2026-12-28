@@ -171,7 +171,7 @@ describe('Paying for a plan', () => {
       trial_ends_at: new Date(Date.now() - 60 * DAY),
       current_period_start: new Date(end.getTime() - 30 * DAY),
       current_period_end: end,
-      period_value_ngn: 35000,
+      period_value_ngn: 20000,
     });
     return company;
   };
@@ -217,14 +217,14 @@ describe('Paying for a plan', () => {
     expect(opened.status).toBe(200);
     const { reference, payUrl } = opened.data;
     expect(payUrl).toBe(`https://paystack.test/${reference}`);
-    expect(asked.get(reference)).toBe(35000);
+    expect(asked.get(reference)).toBe(20000);
     // Nothing changes until it's paid.
     expect((await billing(company)).status).toBe('trialing');
 
     const paid = await confirm(company, reference);
     expect(paid.data).toMatchObject({
       status: 'paid',
-      amountNGN: 35000,
+      amountNGN: 20000,
       paidWith: 'Visa ending 4081',
     });
     expect(paid.data.receiptNumber).toMatch(/^CHR-\d{4}-\d+$/);
@@ -236,7 +236,7 @@ describe('Paying for a plan', () => {
       paidPlan: { key: 'growth' },
       autoPay: true,
       card: { label: 'Visa ending 4081', expYear: '2028' },
-      nextPayment: { planName: 'Growth', amountNGN: 35000 },
+      nextPayment: { planName: 'Growth', amountNGN: 20000 },
       change: null,
       canPay: true,
     });
@@ -252,7 +252,7 @@ describe('Paying for a plan', () => {
     expect(card_token).not.toContain('AUTH_');
 
     const [receipt] = await h.emailsTo('accounts@example.test', /receipt/);
-    expect(receipt.html).toContain('₦35,000');
+    expect(receipt.html).toContain('₦20,000');
   });
 
   it('counts a payment once, however often it’s reported', async () => {
@@ -268,7 +268,7 @@ describe('Paying for a plan', () => {
     const sent = {
       reference,
       status: 'success',
-      amount: 350000 * 100,
+      amount: 200000 * 100,
       currency: 'NGN',
       channel: 'card',
       authorization: {},
@@ -304,7 +304,7 @@ describe('Paying for a plan', () => {
     const sent = {
       reference,
       status: 'success',
-      amount: 3500000,
+      amount: 2000000,
       currency: 'NGN',
       channel: 'card',
     };
@@ -334,7 +334,7 @@ describe('Paying for a plan', () => {
         o.planKey === 'pro' && o.billingCycle === 'monthly',
     );
     // Half a month of Pro's minimum, less half a month of Growth's.
-    expect(pro).toMatchObject({ action: 'pay', toPayNGN: 12500 });
+    expect(pro).toMatchObject({ action: 'pay', toPayNGN: 10000 });
 
     const { reference } = (
       await checkout(company, {
@@ -343,11 +343,11 @@ describe('Paying for a plan', () => {
         method: 'card',
       })
     ).data;
-    expect(asked.get(reference)).toBe(12500);
+    expect(asked.get(reference)).toBe(10000);
     await confirm(company, reference);
     expect(await billing(company)).toMatchObject({
       planName: 'Pro',
-      nextPayment: { amountNGN: 60000 },
+      nextPayment: { amountNGN: 40000 },
       // They didn't ask us to keep the card.
       card: null,
     });
@@ -371,11 +371,11 @@ describe('Paying for a plan', () => {
     await confirm(company, first);
 
     const after = await billing(company);
-    expect(after).toMatchObject({ planName: 'Pro', creditNGN: 12500 });
+    expect(after).toMatchObject({ planName: 'Pro', creditNGN: 10000 });
     expect(after.nextPayment).toMatchObject({
-      amountNGN: 60000,
-      creditNGN: 12500,
-      toPayNGN: 47500,
+      amountNGN: 40000,
+      creditNGN: 10000,
+      toPayNGN: 30000,
     });
   });
 
@@ -412,8 +412,8 @@ describe('Paying for a plan', () => {
     const page = await billing(company);
     expect(page.vatPercent).toBe(7.5);
     expect(page.nextPayment).toMatchObject({
-      amountNGN: 37625,
-      toPayNGN: 37625,
+      amountNGN: 21500,
+      toPayNGN: 21500,
     });
     const { options } = (
       await h.api('GET', '/api/billing/options', { token: company.token })
@@ -432,21 +432,21 @@ describe('Paying for a plan', () => {
       .get(SubscriptionsService)
       .sendRenewalNotice(company.companyId, { force: true });
     const [notice] = await h.emailsTo(`vat-${company.companyId}@example.test`);
-    expect(notice.html).toContain('₦37,625');
+    expect(notice.html).toContain('₦21,500');
     expect(notice.html).toContain('plus 7.5% VAT');
 
     const { reference } = (
       await checkout(company, { renew: true, method: 'card' })
     ).data;
-    expect(asked.get(reference)).toBe(37625);
+    expect(asked.get(reference)).toBe(21500);
     const paid = (await confirm(company, reference)).data;
-    expect(paid).toMatchObject({ status: 'paid', amountNGN: 37625 });
-    expect(paid.lines[1]).toMatchObject({ label: 'VAT', amount: 2625 });
+    expect(paid).toMatchObject({ status: 'paid', amountNGN: 21500 });
+    expect(paid.lines[1]).toMatchObject({ label: 'VAT', amount: 1500 });
     const receipt = await h.download(
       `/api/billing/payments/${paid.id}/receipt`,
       company.token,
     );
-    expect(receipt.body.toString()).toContain('7.5% of ₦35,000');
+    expect(receipt.body.toString()).toContain('7.5% of ₦20,000');
 
     // A price agreed with them stays what it was, with its VAT inside.
     await setSubscription(company.companyId, { amount_ngn: 43000 });
@@ -490,16 +490,16 @@ describe('Paying for a plan', () => {
       ).data;
     expect(await waiting()).toMatchObject({
       status: 'pending',
-      toPayNGN: 35000,
+      toPayNGN: 20000,
       bank: { accountNumber, isTheirOwn: true },
     });
 
     // Part of it arrives, and Paystack says so twice.
-    await transfer(`t1-${accountNumber}`, 20000, accountNumber);
-    await transfer(`t1-${accountNumber}`, 20000, accountNumber);
+    await transfer(`t1-${accountNumber}`, 5000, accountNumber);
+    await transfer(`t1-${accountNumber}`, 5000, accountNumber);
     expect(await waiting()).toMatchObject({
       status: 'pending',
-      receivedNGN: 20000,
+      receivedNGN: 5000,
       toPayNGN: 15000,
     });
     expect((await billing(company)).openTransfer.reference).toBe(reference);
@@ -563,7 +563,7 @@ describe('Paying for a plan', () => {
 
     // They leave the card page and send the transfer after all.
     const two = await switched();
-    await transfer(`s-${two.accountNumber}`, 35000, two.accountNumber);
+    await transfer(`s-${two.accountNumber}`, 20000, two.accountNumber);
     expect(await billing(two.company)).toMatchObject({
       status: 'active',
       openTransfer: null,
@@ -571,7 +571,7 @@ describe('Paying for a plan', () => {
     });
     // Then the card goes through as well: that money is kept for next time.
     expect((await confirm(two.company, two.card)).data.status).toBe('credited');
-    expect((await billing(two.company)).creditNGN).toBe(35000);
+    expect((await billing(two.company)).creditNGN).toBe(20000);
   });
 
   it('gives two companies billed at one address a number each', async () => {
@@ -624,7 +624,7 @@ describe('Paying for a plan', () => {
       [company.companyId, accountNumber],
     );
     const before = await billing(company);
-    await transfer(`t-${accountNumber}`, 35000, accountNumber);
+    await transfer(`t-${accountNumber}`, 20000, accountNumber);
     const after = await billing(company);
     expect(after.currentPeriodStart).toBe(before.currentPeriodEnd);
     expect(after.creditNGN).toBe(0);
@@ -680,7 +680,7 @@ describe('Paying for a plan', () => {
     expect(ours[0][0]).toMatchObject({
       token: 'AUTH_secret',
       email: 'payer@example.test',
-      amountNGN: 35000,
+      amountNGN: 20000,
     });
     const [payment] = await history(company);
     expect(payment).toMatchObject({ status: 'paid', kind: 'renewal' });
@@ -799,7 +799,7 @@ describe('Paying for a plan', () => {
     jest
       .spyOn(paystack, 'findPayment')
       .mockImplementation((reference) =>
-        Promise.resolve(charge(reference, 35000)),
+        Promise.resolve(charge(reference, 20000)),
       );
     jest.spyOn(paystack, 'paymentsFrom').mockResolvedValue([]);
     await payments.catchUp(new Date(Date.now() + 10 * 60_000));
@@ -947,7 +947,7 @@ describe('Paying for a plan', () => {
     const page = pdf.body.toString();
     expect(page).toContain(data.receiptNumber);
     expect(page).toContain('Visa ending 4081');
-    expect(page).toContain('Total paid</td><td>₦35,000');
+    expect(page).toContain('Total paid</td><td>₦20,000');
   });
 
   it('still works for a company that’s read-only', async () => {

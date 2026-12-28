@@ -94,7 +94,8 @@ export function moduleMissingFromPlan(
 }
 
 /**
- * The plans a new database starts with: the same as migration 0034's seed.
+ * The plans a new database starts with: migration 0034's seed, with the
+ * minimums from 0055.
  * Prices are naira per active employee per month; Enterprise is agreed.
  */
 export const DEFAULT_PLANS: ReadonlyArray<{
@@ -118,7 +119,7 @@ export const DEFAULT_PLANS: ReadonlyArray<{
     name: 'Growth',
     rank: 2,
     pricePerEmployeeNGN: 1500,
-    minimumMonthlyNGN: 35000,
+    minimumMonthlyNGN: 20000,
     modules: ['payroll', 'expenses', 'assets'],
   },
   {
@@ -126,7 +127,7 @@ export const DEFAULT_PLANS: ReadonlyArray<{
     name: 'Pro',
     rank: 3,
     pricePerEmployeeNGN: 2500,
-    minimumMonthlyNGN: 60000,
+    minimumMonthlyNGN: 40000,
     modules: PLAN_MODULES,
   },
   {

@@ -517,6 +517,63 @@ describe('Paying for a plan', () => {
     });
   });
 
+  it('lets them pay by card instead, and still takes the transfer', async () => {
+    const order = { planKey: 'growth', billingCycle: 'monthly' };
+    let made = Number(String(Date.now()).slice(-9)) + 3_000_000_000;
+    jest.spyOn(paystack, 'createAccountNumber').mockImplementation(() => {
+      const accountNumber = String(made++);
+      return Promise.resolve({
+        customerId: `cus-${accountNumber}`,
+        accountNumber,
+        accountName: 'CentaHR / Test',
+        bankName: 'Test Bank',
+      });
+    });
+    payOnPage();
+    /** A bill to transfer for, then Paystack's page opened for a card. */
+    const switched = async () => {
+      const company = await signUp();
+      const byTransfer = await checkout(company, {
+        ...order,
+        method: 'transfer',
+        phone: '0800 000 0000',
+      });
+      const byCard = await checkout(company, { ...order, method: 'card' });
+      return {
+        company,
+        transferred: byTransfer.data.reference as string,
+        card: byCard.data.reference as string,
+        accountNumber: (await billing(company)).accountNumber.accountNumber,
+      };
+    };
+
+    // They pay by card: nothing's waiting any more.
+    const one = await switched();
+    expect((await billing(one.company)).openTransfer).toMatchObject({
+      reference: one.transferred,
+      kind: 'start',
+      planName: 'Growth',
+      billingCycle: 'monthly',
+    });
+    expect((await confirm(one.company, one.card)).data.status).toBe('paid');
+    expect(await billing(one.company)).toMatchObject({
+      status: 'active',
+      openTransfer: null,
+    });
+
+    // They leave the card page and send the transfer after all.
+    const two = await switched();
+    await transfer(`s-${two.accountNumber}`, 35000, two.accountNumber);
+    expect(await billing(two.company)).toMatchObject({
+      status: 'active',
+      openTransfer: null,
+      creditNGN: 0,
+    });
+    // Then the card goes through as well: that money is kept for next time.
+    expect((await confirm(two.company, two.card)).data.status).toBe('credited');
+    expect((await billing(two.company)).creditNGN).toBe(35000);
+  });
+
   it('gives two companies billed at one address a number each', async () => {
     // Paystack gives one number to each email address.
     const numbers = new Map<string, string>();

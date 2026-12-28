@@ -310,7 +310,9 @@ export class BillingPaymentsService {
     const payment = await this.db.transaction(async (tx) => {
       await this.lock(tx, companyId);
       await this.assertNothingInFlight(tx, companyId);
-      // One bill at a time. A closed one still counts if its money arrives.
+      // One bill at a time, except that a transfer is still waited for until
+      // the card has paid: they may leave Paystack's page and send it after
+      // all. A closed one still counts if its money arrives.
       await tx
         .update(billingPayments)
         .set({ status: 'closed', updatedAt: now })
@@ -318,6 +320,7 @@ export class BillingPaymentsService {
           and(
             eq(billingPayments.companyId, companyId),
             eq(billingPayments.status, 'pending'),
+            byCard ? eq(billingPayments.method, 'card') : undefined,
           ),
         );
       const credit = await this.credit(companyId, tx);
@@ -965,7 +968,9 @@ export class BillingPaymentsService {
     const [open] = await this.db
       .select({
         reference: billingPayments.reference,
+        kind: billingPayments.kind,
         planName: billingPayments.planName,
+        billingCycle: billingPayments.billingCycle,
         amountNGN: billingPayments.amountNGN,
         createdAt: billingPayments.createdAt,
       })

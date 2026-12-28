@@ -58,6 +58,8 @@ import { ApprovalRoutingModule } from 'src/common/approvals/approval-routing.mod
         PAYSTACK_BILLING_BANK: Joi.string().optional(),
         // Who receipts are from.
         BILLING_SELLER_NAME: Joi.string().optional(),
+        // Added to plan prices, such as 7.5. Without it, bills have no VAT.
+        BILLING_VAT_PERCENT: Joi.number().min(0).max(100).optional(),
         BILLING_SELLER_ADDRESS: Joi.string().allow('').optional(),
         BILLING_SELLER_TAX_ID: Joi.string().allow('').optional(),
         PUSHER_APP_ID: Joi.string().required(),

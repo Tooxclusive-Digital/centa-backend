@@ -9,6 +9,7 @@ import { and, eq, inArray, lt, lte, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { CacheService } from 'src/common/cache/cache.service';
+import { jobsEnabled } from 'src/common/jobs/run-jobs';
 import { BillingPaymentsService } from './payments.service';
 import { billingAccounts } from './schema/billing-payments.schema';
 import { companySubscriptions } from './schema/company-subscriptions.schema';
@@ -33,8 +34,12 @@ export class BillingCron implements OnApplicationBootstrap {
     private readonly payments: BillingPaymentsService,
   ) {}
 
-  /** Runs straight after a deploy, without holding up startup. */
+  /**
+   * Runs straight after a deploy, without holding up startup. Not where jobs
+   * are off, such as a development machine on the shared database.
+   */
   onApplicationBootstrap() {
+    if (!jobsEnabled()) return;
     setTimeout(() => {
       this.run().catch((error) =>
         this.logger.error(`Billing run at startup failed: ${error}`),

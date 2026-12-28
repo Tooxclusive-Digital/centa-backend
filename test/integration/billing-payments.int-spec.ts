@@ -7,6 +7,7 @@ import {
   PaystackRefusal,
   type PaystackCharge,
 } from 'src/modules/billing/paystack-billing.client';
+import { SubscriptionsService } from 'src/modules/billing/subscriptions.service';
 
 import { startApp, type Harness } from './harness';
 
@@ -398,6 +399,61 @@ describe('Paying for a plan', () => {
     });
     expect(off.status).toBe(200);
     expect((await billing(company)).autoPay).toBe(false);
+  });
+
+  // ---- VAT ----
+
+  it('adds VAT to the bill, the charge, the receipt and the email', async () => {
+    const vat = jest
+      .spyOn(h.get(SubscriptionsService), 'vatPercent')
+      .mockReturnValue(7.5);
+    const company = await onGrowth(5);
+    const asked = payOnPage();
+    const page = await billing(company);
+    expect(page.vatPercent).toBe(7.5);
+    expect(page.nextPayment).toMatchObject({
+      amountNGN: 37625,
+      toPayNGN: 37625,
+    });
+    const { options } = (
+      await h.api('GET', '/api/billing/options', { token: company.token })
+    ).data;
+    expect(
+      options.find(
+        (o: any) => o.planKey === 'starter' && o.billingCycle === 'monthly',
+      ),
+    ).toMatchObject({ priceNGN: 15000, nextNGN: 16125 });
+
+    await h.sql('update companies set billing_email = $2 where id = $1', [
+      company.companyId,
+      `vat-${company.companyId}@example.test`,
+    ]);
+    await h
+      .get(SubscriptionsService)
+      .sendRenewalNotice(company.companyId, { force: true });
+    const [notice] = await h.emailsTo(`vat-${company.companyId}@example.test`);
+    expect(notice.html).toContain('₦37,625');
+    expect(notice.html).toContain('plus 7.5% VAT');
+
+    const { reference } = (
+      await checkout(company, { renew: true, method: 'card' })
+    ).data;
+    expect(asked.get(reference)).toBe(37625);
+    const paid = (await confirm(company, reference)).data;
+    expect(paid).toMatchObject({ status: 'paid', amountNGN: 37625 });
+    expect(paid.lines[1]).toMatchObject({ label: 'VAT', amount: 2625 });
+    const receipt = await h.download(
+      `/api/billing/payments/${paid.id}/receipt`,
+      company.token,
+    );
+    expect(receipt.body.toString()).toContain('7.5% of ₦35,000');
+
+    // A price agreed with them stays what it was, with its VAT inside.
+    await setSubscription(company.companyId, { amount_ngn: 43000 });
+    const { nextPayment } = await billing(company);
+    expect(nextPayment.amountNGN).toBe(43000);
+    expect(nextPayment.lines.map((l: any) => l.amount)).toEqual([40000, 3000]);
+    vat.mockRestore();
   });
 
   // ---- By transfer ----

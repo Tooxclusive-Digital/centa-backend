@@ -33,7 +33,6 @@ import {
   hasUnpaidChange,
   nextCardTry,
   paidPlanId,
-  renewalBill,
 } from './purchase-rules';
 import { CYCLE_LABELS, DAY_MS, GRACE_DAYS } from './subscription-rules';
 import { SubscriptionsService, cardLabel } from './subscriptions.service';
@@ -64,7 +63,8 @@ export class BillingOverviewService {
     const nameOf = (id: string | null) =>
       plans.find((plan) => plan.id === id)?.name ?? null;
 
-    const bill = sub && renewalBill(sub, plans, summary.activeEmployees);
+    const bill =
+      sub && this.subscriptions.nextBill(sub, plans, summary.activeEmployees);
     const creditNGN = bill ? creditFor(bill.amountNGN, credit) : 0;
     const tries = bill?.dueAt
       ? await this.payments.cardTries(companyId, bill.dueAt)
@@ -87,6 +87,7 @@ export class BillingOverviewService {
       online: this.paystack.isOn(),
       people: byStatus,
       creditNGN: credit,
+      vatPercent: this.subscriptions.vatPercent(),
       trialStartedAt: sub?.status === 'trialing' ? sub.createdAt : null,
       // Paid for in the trial: Pro stays until then, and their plan follows.
       freeUntil: sub && freeUntil(sub),

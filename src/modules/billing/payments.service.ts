@@ -44,13 +44,13 @@ import {
   basisOf,
   billingDay,
   cardTryIsDue,
-  choosePlan,
   creditFor,
   hasUnpaidChange,
   longDay,
   nextCardTry,
-  renewalBill,
   subscriptionAfter,
+  vatOn,
+  withVat,
   type Bill,
 } from './purchase-rules';
 import {
@@ -205,20 +205,26 @@ export class BillingPaymentsService {
         .filter((plan) => plan.isPublic)
         .flatMap((plan) =>
           cycles.map((billingCycle) => {
-            const choice = choosePlan(
+            const choice = this.subscriptions.choose(
               sub,
               plans,
               { plan, billingCycle },
               people,
             );
+            const priceNGN = amountDue(
+              { amountNGN: null, billingCycle },
+              plan,
+              people,
+            );
             const base = {
               planKey: plan.key,
               billingCycle,
-              priceNGN: amountDue(
-                { amountNGN: null, billingCycle },
-                plan,
-                people,
-              ),
+              priceNGN,
+              // What a whole period comes to, with VAT.
+              nextNGN:
+                priceNGN === null
+                  ? null
+                  : priceNGN + vatOn(priceNGN, this.subscriptions.vatPercent()),
             };
             if (choice.action !== 'pay') return { ...base, ...choice };
             const { bill } = choice;
@@ -264,7 +270,7 @@ export class BillingPaymentsService {
 
     let bill: Bill | null = null;
     if (dto.renew) {
-      bill = renewalBill(sub, plans, people, now);
+      bill = this.subscriptions.nextBill(sub, plans, people, now);
       if (!bill) throw new BadRequestException('There’s nothing to pay yet.');
     } else {
       const plan = plans.find((p) => p.isPublic && p.key === dto.planKey);
@@ -272,7 +278,7 @@ export class BillingPaymentsService {
         throw new BadRequestException('Choose a plan.');
       }
       this.assertOffered(dto.billingCycle, sub);
-      const choice = choosePlan(
+      const choice = this.subscriptions.choose(
         sub,
         plans,
         { plan, billingCycle: dto.billingCycle },
@@ -886,7 +892,7 @@ export class BillingPaymentsService {
         const plan = plans.find((p) => p.id === open.planId);
         const choice =
           plan && open.billingCycle && open.kind !== 'renewal'
-            ? choosePlan(
+            ? this.subscriptions.choose(
                 sub,
                 plans,
                 { plan, billingCycle: open.billingCycle },
@@ -896,7 +902,7 @@ export class BillingPaymentsService {
             : null;
         const bill =
           open.kind === 'renewal'
-            ? renewalBill(sub, plans, people, now)
+            ? this.subscriptions.nextBill(sub, plans, people, now)
             : choice?.action === 'pay'
               ? choice.bill
               : null;
@@ -936,7 +942,7 @@ export class BillingPaymentsService {
 
       // The card may be paying this very bill.
       if (await this.hasOneInFlight(tx, companyId)) return null;
-      const bill = renewalBill(sub, plans, people, now);
+      const bill = this.subscriptions.nextBill(sub, plans, people, now);
       const soon = now.getTime() + NOTICE_DAYS[0] * DAY_MS;
       if (!bill?.dueAt || bill.dueAt.getTime() > soon) return null;
       if (bill.amountNGN > credit) return null;
@@ -1057,7 +1063,7 @@ export class BillingPaymentsService {
       if (!account?.cardToken || !account.cardEmail) return null;
       if (userId) await this.assertNothingInFlight(tx, companyId);
       else if (await this.hasOneInFlight(tx, companyId)) return null;
-      const bill = renewalBill(sub, plans, people, now);
+      const bill = this.subscriptions.nextBill(sub, plans, people, now);
       if (!bill?.dueAt || billingDay(bill.dueAt) > billingDay(now)) return null;
       if (!userId) {
         const tries = await this.cardTries(companyId, bill.dueAt, tx);
@@ -1193,7 +1199,7 @@ export class BillingPaymentsService {
     const from = await this.db.transaction(async (tx) => {
       const sub = await this.lock(tx, companyId);
       this.assertOffered(dto.billingCycle, sub);
-      const choice = choosePlan(
+      const choice = this.subscriptions.choose(
         sub,
         plans,
         { plan, billingCycle: dto.billingCycle },
@@ -1388,30 +1394,34 @@ export class BillingPaymentsService {
       const added = await this.addBill(
         tx,
         companyId,
-        {
-          kind: trialing || !sub.currentPeriodEnd ? 'start' : 'renewal',
-          plan,
-          billingCycle,
-          people,
-          lines: [
-            {
-              label: `${plan.name}, ${longDay(start)} to ${longDay(end)}`,
-              note: null,
-              amount: amountNGN,
-            },
-          ],
-          amountNGN,
-          periodStart: start,
-          periodEnd: end,
-          startsWhenPaid: false,
-          periodValueNGN: amountNGN,
-          planFrom: trialing
-            ? start
-            : dto.planKey
-              ? null
-              : (sub.nextChangeAt ?? null),
-          dueAt: null,
-        },
+        withVat(
+          {
+            kind: trialing || !sub.currentPeriodEnd ? 'start' : 'renewal',
+            plan,
+            billingCycle,
+            people,
+            lines: [
+              {
+                label: `${plan.name}, ${longDay(start)} to ${longDay(end)}`,
+                note: null,
+                amount: amountNGN,
+              },
+            ],
+            amountNGN,
+            periodStart: start,
+            periodEnd: end,
+            startsWhenPaid: false,
+            periodValueNGN: amountNGN,
+            planFrom: trialing
+              ? start
+              : dto.planKey
+                ? null
+                : (sub.nextChangeAt ?? null),
+            dueAt: null,
+          },
+          this.subscriptions.vatPercent(),
+          agreed !== null,
+        ),
         { method: 'transfer' },
       );
       return this.settle(

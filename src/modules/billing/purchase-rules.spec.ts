@@ -10,6 +10,7 @@ import {
   renewalBill,
   subscriptionAfter,
   withDueChange,
+  withVat,
   type Bill,
   type Choice,
   type PricedPlan,
@@ -305,5 +306,45 @@ describe('trying the card', () => {
 
   it('never tries twice on one day', () => {
     expect(isDue(1, '2027-01-18', '2027-01-18')).toBe(false);
+  });
+});
+
+describe('VAT', () => {
+  const added = (bill: Bill) =>
+    bill.lines.reduce((sum, line) => sum + line.amount, 0);
+
+  it('is added to a plan’s price', () => {
+    const bill = withVat(renewalBill(paying, plans, 42, now)!, 7.5, false);
+    expect(bill.lines).toHaveLength(2);
+    expect(bill.lines[1]).toEqual({
+      label: 'VAT',
+      note: '7.5% of ₦63,000',
+      amount: 4725,
+      vat: true,
+    });
+    expect(bill.amountNGN).toBe(67725);
+    // A later change of plan is worked out from the price itself.
+    expect(bill.periodValueNGN).toBe(63000);
+  });
+
+  it('is part of a price agreed with a company', () => {
+    const sub = { ...paying, amountNGN: 50000 };
+    const bill = withVat(renewalBill(sub, plans, 42, now)!, 7.5, true);
+    expect(bill.amountNGN).toBe(50000);
+    expect(bill.lines.map((line) => line.amount)).toEqual([46512, 3488]);
+  });
+
+  it('is only on the difference when moving up', () => {
+    const before = billOf(choose(paying, pro));
+    const bill = withVat(before, 7.5, false);
+    expect(bill.amountNGN).toBe(Math.round(before.amountNGN * 1.075));
+    expect(added(bill)).toBe(bill.amountNGN);
+  });
+
+  it('leaves a bill alone when there’s none, or nothing to pay', () => {
+    const bill = renewalBill(paying, plans, 42, now)!;
+    expect(withVat(bill, 0, false)).toBe(bill);
+    const free = { ...bill, amountNGN: 0 };
+    expect(withVat(free, 7.5, false)).toBe(free);
   });
 });

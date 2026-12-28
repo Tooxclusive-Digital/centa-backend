@@ -15,13 +15,25 @@ import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employme
 import { SubscriptionRenewalEmailService } from 'src/modules/notification/services/subscription-renewal-email.service';
 import type { WayToPay } from 'src/modules/notification/templates/subscription-renewal.html';
 import { PaystackBillingClient } from './paystack-billing.client';
-import { longDay, renewalBill, withDueChange } from './purchase-rules';
+import {
+  choosePlan,
+  longDay,
+  renewalBill,
+  vatOn,
+  withDueChange,
+  withVat,
+  type Bill,
+  type Choice,
+  type PricedPlan,
+  type SubscriptionState,
+} from './purchase-rules';
 import {
   billingAccounts,
   billingPayments,
 } from './schema/billing-payments.schema';
 import {
   companySubscriptions,
+  type BillingCycle,
   type CompanySubscription,
 } from './schema/company-subscriptions.schema';
 import {
@@ -564,6 +576,39 @@ export class SubscriptionsService {
     return this.config.get<string>('BILLING_REPLY_TO') ?? 'billing@centahr.com';
   }
 
+  /** The VAT added to plan prices, or 0 while we don't charge it. */
+  vatPercent() {
+    return Number(this.config.get('BILLING_VAT_PERCENT') ?? 0) || 0;
+  }
+
+  /** The bill for the next period, with its VAT. */
+  nextBill(
+    sub: SubscriptionState,
+    plans: readonly PricedPlan[],
+    people: number,
+    now = new Date(),
+  ): Bill | null {
+    const bill = renewalBill(sub, plans, people, now);
+    return bill && withVat(bill, this.vatPercent(), sub.amountNGN !== null);
+  }
+
+  /** What picking a plan would do, with the VAT on anything to pay. */
+  choose(
+    sub: SubscriptionState,
+    plans: readonly PricedPlan[],
+    want: { plan: PricedPlan; billingCycle: BillingCycle },
+    people: number,
+    now = new Date(),
+  ): Choice {
+    const choice = choosePlan(sub, plans, want, people, now);
+    if (choice.action !== 'pay') return choice;
+    const agreed = sub.amountNGN !== null;
+    return {
+      ...choice,
+      bill: withVat(choice.bill, this.vatPercent(), agreed),
+    };
+  }
+
   /** Our own bank account, for transfers we confirm by hand. */
   bankDetails() {
     const bankName = this.config.get<string>('BILLING_BANK_NAME');
@@ -735,11 +780,14 @@ export class SubscriptionsService {
     const activeEmployees = await this.activeEmployees(companyId);
     // A change lined up for the due date is what they'll be paying for.
     const plans = await this.plans();
-    const bill = renewalBill(sub, plans, activeEmployees);
+    const bill = this.nextBill(sub, plans, activeEmployees);
     const plan = plans.find((p) => p.id === bill?.plan.id) ?? sub.plan;
     const billingCycle = bill?.billingCycle ?? sub.billingCycle;
     const terms = { amountNGN: sub.amountNGN, billingCycle };
-    const amount = amountDue(terms, plan, activeEmployees);
+    const vat = sub.amountNGN === null ? this.vatPercent() : 0;
+    const price = amountDue(terms, plan, activeEmployees);
+    const amount = price === null ? null : price + vatOn(price, vat);
+    const basis = describeAmount(terms, plan, activeEmployees);
     const dashboard = this.config.get<string>('CLIENT_DASHBOARD_URL');
     const props = {
       contactName: recipients.contactName,
@@ -748,7 +796,7 @@ export class SubscriptionsService {
       planName: plan.name,
       cycleLabel: CYCLE_LABELS[billingCycle],
       amount: amount != null ? naira(amount) : null,
-      amountBasis: describeAmount(terms, plan, activeEmployees),
+      amountBasis: basis && vat ? `${basis}, plus ${vat}% VAT` : basis,
       dueOn: longDay(due),
       daysLeft: daysUntilDue(sub) ?? 0,
       trial,

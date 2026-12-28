@@ -373,6 +373,38 @@ export function choosePlan(
   };
 }
 
+export const vatOn = (amountNGN: number, percent: number) =>
+  Math.round((amountNGN * percent) / 100);
+
+/**
+ * A bill with VAT. Plan prices don't include it, so it's added to them. A
+ * price agreed with a company is what it pays, so its VAT is part of that.
+ */
+export function withVat(bill: Bill, percent: number, agreed: boolean): Bill {
+  if (percent <= 0 || bill.amountNGN <= 0) return bill;
+  const before = agreed
+    ? Math.round(bill.amountNGN / (1 + percent / 100))
+    : bill.amountNGN;
+  const vat = agreed ? bill.amountNGN - before : vatOn(bill.amountNGN, percent);
+  return {
+    ...bill,
+    lines: [
+      // An agreed price is always a single line.
+      ...(agreed
+        ? bill.lines.map((line) => ({ ...line, amount: before }))
+        : bill.lines),
+      {
+        label: 'VAT',
+        note: `${percent}% of ₦${before.toLocaleString('en-NG')}`,
+        amount: vat,
+        vat: true,
+      },
+    ],
+    amountNGN: before + vat,
+    periodValueNGN: agreed ? before : bill.periodValueNGN,
+  };
+}
+
 /**
  * How much of a bill the credit on the account covers. Never leaves less
  * to pay than Paystack will take.

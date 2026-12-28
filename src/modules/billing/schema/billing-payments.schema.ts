@@ -57,7 +57,13 @@ export const billingAccounts = pgTable('billing_accounts', {
 });
 
 /** One line of a bill: what it's for, how it's worked out, the amount. */
-export type BillLine = { label: string; note: string | null; amount: number };
+export type BillLine = {
+  label: string;
+  note: string | null;
+  amount: number;
+  /** The line that's VAT, for adding it up when it's time to hand it over. */
+  vat?: true;
+};
 
 /** Who the receipt is made out to, as it was on the day. */
 export type BillTo = {

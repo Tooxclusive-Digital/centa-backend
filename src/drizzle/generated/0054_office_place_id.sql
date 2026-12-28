@@ -1,0 +1,1 @@
+ALTER TABLE "company_locations" ADD COLUMN "google_place_id" text;

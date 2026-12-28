@@ -41,4 +41,8 @@ export class CreateLocationDto {
   @IsOptional()
   @IsNumber()
   longitude?: number;
+
+  @IsOptional()
+  @IsString()
+  googlePlaceId?: string | null;
 }

@@ -4,6 +4,7 @@ import {
   index,
   pgEnum,
   pgTable,
+  text,
   timestamp,
   uuid,
   varchar,
@@ -41,6 +42,11 @@ export const companyLocations = pgTable(
 
     latitude: doublePrecision('latitude'),
     longitude: doublePrecision('longitude'),
+    /**
+     * Google's ID for the place, while the pin sits where Google put it. Null
+     * once someone moves the pin. Can be longer than 255 characters.
+     */
+    googlePlaceId: text('google_place_id'),
 
     isActive: boolean('is_active').default(true),
     createdAt: timestamp('created_at').notNull().defaultNow(),

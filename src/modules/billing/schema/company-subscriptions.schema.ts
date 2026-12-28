@@ -5,6 +5,7 @@ import {
   pgTable,
   timestamp,
   uuid,
+  varchar,
 } from 'drizzle-orm/pg-core';
 import { companies } from 'src/modules/core/company/schema/company.schema';
 import { subscriptionPlans } from './subscription-plans.schema';
@@ -24,9 +25,9 @@ export const billingCycleEnum = pgEnum('billing_cycle', [
 ]);
 
 /**
- * One subscription per company. Companies pay by bank transfer: a renewal
- * notice goes to the billing email before each period ends, and a platform
- * admin records the payment, which starts the next period.
+ * One subscription per company. A payment (billing-payments.schema.ts)
+ * starts the next period: by card or transfer through Paystack, or a
+ * transfer a platform admin records.
  */
 export const companySubscriptions = pgTable(
   'company_subscriptions',
@@ -53,6 +54,18 @@ export const companySubscriptions = pgTable(
       withTimezone: true,
     }),
     currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
+    // What the whole of the current period is worth, to work out what's
+    // unused when the plan changes part way. Null: the plan's price now.
+    periodValueNGN: integer('period_value_ngn'),
+
+    // A change already decided that starts later: moving down at the end of
+    // the paid period, or the plan bought during a trial, once it ends.
+    nextPlanId: uuid('next_plan_id').references(() => subscriptionPlans.id, {
+      onDelete: 'set null',
+    }),
+    nextBillingCycle: billingCycleEnum('next_billing_cycle'),
+    nextChangeAt: timestamp('next_change_at', { withTimezone: true }),
+    nextChangeReason: varchar('next_change_reason', { length: 255 }),
 
     // The due date the last renewal notice was for, and which notice it was
     // (7, 3 or 1 days before, or 0 once overdue), so each goes out once.

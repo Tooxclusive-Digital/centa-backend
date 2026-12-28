@@ -93,7 +93,7 @@ describe('subscription rules', () => {
 
   it('starts the next period at the end of the current one when paid early', () => {
     const period = nextPeriod(
-      { status: 'active', currentPeriodEnd: days(5) },
+      { status: 'active', trialEndsAt: null, currentPeriodEnd: days(5) },
       'monthly',
       now,
     );
@@ -101,18 +101,43 @@ describe('subscription rules', () => {
     expect(period.end).toEqual(addBillingCycle(days(5), 'monthly'));
   });
 
-  it('starts from today when a trial converts or a period has lapsed', () => {
-    expect(
-      nextPeriod({ status: 'trialing', currentPeriodEnd: null }, 'annual', now)
-        .start,
-    ).toEqual(now);
+  it('keeps the free days when a trial is paid for early', () => {
+    const trial = { status: 'trialing' as const, currentPeriodEnd: null };
+    const start = (trialEndsAt: Date | null) =>
+      nextPeriod({ ...trial, trialEndsAt }, 'annual', now).start;
+    expect(start(days(9))).toEqual(days(9));
+    expect(start(days(-2))).toEqual(now);
+    expect(start(null)).toEqual(now);
+  });
+
+  it('carries on from the due date when paid in the days of grace', () => {
+    const lapsed = (n: number) =>
+      nextPeriod(
+        { status: 'past_due', trialEndsAt: null, currentPeriodEnd: days(n) },
+        'monthly',
+        now,
+      ).start;
+    expect(lapsed(-3)).toEqual(days(-3));
+    // The account was read-only by then, so those days aren't charged.
+    expect(lapsed(-9)).toEqual(now);
+  });
+
+  it('starts from today after a subscription was cancelled', () => {
     expect(
       nextPeriod(
-        { status: 'past_due', currentPeriodEnd: days(-3) },
-        'annual',
+        { status: 'cancelled', trialEndsAt: null, currentPeriodEnd: days(20) },
+        'monthly',
         now,
       ).start,
     ).toEqual(now);
+  });
+
+  it('sends one notice, beforehand, when the card is charged', () => {
+    const notice = (end: Date, sentFor: Date | null = null) =>
+      shouldSendRenewalNotice(active(end, sentFor, 7), now, true);
+    expect(notice(days(7))).toBe(true);
+    expect(notice(days(3), days(3))).toBe(false);
+    expect(notice(days(-1))).toBe(false);
   });
 });
 

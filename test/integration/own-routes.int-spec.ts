@@ -48,6 +48,8 @@ const PUBLIC_ROUTES: Record<string, string[]> = {
     'feed',
   ],
   PublicSupportAccessController: ['review', 'decide', 'redeem'],
+  // Paystack signs its messages, and the route checks that.
+  PaystackWebhookController: ['receive'],
 };
 
 /** Signed in, and the person's own, checked in the route, or for everyone. */

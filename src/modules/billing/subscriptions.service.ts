@@ -7,13 +7,30 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { and, asc, count, eq, inArray, isNull, or } from 'drizzle-orm';
-import { format } from 'date-fns';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { companies, companyRoles, employees, users } from 'src/drizzle/schema';
 import { CacheService } from 'src/common/cache/cache.service';
 import { CURRENT_EMPLOYMENT_STATUSES } from 'src/modules/core/employees/employment-status';
 import { SubscriptionRenewalEmailService } from 'src/modules/notification/services/subscription-renewal-email.service';
+import type { WayToPay } from 'src/modules/notification/templates/subscription-renewal.html';
+import { PaystackBillingClient } from './paystack-billing.client';
+import {
+  choosePlan,
+  longDay,
+  renewalBill,
+  vatOn,
+  withDueChange,
+  withVat,
+  type Bill,
+  type Choice,
+  type PricedPlan,
+  type SubscriptionState,
+} from './purchase-rules';
+import {
+  billingAccounts,
+  billingPayments,
+} from './schema/billing-payments.schema';
 import {
   companySubscriptions,
   type BillingCycle,
@@ -34,7 +51,6 @@ import {
   dueDate,
   isSubscriptionUsable,
   monthlyPrice,
-  nextPeriod,
   noticeStage,
   shouldSendRenewalNotice,
 } from './subscription-rules';
@@ -48,7 +64,6 @@ import {
 } from './plan-modules';
 import { UpdateBillingDetailsDto } from './dto/update-billing-details.dto';
 import {
-  RecordPaymentDto,
   UpdatePlanDto,
   UpdateSubscriptionDto,
 } from './dto/platform-subscription.dto';
@@ -56,6 +71,17 @@ import {
 export type SubscriptionWithPlan = CompanySubscription & {
   plan: SubscriptionPlan;
 };
+
+/** "Visa ending 4081". */
+export function cardLabel(card: {
+  cardBrand: string | null;
+  cardLast4: string | null;
+}) {
+  const brand = card.cardBrand
+    ? card.cardBrand[0].toUpperCase() + card.cardBrand.slice(1).toLowerCase()
+    : 'Card';
+  return card.cardLast4 ? `${brand} ending ${card.cardLast4}` : brand;
+}
 
 const PLANS_CACHE_KEY = 'billing:plans';
 
@@ -102,6 +128,7 @@ export class SubscriptionsService {
     private readonly cache: CacheService,
     private readonly config: ConfigService,
     private readonly renewalEmail: SubscriptionRenewalEmailService,
+    private readonly paystack: PaystackBillingClient,
   ) {}
 
   /**
@@ -151,12 +178,21 @@ export class SubscriptionsService {
     );
   }
 
-  /** During a trial the company has Pro, whatever plan its row names. */
-  private async withTrialPlan<T extends SubscriptionWithPlan | null>(
-    sub: T,
+  /**
+   * The subscription with the plan in use today: Pro during a trial,
+   * whatever plan its row names, and a change of plan from the day it was
+   * set for.
+   */
+  private async asOfToday<T extends SubscriptionWithPlan | null>(
+    row: T,
   ): Promise<T> {
-    if (!sub || sub.status !== 'trialing') return sub;
-    const plan = (await this.plans()).find((p) => p.key === TRIAL_PLAN_KEY);
+    if (!row) return row;
+    const sub = withDueChange(row);
+    const plan = (await this.plans()).find((p) =>
+      sub.status === 'trialing'
+        ? p.key === TRIAL_PLAN_KEY
+        : p.id === sub.planId,
+    );
     return plan ? { ...sub, plan } : sub;
   }
 
@@ -166,7 +202,7 @@ export class SubscriptionsService {
     return plan;
   }
 
-  private describePlan(plan: SubscriptionPlan) {
+  describePlan(plan: SubscriptionPlan) {
     return {
       key: plan.key,
       name: plan.name,
@@ -198,7 +234,7 @@ export class SubscriptionsService {
   }
 
   async forCompany(companyId: string): Promise<SubscriptionWithPlan | null> {
-    return this.withTrialPlan(
+    return this.asOfToday(
       await this.cache.getOrSetVersioned(
         companyId,
         ['billing', 'subscription'],
@@ -280,6 +316,7 @@ export class SubscriptionsService {
         billingContactName: companies.billingContactName,
         billingPhone: companies.billingPhone,
         billingAddress: companies.billingAddress,
+        billingTaxId: companies.billingTaxId,
       })
       .from(companies)
       .where(eq(companies.id, companyId))
@@ -319,10 +356,12 @@ export class SubscriptionsService {
         .filter((p) => p.isPublic || p.id === sub?.planId)
         .map((p) => this.describePlan(p)),
       billing: {
+        companyName: company.name,
         email: company.billingEmail,
         contactName: company.billingContactName,
         phone: company.billingPhone,
         address: company.billingAddress,
+        taxId: company.billingTaxId,
       },
     };
   }
@@ -339,6 +378,7 @@ export class SubscriptionsService {
     if (dto.billingAddress !== undefined) {
       patch.billingAddress = dto.billingAddress;
     }
+    if (dto.billingTaxId !== undefined) patch.billingTaxId = dto.billingTaxId;
     if (Object.keys(patch).length) {
       await this.db
         .update(companies)
@@ -354,7 +394,24 @@ export class SubscriptionsService {
 
   /** Every company with its subscription, plan and current amount. */
   async listForPlatform() {
-    const [rows, headcounts] = await Promise.all([
+    const [plans, waiting, rows, headcounts] = await Promise.all([
+      this.plans(),
+      this.db
+        .select({
+          companyId: billingPayments.companyId,
+          reference: billingPayments.reference,
+          amountNGN: billingPayments.amountNGN,
+          planName: billingPayments.planName,
+          createdAt: billingPayments.createdAt,
+        })
+        .from(billingPayments)
+        .where(
+          and(
+            eq(billingPayments.status, 'pending'),
+            eq(billingPayments.method, 'transfer'),
+          ),
+        )
+        .execute(),
       this.db
         .select({
           companyId: companies.id,
@@ -387,12 +444,26 @@ export class SubscriptionsService {
     const headcountOf = new Map(
       headcounts.map((h) => [h.companyId, Number(h.n)]),
     );
-    return rows.map(({ subscription, plan, ...company }) => {
+    const waitingFor = new Map(
+      waiting.map(({ companyId, ...bill }) => [companyId, bill]),
+    );
+    const planOf = new Map(plans.map((p) => [p.id, p]));
+    return rows.map(({ subscription: row, plan: onRow, ...company }) => {
       const activeEmployees = headcountOf.get(company.companyId) ?? 0;
+      const subscription = row && withDueChange(row);
+      const plan = subscription
+        ? (planOf.get(subscription.planId) ?? onRow)
+        : onRow;
+      const next = subscription?.nextPlanId
+        ? planOf.get(subscription.nextPlanId)
+        : null;
       return {
         ...company,
         subscription,
         plan: plan ? { key: plan.key, name: plan.name } : null,
+        // A change already decided, and a bill they said they'd transfer for.
+        nextPlan: next ? { key: next.key, name: next.name } : null,
+        awaitingTransfer: waitingFor.get(company.companyId) ?? null,
         activeEmployees,
         amountNGN:
           subscription && plan
@@ -405,7 +476,7 @@ export class SubscriptionsService {
   }
 
   /** The company's subscription, created on the starting plan if missing. */
-  private async ensureRow(companyId: string): Promise<SubscriptionWithPlan> {
+  async ensureRow(companyId: string): Promise<SubscriptionWithPlan> {
     const [company] = await this.db
       .select({ id: companies.id })
       .from(companies)
@@ -431,6 +502,14 @@ export class SubscriptionsService {
     };
     if (dto.planKey) patch.planId = (await this.planByKey(dto.planKey)).id;
     if (dto.billingCycle) patch.billingCycle = dto.billingCycle;
+    if (dto.planKey || dto.billingCycle) {
+      // This replaces any change they had lined up.
+      patch.nextPlanId = null;
+      patch.nextBillingCycle = null;
+      patch.nextChangeAt = null;
+      patch.nextChangeReason = null;
+      patch.periodValueNGN = null;
+    }
     if (dto.amountNGN !== undefined) patch.amountNGN = dto.amountNGN;
     if (dto.status) patch.status = dto.status;
     if (dto.trialEndsAt) {
@@ -442,33 +521,6 @@ export class SubscriptionsService {
     await this.db
       .update(companySubscriptions)
       .set(patch)
-      .where(eq(companySubscriptions.companyId, companyId))
-      .execute();
-    await this.cache.bumpCompanyVersion(companyId);
-    return this.loadRow(companyId);
-  }
-
-  /** A transfer has arrived: the company is active for the next period. */
-  async recordPayment(companyId: string, dto: RecordPaymentDto) {
-    const current = await this.ensureRow(companyId);
-    const cycle: BillingCycle = dto.billingCycle ?? current.billingCycle;
-    const { start, end } = nextPeriod(current, cycle);
-    await this.db
-      .update(companySubscriptions)
-      .set({
-        status: 'active',
-        planId: dto.planKey
-          ? (await this.planByKey(dto.planKey)).id
-          : current.planId,
-        billingCycle: cycle,
-        amountNGN:
-          dto.amountNGN !== undefined ? dto.amountNGN : current.amountNGN,
-        currentPeriodStart: start,
-        currentPeriodEnd: end,
-        renewalNoticeFor: null,
-        renewalNoticeStage: null,
-        updatedAt: new Date(),
-      })
       .where(eq(companySubscriptions.companyId, companyId))
       .execute();
     await this.cache.bumpCompanyVersion(companyId);
@@ -519,11 +571,46 @@ export class SubscriptionsService {
 
   // ---- The renewal notice ----
 
-  private replyTo() {
+  /** Where companies write to us about billing. */
+  replyTo() {
     return this.config.get<string>('BILLING_REPLY_TO') ?? 'billing@centahr.com';
   }
 
-  private bankDetails() {
+  /** The VAT added to plan prices, or 0 while we don't charge it. */
+  vatPercent() {
+    return Number(this.config.get('BILLING_VAT_PERCENT') ?? 0) || 0;
+  }
+
+  /** The bill for the next period, with its VAT. */
+  nextBill(
+    sub: SubscriptionState,
+    plans: readonly PricedPlan[],
+    people: number,
+    now = new Date(),
+  ): Bill | null {
+    const bill = renewalBill(sub, plans, people, now);
+    return bill && withVat(bill, this.vatPercent(), sub.amountNGN !== null);
+  }
+
+  /** What picking a plan would do, with the VAT on anything to pay. */
+  choose(
+    sub: SubscriptionState,
+    plans: readonly PricedPlan[],
+    want: { plan: PricedPlan; billingCycle: BillingCycle },
+    people: number,
+    now = new Date(),
+  ): Choice {
+    const choice = choosePlan(sub, plans, want, people, now);
+    if (choice.action !== 'pay') return choice;
+    const agreed = sub.amountNGN !== null;
+    return {
+      ...choice,
+      bill: withVat(choice.bill, this.vatPercent(), agreed),
+    };
+  }
+
+  /** Our own bank account, for transfers we confirm by hand. */
+  bankDetails() {
     const bankName = this.config.get<string>('BILLING_BANK_NAME');
     const accountName = this.config.get<string>('BILLING_ACCOUNT_NAME');
     const accountNumber = this.config.get<string>('BILLING_ACCOUNT_NUMBER');
@@ -536,7 +623,7 @@ export class SubscriptionsService {
    * it they go to the company's main contact, and failing that to whoever has
    * run the account longest: the person who signed up, unless they've left.
    */
-  private async recipientsFor(companyId: string) {
+  async recipientsFor(companyId: string) {
     const [company] = await this.db
       .select({
         name: companies.name,
@@ -567,7 +654,26 @@ export class SubscriptionsService {
       };
     }
 
-    const [admin] = await this.db
+    const [admin] = await this.whoRuns(companyId, [
+      'super_admin',
+      'admin',
+      'hr_manager',
+    ]);
+    if (!admin) return null;
+    return {
+      company,
+      to: [admin.email],
+      contactName: admin.firstName,
+      isBillingEmail: false,
+    };
+  }
+
+  /** Someone with one of these roles who can sign in, longest there first. */
+  private whoRuns(
+    companyId: string,
+    roles: ('super_admin' | 'admin' | 'hr_manager')[],
+  ) {
+    return this.db
       .select({ email: users.email, firstName: users.firstName })
       .from(users)
       .innerJoin(companyRoles, eq(companyRoles.id, users.companyRoleId))
@@ -576,7 +682,7 @@ export class SubscriptionsService {
         and(
           eq(users.companyId, companyId),
           eq(users.isVerified, true),
-          inArray(companyRoles.name, ['super_admin', 'admin', 'hr_manager']),
+          inArray(companyRoles.name, roles),
           or(
             isNull(employees.id),
             inArray(employees.employmentStatus, [
@@ -588,32 +694,68 @@ export class SubscriptionsService {
       .orderBy(asc(users.createdAt))
       .limit(1)
       .execute();
-    if (!admin) return null;
-    return {
-      company,
-      to: [admin.email],
-      contactName: admin.firstName,
-      isBillingEmail: false,
-    };
+  }
+
+  async hasAdmin(companyId: string) {
+    return (await this.whoRuns(companyId, ['super_admin', 'admin'])).length > 0;
+  }
+
+  /**
+   * How a company will pay its next bill: we charge its card, it transfers
+   * to its own account number, it pays online, or it transfers to our bank
+   * account. Null when there's no way to pay set up at all.
+   */
+  private async wayToPay(
+    companyId: string,
+    trial: boolean,
+  ): Promise<WayToPay | null> {
+    if (this.paystack.isOn()) {
+      const [account] = await this.db
+        .select()
+        .from(billingAccounts)
+        .where(eq(billingAccounts.companyId, companyId))
+        .execute();
+      if (!trial && account?.autoPay && account.cardToken) {
+        return { by: 'card', card: cardLabel(account) };
+      }
+      if (!trial && account?.accountNumber) {
+        return {
+          by: 'their account',
+          bank: {
+            bankName: account.bankName ?? '',
+            accountName: account.accountName ?? '',
+            accountNumber: account.accountNumber,
+          },
+        };
+      }
+      return { by: 'online' };
+    }
+    const bank = this.bankDetails();
+    return bank && { by: 'our account', bank };
   }
 
   /**
    * Sends the renewal notice for the company's next due date. Returns false
-   * when there's nothing to send or the bank details aren't set up.
+   * when there's nothing to send or no way to pay is set up.
    */
   async sendRenewalNotice(companyId: string, opts?: { force?: boolean }) {
     // A trial's notice offers Pro, the plan they've been using.
-    const sub = await this.withTrialPlan(await this.ensureRow(companyId));
+    const sub = await this.asOfToday(await this.ensureRow(companyId));
     const due = dueDate(sub);
     if (!due) {
       throw new BadRequestException(
         'This company has no trial end or paid period to bill for.',
       );
     }
-    if (!opts?.force && !shouldSendRenewalNotice(sub)) return false;
-
-    const bank = this.bankDetails();
-    if (!bank) {
+    const trial = sub.status === 'trialing';
+    const pay = await this.wayToPay(companyId, trial);
+    if (
+      !opts?.force &&
+      !shouldSendRenewalNotice(sub, new Date(), pay?.by === 'card')
+    ) {
+      return false;
+    }
+    if (!pay) {
       this.logger.warn(
         'Renewal notice not sent: set BILLING_BANK_NAME, BILLING_ACCOUNT_NAME and BILLING_ACCOUNT_NUMBER.',
       );
@@ -636,20 +778,29 @@ export class SubscriptionsService {
     }
 
     const activeEmployees = await this.activeEmployees(companyId);
-    const amount = amountDue(sub, sub.plan, activeEmployees);
+    // A change lined up for the due date is what they'll be paying for.
+    const plans = await this.plans();
+    const bill = this.nextBill(sub, plans, activeEmployees);
+    const plan = plans.find((p) => p.id === bill?.plan.id) ?? sub.plan;
+    const billingCycle = bill?.billingCycle ?? sub.billingCycle;
+    const terms = { amountNGN: sub.amountNGN, billingCycle };
+    const vat = sub.amountNGN === null ? this.vatPercent() : 0;
+    const price = amountDue(terms, plan, activeEmployees);
+    const amount = price === null ? null : price + vatOn(price, vat);
+    const basis = describeAmount(terms, plan, activeEmployees);
     const dashboard = this.config.get<string>('CLIENT_DASHBOARD_URL');
     const props = {
       contactName: recipients.contactName,
       companyName: recipients.company.name,
       isBillingEmail: recipients.isBillingEmail,
-      planName: sub.plan.name,
-      cycleLabel: CYCLE_LABELS[sub.billingCycle],
+      planName: plan.name,
+      cycleLabel: CYCLE_LABELS[billingCycle],
       amount: amount != null ? naira(amount) : null,
-      amountBasis: describeAmount(sub, sub.plan, activeEmployees),
-      dueOn: format(due, 'd MMMM yyyy'),
+      amountBasis: basis && vat ? `${basis}, plus ${vat}% VAT` : basis,
+      dueOn: longDay(due),
       daysLeft: daysUntilDue(sub) ?? 0,
-      trial: sub.status === 'trialing',
-      bank,
+      trial,
+      pay,
       billingUrl: dashboard ? `${dashboard}/settings/billing` : undefined,
       replyTo: this.replyTo(),
     };

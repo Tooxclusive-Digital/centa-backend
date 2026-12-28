@@ -1,6 +1,7 @@
 import { CacheService } from 'src/common/cache/cache.service';
 import { PayrollPermissions } from 'src/modules/auth/permissions/permission-keys/payroll';
 import { PerformancePermissions } from 'src/modules/auth/permissions/permission-keys/performance';
+import { BillingPaymentsService } from 'src/modules/billing/payments.service';
 import { SubscriptionsService } from 'src/modules/billing/subscriptions.service';
 
 import { startApp, type Harness } from './harness';
@@ -67,8 +68,23 @@ describe('Trials', () => {
       await permissionsAtSignIn(director.email, director.password),
     ).toEqual(expect.arrayContaining([payroll, performance]));
 
-    // They pay for Starter: the trial is over, and so are the extra modules.
-    await subs.recordPayment(director.companyId, { planKey: 'starter' });
+    // They pay for Starter: Pro stays for the free days they have left.
+    await h
+      .get(BillingPaymentsService)
+      .recordPayment(director.companyId, { planKey: 'starter' });
+    expect(await subs.summary(director.companyId)).toMatchObject({
+      status: 'active',
+      planName: 'Pro',
+    });
+
+    // The trial would have ended, and so the extra modules close.
+    await h.sql(
+      `update company_subscriptions
+          set next_change_at = now() - interval '1 minute'
+        where company_id = $1`,
+      [director.companyId],
+    );
+    await h.get(CacheService).bumpCompanyVersion(director.companyId);
     expect(await subs.summary(director.companyId)).toMatchObject({
       status: 'active',
       planName: 'Starter',

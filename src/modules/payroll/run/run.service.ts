@@ -1189,6 +1189,7 @@ export class RunService {
         payrollDate: payroll.payrollDate,
         bonuses: payroll.bonuses,
         voluntaryDeductions: payroll.voluntaryDeductions,
+        payslip_id: paySlips.id,
         payslip_pdf_url: paySlips.pdfUrl,
         reimbursements: payroll.reimbursements,
       })
@@ -1247,6 +1248,7 @@ export class RunService {
       payrollDate: r.payrollDate,
       bonuses: Number(r.bonuses),
       voluntaryDeductions: r.voluntaryDeductions,
+      payslip_id: r.payslip_id,
       payslip_pdf_url: r.payslip_pdf_url,
       reimbursements: r.reimbursements,
     }));
@@ -1257,7 +1259,7 @@ export class RunService {
       totalPAYE,
       totalNHFContribution,
       payrollRunId: rows[0].payrollRunId,
-      employees: employeesDto,
+      employees: await this.payslipService.withPdfLinks(employeesDto),
     };
   }
 

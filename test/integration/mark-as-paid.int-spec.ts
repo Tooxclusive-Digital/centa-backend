@@ -220,7 +220,7 @@ describe('marking a pay run as paid', () => {
   });
 
   it('shows the payslip as paid, and its PDF once made, to someone already looking', async () => {
-    const { token, kemi, markPaid } = await setUp(false);
+    const { companyId, token, kemi, markPaid } = await setUp(false);
     const list = async () =>
       (
         await h.api('GET', `/api/payslip/employee-payslip-summary/${kemi}`, {
@@ -235,13 +235,18 @@ describe('marking a pay run as paid', () => {
 
     const [before] = await list();
     expect(before.payslip_pdf_url).toBe('');
+    const none = await h.api(
+      'GET',
+      `/api/payslip/employee-payslip/${before.payslip_id}/pdf`,
+      { token },
+    );
+    expect(none.status).toBe(404);
 
     const res = await markPaid();
     if (res.status >= 300) throw new Error(JSON.stringify(res.json));
     expect((await list())[0].paymentStatus).toBe('paid');
 
     const pdf = h.get(PdfService);
-    const url = 'https://files.example.com/payslip.pdf';
     const drawn = jest
       .spyOn(
         pdf as unknown as { htmlToPdf: () => Promise<Buffer> },
@@ -250,15 +255,40 @@ describe('marking a pay run as paid', () => {
       .mockResolvedValue(Buffer.from('%PDF'));
     const { awsService } = pdf as unknown as { awsService: AwsService };
     const uploaded = jest
-      .spyOn(awsService, 'uploadPdfToS3')
-      .mockResolvedValue(url);
+      .spyOn(awsService, 'uploadPrivateFile')
+      .mockImplementation((key) => Promise.resolve(key));
     try {
       await pdf.generatePayslipPdf(before.payslip_id);
     } finally {
       drawn.mockRestore();
       uploaded.mockRestore();
     }
-    expect((await list())[0].payslip_pdf_url).toBe(url);
+    // Stored privately, and opened by a link that runs out.
+    const key = `payslips/${companyId}/${before.payslip_id}.pdf`;
+    const stored = await h.sql('select pdf_url from payslips where id = $1', [
+      before.payslip_id,
+    ]);
+    expect(stored).toEqual([{ pdf_url: key }]);
+    const inList = new URL((await list())[0].payslip_pdf_url);
+    expect(inList.pathname).toBe(`/${key}`);
+    expect(inList.searchParams.get('X-Amz-Expires')).toBe('3600');
+
+    const open = () =>
+      h.api('GET', `/api/payslip/employee-payslip/${before.payslip_id}/pdf`, {
+        token,
+      });
+    const fresh = new URL((await open()).json.data.url);
+    expect(fresh.pathname).toBe(`/${key}`);
+    expect(fresh.searchParams.get('X-Amz-Expires')).toBe('300');
+
+    // One made before PDFs were private opens the same way.
+    await h.sql('update payslips set pdf_url = $2 where id = $1', [
+      before.payslip_id,
+      'https://dummy-bucket.s3.amazonaws.com/a@b.example.com/payslip/payslip-2026-11.pdf',
+    ]);
+    await h.get(CacheService).bumpCompanyVersion(companyId);
+    const older = new URL((await open()).json.data.url);
+    expect(older.searchParams.get('X-Amz-Signature')).toBeTruthy();
   });
 
   it('lists every payslip, newest month first', async () => {

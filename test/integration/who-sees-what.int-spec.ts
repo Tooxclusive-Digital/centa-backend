@@ -331,10 +331,15 @@ describe('who sees what', () => {
   it('opens a payslip for its owner and payroll only', async () => {
     const payslips = h.get(PayslipService);
     const id = '00000000-0000-4000-8000-000000000001';
-    const found = jest
-      .spyOn(payslips, 'getEmployeePayslip')
-      .mockResolvedValue({ id, companyId, employeeId: ids[report] } as never);
+    const found = jest.spyOn(payslips, 'getEmployeePayslip').mockResolvedValue({
+      id,
+      companyId,
+      employeeId: ids[report],
+      payroll_month: '2026-11',
+      pdf_url: `payslips/${companyId}/${id}.pdf`,
+    } as never);
     const got: Record<string, number> = {};
+    const pdf: Record<string, number> = {};
     for (const who of [
       'employee',
       'manager',
@@ -344,16 +349,19 @@ describe('who sees what', () => {
       'otherHr',
     ]) {
       got[who] = await get(who, `payslip/employee-payslip/${id}`);
+      pdf[who] = await get(who, `payslip/employee-payslip/${id}/pdf`);
     }
     found.mockRestore();
-    expect(got).toEqual({
+    const allowed = {
       employee: 200,
       manager: 403,
       recruiter: 403,
       payroll: 200,
       hr: 200,
       otherHr: 404,
-    });
+    };
+    expect(got).toEqual(allowed);
+    expect(pdf).toEqual(allowed);
   });
 
   describe('hiring', () => {

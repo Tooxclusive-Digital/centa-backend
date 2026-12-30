@@ -188,14 +188,49 @@ export class PayslipService {
     return inserted;
   }
 
+  /** Where a PDF is stored: a key in our bucket, or a link from before keys. */
+  private pdfKey(stored: string) {
+    return /^https?:\/\//i.test(stored) ? this.aws.keyFromUrl(stored) : stored;
+  }
+
+  /**
+   * Turns where a PDF is stored into a link that opens it for a short while.
+   * Only for people already allowed to see the payslip.
+   */
+  async pdfLink(
+    stored: string | null,
+    options: { expiresIn?: number; disposition?: string } = {},
+  ): Promise<string> {
+    if (!stored) return '';
+    const key = this.pdfKey(stored);
+    return key ? this.aws.getSignedUrl(key, options) : stored;
+  }
+
+  /**
+   * Lists carry links too, for versions of the phone app that download from
+   * them. An hour covers someone who leaves the list open for a while.
+   */
+  async withPdfLinks<T extends { payslip_pdf_url: string | null }>(
+    rows: T[],
+  ): Promise<T[]> {
+    return Promise.all(
+      rows.map(async (row) => ({
+        ...row,
+        payslip_pdf_url: await this.pdfLink(row.payslip_pdf_url, {
+          expiresIn: 3600,
+        }),
+      })),
+    );
+  }
+
   /** Records where a payslip's PDF is, and shows it to anyone already looking. */
-  async savePdfUrl(
+  async savePdfKey(
     payslip: { id: string; employeeId: string; companyId: string },
-    pdfUrl: string,
+    key: string,
   ) {
     await this.db
       .update(paySlips)
-      .set({ pdfUrl })
+      .set({ pdfUrl: key })
       .where(eq(paySlips.id, payslip.id))
       .execute();
 
@@ -214,7 +249,7 @@ export class PayslipService {
   async getCompanyPayslipsById(user_id: string, payroll_run_id: string) {
     const company_id = await this.getCompany(user_id);
 
-    return this.cache.getOrSetVersioned(
+    const rows = await this.cache.getOrSetVersioned(
       company_id,
       ['payslips', 'byPayrollRun', payroll_run_id],
       async () => {
@@ -260,6 +295,7 @@ export class PayslipService {
         ],
       },
     );
+    return this.withPdfLinks(rows);
   }
 
   // ---------------------------------------------------------------------------
@@ -268,7 +304,7 @@ export class PayslipService {
   async getEmployeePayslipSummary(employee_id: string) {
     const companyId = await this.getEmployeeCompanyId(employee_id);
 
-    return this.cache.getOrSetVersioned(
+    const rows = await this.cache.getOrSetVersioned(
       companyId,
       ['payslips', 'employeeSummary', employee_id],
       async () => {
@@ -308,6 +344,7 @@ export class PayslipService {
         ],
       },
     );
+    return this.withPdfLinks(rows);
   }
 
   async getEmployeePayslip(payslip_id: string) {

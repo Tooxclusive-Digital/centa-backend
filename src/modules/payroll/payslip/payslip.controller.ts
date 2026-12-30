@@ -3,6 +3,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   UseGuards,
   SetMetadata,
 } from '@nestjs/common';
@@ -59,6 +60,33 @@ export class PayslipController extends BaseController {
     @Param('payslipId') payslipId: string,
     @CurrentUser() user: User,
   ) {
+    const payslip = await this.allowed(payslipId, user);
+    return {
+      ...payslip,
+      pdf_url: await this.payslipService.pdfLink(payslip.pdf_url),
+    };
+  }
+
+  /** A link to the PDF, valid for five minutes. */
+  @Get('employee-payslip/:payslipId/pdf')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['payroll.payslips.read_self'])
+  async getEmployeePayslipPdf(
+    @Param('payslipId', ParseUUIDPipe) payslipId: string,
+    @CurrentUser() user: User,
+  ) {
+    const payslip = await this.allowed(payslipId, user);
+    const url = await this.payslipService.pdfLink(payslip.pdf_url, {
+      disposition: `inline; filename="Payslip-${payslip.payroll_month}.pdf"`,
+    });
+    if (!url) {
+      throw new NotFoundException('This payslip has no PDF yet.');
+    }
+    return { url };
+  }
+
+  /** The payslip, if it is theirs or they may see everyone's. */
+  private async allowed(payslipId: string, user: User) {
     const payslip = await this.payslipService.getEmployeePayslip(payslipId);
     if (!payslip || payslip.companyId !== user.companyId) {
       throw new NotFoundException('Payslip not found');

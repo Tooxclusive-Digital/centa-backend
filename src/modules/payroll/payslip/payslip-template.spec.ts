@@ -49,7 +49,6 @@ describe('the payslip', () => {
   it('leaves out what a company or person doesn’t have', () => {
     const html = body(basic);
     for (const absent of [
-      '<img',
       'Tax ID',
       'Paid on',
       'pension',
@@ -60,6 +59,9 @@ describe('the payslip', () => {
     ]) {
       expect(html).not.toContain(absent);
     }
+    // Only CentaHR's own logo, with none from the company.
+    expect(html.match(/<img/g)).toHaveLength(1);
+    expect(html).toContain('alt="CentaHR"');
     expect(html).toContain('₦100.00');
   });
 

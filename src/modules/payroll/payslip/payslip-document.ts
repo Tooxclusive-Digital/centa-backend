@@ -217,6 +217,12 @@ export async function loadPayslipDocument(db: db, payslipId: string) {
         { label: 'Tax ID', value: revealed(money?.tin) },
         { label: 'Pension PIN', value: revealed(money?.pensionPin) },
         { label: 'NHF number', value: revealed(money?.nhfNumber) },
+        {
+          label: 'Started',
+          value: /^\d{4}-\d{2}-\d{2}/.test(person.employmentStartDate)
+            ? longDate(person.employmentStartDate)
+            : null,
+        },
       ],
       bank:
         account && bankName

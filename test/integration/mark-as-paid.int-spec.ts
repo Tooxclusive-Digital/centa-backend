@@ -336,6 +336,10 @@ describe('marking a pay run as paid', () => {
     expect(june.gross.year).toBe(june.gross.amount);
     const november = await load(slips[5].id);
     expect(november.period).toBe('November 2026');
+    expect(november.employee.details).toContainEqual({
+      label: 'Started',
+      value: expect.stringMatching(/^\d{1,2} \w+ \d{4}$/),
+    });
     expect(november.gross.year).toBeCloseTo(november.gross.amount * 6, 2);
 
     // Every line is named and adds up.

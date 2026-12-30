@@ -114,6 +114,12 @@ function fontFaces() {
   return fonts;
 }
 
+let logo: string | undefined;
+const centaLogo = () =>
+  (logo ??= `data:image/svg+xml;base64,${readFileSync(
+    join(process.cwd(), 'templates', 'payslip', 'centahr-logo.svg'),
+  ).toString('base64')}`);
+
 const row = (line: PayLine, sum = false) =>
   `<tr${sum ? ' class="sum"' : ''}><td>${esc(line.label)}</td><td>${figure(line.amount)}</td><td>${line.year === null ? '–' : figure(line.year)}</td></tr>`;
 
@@ -183,7 +189,9 @@ th:not(:first-child), td:not(:first-child) { padding-left: 2mm; text-align: righ
 .sums p { display: flex; justify-content: space-between; padding: 0.9mm 0; color: #4a5866 }
 .sums p.result { margin-top: 1.5mm; padding-top: 2.5mm; border-top: 0.2mm solid #d5dae0; font-size: 11.5pt; font-weight: 600; color: #14212b }
 .employer { margin-top: 6mm; break-inside: avoid }
-footer { display: flex; justify-content: space-between; gap: 8mm; margin-top: 7mm; padding-top: 4mm; border-top: 0.2mm solid #e4e7eb; font-size: 8.5pt }
+footer { display: flex; justify-content: space-between; align-items: center; gap: 8mm; margin-top: 7mm; padding-top: 4mm; border-top: 0.2mm solid #e4e7eb; font-size: 8.5pt }
+footer .by { display: flex; align-items: center; gap: 2mm; white-space: nowrap }
+footer .by img { height: 3.6mm }
 </style></head><body>
 <header>
 <div class="company">${p.company.logoUrl ? `<img src="${esc(p.company.logoUrl)}" alt="">` : ''}<div><b>${esc(p.company.name)}</b>${p.company.address ? esc(p.company.address) : ''}</div></div>
@@ -217,5 +225,5 @@ ${
     ? `<p class="employer"><b>${esc(p.company.name)} also adds ${naira(p.employerPension.amount)} to your pension</b>, ${naira(p.employerPension.year ?? 0)} so far this year. This is on top of your pay.</p>`
     : ''
 }
-<footer><span>${p.company.email ? `Questions about this payslip? Write to ${esc(p.company.email)}.` : ''}</span><span>Ref ${esc(p.reference)}</span></footer>
+<footer><div>${p.company.email ? `<p>Questions about this payslip? Write to ${esc(p.company.email)}.</p>` : ''}<p>Ref ${esc(p.reference)}</p></div><p class="by">Powered by <img src="${centaLogo()}" alt="CentaHR"></p></footer>
 </body></html>`;

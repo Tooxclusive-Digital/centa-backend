@@ -1,6 +1,6 @@
 import { Injectable, Inject, BadRequestException } from '@nestjs/common';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq, and, asc, sql, like } from 'drizzle-orm';
+import { eq, and, desc, sql, like } from 'drizzle-orm';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -188,6 +188,26 @@ export class PayslipService {
     return inserted;
   }
 
+  /** Records where a payslip's PDF is, and shows it to anyone already looking. */
+  async savePdfUrl(
+    payslip: { id: string; employeeId: string; companyId: string },
+    pdfUrl: string,
+  ) {
+    await this.db
+      .update(paySlips)
+      .set({ pdfUrl })
+      .where(eq(paySlips.id, payslip.id))
+      .execute();
+
+    // The PDF is made after the run is marked as paid, so lists read in
+    // between are saved without its link.
+    await this.cache.bumpCompanyVersion(payslip.companyId);
+    await this.cache.invalidateTags([
+      `employee:${payslip.employeeId}:payslips`,
+      `payslip:${payslip.id}`,
+    ]);
+  }
+
   // ---------------------------------------------------------------------------
   // Company/Run-scoped reads (versioned)
   // ---------------------------------------------------------------------------
@@ -274,8 +294,8 @@ export class PayslipService {
           .from(paySlips)
           .innerJoin(payroll, eq(paySlips.payrollId, payroll.id))
           .where(eq(paySlips.employeeId, employee_id))
-          .orderBy(asc(paySlips.issuedAt))
-          .limit(4)
+          // Newest first: the first one is shown as the latest payslip.
+          .orderBy(desc(payroll.payrollMonth), desc(payroll.payrollDate))
           .execute();
 
         return paystubs;

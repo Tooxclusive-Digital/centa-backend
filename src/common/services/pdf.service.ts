@@ -4,13 +4,12 @@ import { PayslipService } from 'src/modules/payroll/payslip/payslip.service';
 import { AwsService } from '../aws/aws.service';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from '../../drizzle/drizzle.module';
-import { paySlips } from 'src/modules/payroll/schema/payslip.schema';
 import { deductionTypes } from 'src/modules/payroll/schema/deduction.schema';
 import {
   payslipTotals,
   voluntaryDeductionList,
 } from 'src/modules/payroll/payslip/payslip-figures';
-import { eq, inArray } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 import { chromium } from 'playwright-chromium';
 import { formatCurrency } from 'src/utils/formatCurrency';
 
@@ -322,11 +321,7 @@ export class PdfService {
       pdfBuffer,
     );
 
-    await this.db
-      .update(paySlips)
-      .set({ pdfUrl })
-      .where(eq(paySlips.id, payslip.id))
-      .execute();
+    await this.payslipService.savePdfUrl(payslip, pdfUrl);
 
     return Buffer.from(pdfBuffer);
   }

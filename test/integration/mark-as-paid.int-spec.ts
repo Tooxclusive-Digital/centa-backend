@@ -1,4 +1,6 @@
+import { AwsService } from 'src/common/aws/aws.service';
 import { CacheService } from 'src/common/cache/cache.service';
+import { PdfService } from 'src/common/services/pdf.service';
 import { RunController } from 'src/modules/payroll/run/run.controller';
 import { TaxService } from 'src/modules/payroll/tax/tax.service';
 import { addReferenceData, importDemoEmployees } from './fixtures';
@@ -95,6 +97,8 @@ describe('marking a pay run as paid', () => {
 
     return {
       companyId,
+      token,
+      kemi,
       calculate,
       markPaid: () =>
         h.api('PATCH', `/api/payroll/approve-payroll/${runId}`, {
@@ -213,5 +217,79 @@ describe('marking a pay run as paid', () => {
     expect(slips).toEqual([{ company_id: company.companyId }]);
     expect(payslipJobs()).toHaveLength(after.people);
     expect(notices).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the payslip as paid, and its PDF once made, to someone already looking', async () => {
+    const { token, kemi, markPaid } = await setUp(false);
+    const list = async () =>
+      (
+        await h.api('GET', `/api/payslip/employee-payslip-summary/${kemi}`, {
+          token,
+        })
+      ).json.data as {
+        payslip_id: string;
+        payroll_date: string;
+        payslip_pdf_url: string;
+        paymentStatus: string;
+      }[];
+
+    const [before] = await list();
+    expect(before.payslip_pdf_url).toBe('');
+
+    const res = await markPaid();
+    if (res.status >= 300) throw new Error(JSON.stringify(res.json));
+    expect((await list())[0].paymentStatus).toBe('paid');
+
+    const pdf = h.get(PdfService);
+    const url = 'https://files.example.com/payslip.pdf';
+    const drawn = jest
+      .spyOn(
+        pdf as unknown as { htmlToPdf: () => Promise<Buffer> },
+        'htmlToPdf',
+      )
+      .mockResolvedValue(Buffer.from('%PDF'));
+    const { awsService } = pdf as unknown as { awsService: AwsService };
+    const uploaded = jest
+      .spyOn(awsService, 'uploadPdfToS3')
+      .mockResolvedValue(url);
+    try {
+      await pdf.generatePayslipPdf(before.payslip_id);
+    } finally {
+      drawn.mockRestore();
+      uploaded.mockRestore();
+    }
+    expect((await list())[0].payslip_pdf_url).toBe(url);
+  });
+
+  it('lists every payslip, newest month first', async () => {
+    const { companyId, token, kemi } = await setUp(false);
+    // Five earlier months, copied from November's.
+    const months = ['2026-06', '2026-07', '2026-08', '2026-09', '2026-10'];
+    for (const month of months) {
+      await h.sql(
+        `with src as (
+           select * from payroll where employee_id = $1 and payroll_month = '2026-11'
+         ), run as (
+           insert into payroll
+           select (jsonb_populate_record(null::payroll, to_jsonb(src) || jsonb_build_object(
+             'id', gen_random_uuid(), 'payroll_run_id', gen_random_uuid(),
+             'payroll_month', $2::text, 'payroll_date', $2::text || '-28'))).*
+           from src returning id
+         )
+         insert into payslips (payroll_id, employee_id, company_id, payroll_month, issued_at)
+         select id, $1, $3, $2::text, ($2::text || '-28')::date from run`,
+        [kemi, month, companyId],
+      );
+    }
+    await h.get(CacheService).bumpCompanyVersion(companyId);
+
+    const res = await h.api(
+      'GET',
+      `/api/payslip/employee-payslip-summary/${kemi}`,
+      { token },
+    );
+    expect(
+      res.json.data.map((p: { payroll_date: string }) => p.payroll_date),
+    ).toEqual(['2026-11', ...[...months].reverse()]);
   });
 });

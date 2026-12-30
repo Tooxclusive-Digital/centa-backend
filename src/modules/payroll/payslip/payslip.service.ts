@@ -1,6 +1,6 @@
 import { Injectable, Inject, BadRequestException } from '@nestjs/common';
 import type { db } from 'src/drizzle/types/drizzle';
-import { eq, and, desc, sql, like } from 'drizzle-orm';
+import { eq, and, desc, sql, like, lte } from 'drizzle-orm';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
@@ -391,7 +391,7 @@ export class PayslipService {
     if (!row?.length) throw new BadRequestException('Payslip not found');
 
     const companyId = row[0].companyId;
-    const currentYear = new Date().getFullYear();
+    const year = row[0].payroll_month.slice(0, 4);
 
     return this.cache.getOrSetVersioned(
       companyId,
@@ -421,7 +421,8 @@ export class PayslipService {
           .where(
             and(
               eq(payrollYtd.employeeId, row[0].employeeId),
-              like(payroll.payrollMonth, `${currentYear}-%`),
+              like(payroll.payrollMonth, `${year}-%`),
+              lte(payroll.payrollMonth, row[0].payroll_month),
             ),
           )
           .execute();

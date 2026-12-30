@@ -1,5 +1,8 @@
 import { AwsService } from 'src/common/aws/aws.service';
 import { CacheService } from 'src/common/cache/cache.service';
+import { DRIZZLE } from 'src/drizzle/drizzle.module';
+import type { db } from 'src/drizzle/types/drizzle';
+import { loadPayslipDocument } from 'src/modules/payroll/payslip/payslip-document';
 import { PdfService } from 'src/common/services/pdf.service';
 import { RunController } from 'src/modules/payroll/run/run.controller';
 import { TaxService } from 'src/modules/payroll/tax/tax.service';
@@ -321,5 +324,37 @@ describe('marking a pay run as paid', () => {
     expect(
       res.json.data.map((p: { payroll_date: string }) => p.payroll_date),
     ).toEqual(['2026-11', ...[...months].reverse()]);
+
+    // Each payslip's year to date stops at its own month.
+    const slips = await h.sql<{ id: string; payroll_month: string }>(
+      'select id, payroll_month from payslips where employee_id = $1 order by payroll_month',
+      [kemi],
+    );
+    const load = async (id: string) =>
+      (await loadPayslipDocument(h.get(DRIZZLE as never) as db, id)).document;
+    const june = await load(slips[0].id);
+    expect(june.gross.year).toBe(june.gross.amount);
+    const november = await load(slips[5].id);
+    expect(november.period).toBe('November 2026');
+    expect(november.gross.year).toBeCloseTo(november.gross.amount * 6, 2);
+
+    // Every line is named and adds up.
+    const sum = (lines: { amount: number }[]) =>
+      lines.reduce((total, line) => total + line.amount, 0);
+    expect(november.gross.amount).toBeGreaterThan(0);
+    expect(sum(november.earnings)).toBeCloseTo(november.gross.amount, 1);
+    expect(november.deductions.map((d) => d.label)).toEqual([
+      'Union dues',
+      'Salary advance',
+    ]);
+    expect(sum(november.deductions)).toBeCloseTo(
+      november.totalDeductions.amount,
+      2,
+    );
+    expect(
+      november.gross.amount -
+        november.totalDeductions.amount +
+        sum(november.additions),
+    ).toBeCloseTo(november.netPay, 2);
   });
 });

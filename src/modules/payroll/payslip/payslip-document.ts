@@ -187,6 +187,10 @@ export async function loadPayslipDocument(db: db, payslipId: string) {
     netPay,
   });
 
+  /** Their number with whoever a deduction goes to, if it was taken. */
+  const numberFor = (taken: PayLine, saved: string | null | undefined) =>
+    taken.amount !== 0 ? revealed(saved) : null;
+
   const office = offices[0];
   const account = revealed(money?.bankAccountNumber);
   const bankName = revealed(money?.bankName);
@@ -214,9 +218,9 @@ export async function loadPayslipDocument(db: db, payslipId: string) {
         { label: 'Job title', value: found.jobTitle },
         { label: 'Department', value: found.department },
         { label: 'Staff number', value: person.employeeNumber },
-        { label: 'Tax ID', value: revealed(money?.tin) },
-        { label: 'Pension PIN', value: revealed(money?.pensionPin) },
-        { label: 'NHF number', value: revealed(money?.nhfNumber) },
+        { label: 'Tax ID', value: numberFor(paye, money?.tin) },
+        { label: 'Pension PIN', value: numberFor(pension, money?.pensionPin) },
+        { label: 'NHF number', value: numberFor(nhf, money?.nhfNumber) },
         {
           label: 'Started',
           value: /^\d{4}-\d{2}-\d{2}/.test(person.employmentStartDate)

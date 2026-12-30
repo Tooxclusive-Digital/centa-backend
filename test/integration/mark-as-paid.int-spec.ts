@@ -1,8 +1,12 @@
 import { AwsService } from 'src/common/aws/aws.service';
 import { CacheService } from 'src/common/cache/cache.service';
+import { DRIZZLE } from 'src/drizzle/drizzle.module';
+import type { db } from 'src/drizzle/types/drizzle';
+import { loadPayslipDocument } from 'src/modules/payroll/payslip/payslip-document';
 import { PdfService } from 'src/common/services/pdf.service';
 import { RunController } from 'src/modules/payroll/run/run.controller';
 import { TaxService } from 'src/modules/payroll/tax/tax.service';
+import { encrypt } from 'src/utils/crypto.util';
 import { addReferenceData, importDemoEmployees } from './fixtures';
 import { startApp, type Harness } from './harness';
 
@@ -321,5 +325,66 @@ describe('marking a pay run as paid', () => {
     expect(
       res.json.data.map((p: { payroll_date: string }) => p.payroll_date),
     ).toEqual(['2026-11', ...[...months].reverse()]);
+
+    // Each payslip's year to date stops at its own month.
+    const slips = await h.sql<{ id: string; payroll_month: string }>(
+      'select id, payroll_month from payslips where employee_id = $1 order by payroll_month',
+      [kemi],
+    );
+    const load = async (id: string) =>
+      (await loadPayslipDocument(h.get(DRIZZLE as never) as db, id)).document;
+    const june = await load(slips[0].id);
+    expect(june.gross.year).toBe(june.gross.amount);
+    const november = await load(slips[5].id);
+    expect(november.period).toBe('November 2026');
+    expect(november.employee.details).toContainEqual({
+      label: 'Started',
+      value: expect.stringMatching(/^\d{1,2} \w+ \d{4}$/),
+    });
+    expect(november.gross.year).toBeCloseTo(november.gross.amount * 6, 2);
+
+    // Every line is named and adds up.
+    const sum = (lines: { amount: number }[]) =>
+      lines.reduce((total, line) => total + line.amount, 0);
+    expect(november.gross.amount).toBeGreaterThan(0);
+    expect(sum(november.earnings)).toBeCloseTo(november.gross.amount, 1);
+    expect(november.deductions.map((d) => d.label)).toEqual([
+      'Union dues',
+      'Salary advance',
+    ]);
+    expect(sum(november.deductions)).toBeCloseTo(
+      november.totalDeductions.amount,
+      2,
+    );
+    expect(
+      november.gross.amount -
+        november.totalDeductions.amount +
+        sum(november.additions),
+    ).toBeCloseTo(november.netPay, 2);
+
+    // Tax, pension and NHF numbers show only beside what was taken for them.
+    await h.sql(
+      `insert into employee_financials (employee_id, tin, pension_pin, nhf_number)
+       values ($1, $2, $3, $4)
+       on conflict (employee_id) do update
+         set tin = excluded.tin, pension_pin = excluded.pension_pin, nhf_number = excluded.nhf_number`,
+      [kemi, encrypt('1023456789'), encrypt('PEN100'), encrypt('213456')],
+    );
+    const numbers = async () =>
+      (await load(slips[5].id)).employee.details
+        .filter((d) => d.value)
+        .map((d) => d.label)
+        .filter((label) => /Tax|Pension|NHF/.test(label));
+    expect(await numbers()).toEqual([]);
+    const take = (column: string) =>
+      h.sql(
+        `update payroll set ${column} = 100 where employee_id = $1 and payroll_month = '2026-11'`,
+        [kemi],
+      );
+    await take('paye_tax');
+    expect(await numbers()).toEqual(['Tax ID']);
+    await take('pension_contribution');
+    await take('nhf_contribution');
+    expect(await numbers()).toEqual(['Tax ID', 'Pension PIN', 'NHF number']);
   });
 });

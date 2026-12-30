@@ -4,14 +4,9 @@ import { PayslipService } from 'src/modules/payroll/payslip/payslip.service';
 import { AwsService } from '../aws/aws.service';
 import type { db } from 'src/drizzle/types/drizzle';
 import { DRIZZLE } from '../../drizzle/drizzle.module';
-import { deductionTypes } from 'src/modules/payroll/schema/deduction.schema';
-import {
-  payslipTotals,
-  voluntaryDeductionList,
-} from 'src/modules/payroll/payslip/payslip-figures';
-import { inArray } from 'drizzle-orm';
+import { loadPayslipDocument } from 'src/modules/payroll/payslip/payslip-document';
+import { payslipHtml } from 'src/modules/payroll/payslip/payslip-template';
 import { chromium } from 'playwright-chromium';
-import { formatCurrency } from 'src/utils/formatCurrency';
 
 @Injectable()
 export class PdfService {
@@ -32,288 +27,9 @@ export class PdfService {
     });
   }
 
-  /**
-   * PDF-safe currency formatter.
-   * Always outputs "N 1,000.00" (no ₦ symbol).
-   */
-  private formatMoneyForPdf(amount: number) {
-    return formatCurrency(amount, 'NGN', 'en-NG', {
-      safeTextCurrency: true,
-      safePrefix: 'N',
-    });
-  }
-
   async generatePayslipPdf(payslipId: string): Promise<Buffer> {
-    const payslip = await this.payslipService.getEmployeePayslip(payslipId);
-    if (!payslip) throw new Error('Payslip not found');
-
-    // Calculations
-    const ytdBasic = Number(payslip.ytdBasic);
-    const ytdHousing = Number(payslip.ytdHousing);
-    const ytdTransport = Number(payslip.ytdTransport);
-    const ytdGross = Number(payslip.ytdGross);
-
-    const otherAllowance =
-      Number(payslip.gross_salary) -
-      (Number(payslip.basic) +
-        Number(payslip.housing) +
-        Number(payslip.transport));
-
-    const otherAllowanceYTD = ytdGross - (ytdBasic + ytdHousing + ytdTransport);
-
-    // Voluntary deductions, such as a cooperative, by name.
-    const voluntary = voluntaryDeductionList(payslip.voluntary_deductions);
-    const typeIds = [
-      ...new Set(voluntary.map((d) => d.typeId).filter(Boolean)),
-    ];
-    const types = typeIds.length
-      ? await this.db
-          .select({ id: deductionTypes.id, name: deductionTypes.name })
-          .from(deductionTypes)
-          .where(inArray(deductionTypes.id, typeIds))
-          .execute()
-      : [];
-    const nameOf = new Map(types.map((t) => [t.id, t.name]));
-    const otherDeductions = voluntary
-      .map((d) => ({
-        name: nameOf.get(d.typeId) ?? 'Other deduction',
-        amount: Number(d.amount),
-      }))
-      .filter((d) => d.amount > 0);
-
-    const reimbursementTotal = Array.isArray(payslip.reimbursement)
-      ? payslip.reimbursement.reduce(
-          (sum: number, r) => sum + Number(r.amount),
-          0,
-        )
-      : 0;
-
-    // Net pay is what the pay run saved, so it matches the figure at the top.
-    const bonus = Number(payslip.bonuses ?? 0);
-    const netPay = Number(payslip.net_salary);
-    const { totalDeductions, otherPayments } = payslipTotals({
-      gross: Number(payslip.gross_salary),
-      paye: Number(payslip.paye_tax),
-      pension: Number(payslip.pension_contribution),
-      nhf: Number(payslip.nhf_contribution),
-      salaryAdvance: Number(payslip.salaryAdvance),
-      otherDeductions: otherDeductions.map((d) => d.amount),
-      reimbursements: reimbursementTotal,
-      netPay,
-    });
-    const escapeHtml = (text: string) =>
-      text.replace(
-        /[&<>"']/g,
-        (c) =>
-          ({
-            '&': '&amp;',
-            '<': '&lt;',
-            '>': '&gt;',
-            '"': '&quot;',
-            "'": '&#39;',
-          })[c] as string,
-      );
-
-    const payrollMonthLabel = new Date(
-      payslip.payroll_month + '-01',
-    ).toLocaleString('en-US', {
-      month: 'long',
-      year: 'numeric',
-    });
-
-    const money = (n: number) => this.formatMoneyForPdf(n);
-
-    const htmlContent = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <style>
-            :root {
-              --border: #d9d9d9;
-              --heading-bg: #f4f4f4;
-              --section-space: 20px;
-            }
-
-            body {
-              font-family: Arial, 'Segoe UI', 'Helvetica Neue', sans-serif;
-              padding: 32px;
-              color: #000;
-              font-size: 12px;
-            }
-
-            h1 { font-size: 16px; margin: 0 0 10px; }
-            h2 {
-              margin-top: var(--section-space);
-              border-bottom: 1px solid var(--border);
-              padding-bottom: 4px;
-              font-size: 13px;
-            }
-
-            .company-header {
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              margin-bottom: 10px;
-            }
-
-            .summary-grid {
-              display: grid;
-              grid-template-columns: 1fr 1fr;
-              gap: 6px 24px;
-              margin-top: 10px;
-            }
-
-            .net-pay-box {
-              text-align: right;
-              border: 1px solid var(--border);
-              padding: 10px;
-              font-size: 14px;
-              font-weight: bold;
-            }
-
-            table {
-              width: 100%;
-              border-collapse: collapse;
-              margin-top: 8px;
-            }
-
-            th, td {
-              border: 1px solid var(--border);
-              padding: 6px;
-              font-size: 11px;
-            }
-
-            th {
-              background-color: var(--heading-bg);
-              text-align: left;
-            }
-
-            td.amount, th.amount { text-align: right; }
-
-            .footer {
-              margin-top: 40px;
-              font-size: 10px;
-              text-align: center;
-              color: #666;
-            }
-          </style>
-        </head>
-        <body>
-          <div class="company-header">
-            <div>
-              <strong>${payslip.company_name}</strong><br />
-            </div>
-            ${
-              payslip.companyLogo
-                ? `<img src="${payslip.companyLogo}" alt="Company Logo" style="width: 60px; height: auto" />`
-                : ''
-            }
-          </div>
-
-          <h1>Payslip for the month of ${payrollMonthLabel}</h1>
-
-          <div class="summary-grid">
-            <div>
-              <strong>Employee Name:</strong> ${payslip.first_name} ${payslip.last_name}<br />
-              <strong>Email:</strong> ${payslip.email}<br />
-              <strong>Pay Date:</strong> ${payslip.payment_date}<br />
-              <strong>Status:</strong> ${payslip.status}
-            </div>
-            <div class="net-pay-box">
-              Employee Net Pay<br />
-              ${money(Number(payslip.net_salary))}
-            </div>
-          </div>
-
-          <h2>Earnings</h2>
-          <table>
-            <thead>
-              <tr><th>Description</th><th class="amount">Amount</th><th class="amount">YTD</th></tr>
-            </thead>
-            <tbody>
-              <tr><td>Basic</td><td class="amount">${money(Number(payslip.basic))}</td><td class="amount">${money(ytdBasic)}</td></tr>
-              <tr><td>Housing</td><td class="amount">${money(Number(payslip.housing))}</td><td class="amount">${money(ytdHousing)}</td></tr>
-              <tr><td>Transport</td><td class="amount">${money(Number(payslip.transport))}</td><td class="amount">${money(ytdTransport)}</td></tr>
-              <tr><td>Other Allowance</td><td class="amount">${money(otherAllowance)}</td><td class="amount">${money(otherAllowanceYTD)}</td></tr>
-              <tr><td><strong>Gross Earnings</strong></td><td class="amount"><strong>${money(Number(payslip.gross_salary))}</strong></td><td class="amount"><strong>${money(ytdGross)}</strong></td></tr>
-            </tbody>
-          </table>
-
-          <h2>Deductions</h2>
-          <table>
-            <thead>
-              <tr><th>Description</th><th class="amount">Amount</th><th class="amount">YTD</th></tr>
-            </thead>
-            <tbody>
-              <tr><td>PAYE Tax</td><td class="amount">${money(Number(payslip.paye_tax))}</td><td class="amount">${money(Number(payslip.ytdPaye))}</td></tr>
-              <tr><td>Pension Contribution</td><td class="amount">${money(Number(payslip.pension_contribution))}</td><td class="amount">${money(Number(payslip.ytdPension))}</td></tr>
-              <tr><td>NHF Contribution</td><td class="amount">${money(Number(payslip.nhf_contribution))}</td><td class="amount">${money(Number(payslip.ytdNhf))}</td></tr>
-              ${otherDeductions
-                .map(
-                  (d) =>
-                    `<tr><td>${escapeHtml(d.name)}</td><td class="amount">${money(d.amount)}</td><td class="amount">—</td></tr>`,
-                )
-                .join('')}
-              ${
-                Number(payslip.salaryAdvance) > 0
-                  ? `<tr><td>Salary Advance</td><td class="amount">${money(Number(payslip.salaryAdvance))}</td><td class="amount">—</td></tr>`
-                  : ''
-              }
-              <tr><td><strong>Total Deductions</strong></td><td class="amount"><strong>${money(totalDeductions)}</strong></td><td class="amount"></td></tr>
-            </tbody>
-          </table>
-
-          ${
-            Array.isArray(payslip.reimbursement) &&
-            payslip.reimbursement.length > 0
-              ? `
-              <h2>Reimbursements</h2>
-              <table>
-                <thead><tr><th>Description</th><th class="amount">Amount</th><th class="amount">—</th></tr></thead>
-                <tbody>
-                  ${payslip.reimbursement
-                    .map(
-                      (r) => `
-                        <tr>
-                          <td>${r.expenseName}</td>
-                          <td class="amount">${money(Number(r.amount))}</td>
-                          <td class="amount">—</td>
-                        </tr>
-                      `,
-                    )
-                    .join('')}
-                  <tr>
-                    <td><strong>Total Reimbursement</strong></td>
-                    <td class="amount"><strong>${money(reimbursementTotal)}</strong></td>
-                    <td class="amount"></td>
-                  </tr>
-                </tbody>
-              </table>
-              `
-              : ''
-          }
-
-          <h2>Net Pay Calculation</h2>
-          <table>
-            <thead><tr><th>Description</th><th class="amount">Amount</th></tr></thead>
-            <tbody>
-              <tr><td>Gross Earnings${bonus > 0 ? `, including a bonus of ${money(bonus)}` : ''}</td><td class="amount">${money(Number(payslip.gross_salary))}</td></tr>
-              ${otherPayments !== 0 ? `<tr><td>+ Other Payments</td><td class="amount">${money(otherPayments)}</td></tr>` : ''}
-              <tr><td>- Total Deductions</td><td class="amount">- ${money(totalDeductions)}</td></tr>
-              <tr><td>+ Reimbursements</td><td class="amount">${money(reimbursementTotal)}</td></tr>
-              <tr><td><strong>NET PAY</strong></td><td class="amount"><strong>${money(netPay)}</strong></td></tr>
-            </tbody>
-          </table>
-
-          <div class="footer">
-            If you have any questions about this payslip, please contact ${payslip.company_email}
-          </div>
-        </body>
-      </html>
-    `;
-
-    const pdfBuffer = await this.htmlToPdf(htmlContent);
+    const { payslip, document } = await loadPayslipDocument(this.db, payslipId);
+    const pdfBuffer = await this.htmlToPdf(payslipHtml(document));
 
     // Private: opened through a link made for someone allowed to see it.
     const key = await this.awsService.uploadPrivateFile(
@@ -332,24 +48,16 @@ export class PdfService {
       headless: true,
       args: ['--no-sandbox', '--disable-setuid-sandbox'],
     });
-
-    const context = await browser.newContext();
-    const page = await context.newPage();
-
-    await page.setContent(html, { waitUntil: 'load' });
-
-    const pdfBuffer = await page.pdf({
-      format: 'A4',
-      margin: {
-        top: '10mm',
-        bottom: '30mm',
-        left: '15mm',
-        right: '15mm',
-      },
-      printBackground: true,
-    });
-
-    await browser.close();
-    return pdfBuffer;
+    try {
+      const page = await browser.newPage();
+      await page.setContent(html, { waitUntil: 'load' });
+      return await page.pdf({
+        // The page sets its own size and margins.
+        preferCSSPageSize: true,
+        printBackground: true,
+      });
+    } finally {
+      await browser.close();
+    }
   }
 }

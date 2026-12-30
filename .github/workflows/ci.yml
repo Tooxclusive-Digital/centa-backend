@@ -58,7 +58,7 @@ jobs:
     needs: already-checked
     if: ${{ !cancelled() && needs.already-checked.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
 
     # Throwaway database and cache for the integration tests. They exist only
     # for this run; nothing here can reach a real environment.

@@ -315,13 +315,13 @@ export class PdfService {
 
     const pdfBuffer = await this.htmlToPdf(htmlContent);
 
-    const pdfUrl = await this.awsService.uploadPdfToS3(
-      payslip.email,
-      `payslip/payslip-${payslip.payroll_month}.pdf`,
+    // Private: opened through a link made for someone allowed to see it.
+    const key = await this.awsService.uploadPrivateFile(
+      `payslips/${payslip.companyId}/${payslip.id}.pdf`,
       pdfBuffer,
+      'application/pdf',
     );
-
-    await this.payslipService.savePdfUrl(payslip, pdfUrl);
+    await this.payslipService.savePdfKey(payslip, key);
 
     return Buffer.from(pdfBuffer);
   }

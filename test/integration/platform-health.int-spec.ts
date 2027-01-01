@@ -129,6 +129,35 @@ describe('platform health', () => {
     expect(JSON.stringify(found)).not.toContain('someone@example.test');
   });
 
+  it('finds a connection that stopped working, unless it is held back', async () => {
+    const before = process.env.INTEGRATIONS_COMING_SOON;
+    await h.sql(
+      `insert into integration_connections (company_id, provider, account_id,
+         access_token_enc, status, last_error, last_error_at, connected_at)
+       select $1, p, 'x', 'x', 'active', 'refused', now(),
+              now() - interval '3 days'
+       from unnest(array['google_calendar', 'slack']) p`,
+      [companyId],
+    );
+    const failing = async (comingSoon: string) => {
+      process.env.INTEGRATIONS_COMING_SOON = comingSoon;
+      await health.runChecks();
+      return foundHere(await health.view())['connection-failing'].sort();
+    };
+    try {
+      expect(await failing('google_calendar,microsoft_calendar')).toEqual([
+        'Slack: refused',
+      ]);
+      expect(await failing('none')).toEqual([
+        'Google Calendar: refused',
+        'Slack: refused',
+      ]);
+    } finally {
+      if (before === undefined) delete process.env.INTEGRATIONS_COMING_SOON;
+      else process.env.INTEGRATIONS_COMING_SOON = before;
+    }
+  });
+
   it('remembers when it first found something', async () => {
     const since = async () =>
       (await health.view()).checks.find((c) => c.key === 'pay-below-zero')!

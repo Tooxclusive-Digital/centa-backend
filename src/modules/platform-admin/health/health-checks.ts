@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { heldBack } from 'src/modules/integrations/integration-keys';
 
 /**
  * The questions CentaHR asks itself through the day. Each is a plain query
@@ -385,7 +386,11 @@ export const HEALTH_CHECKS: HealthCheck[] = [
     means:
       'A calendar, Slack or SalesCenta connection says it is on but has failed since it last worked.',
     todo: 'The error says whether it is ours to fix or the company has to connect it again.',
-    query: sql`
+    // One held back as "Coming soon" is off on purpose, whoever connected it
+    // before. Read on each run, once .env has been loaded.
+    get query() {
+      const off = heldBack(process.env.INTEGRATIONS_COMING_SOON).join(',');
+      return sql`
       SELECT i.id::text AS ref, i.company_id,
              initcap(replace(i.provider, '_', ' '))
                || COALESCE(': ' || left(i.last_error, 120), '') AS label,
@@ -394,6 +399,8 @@ export const HEALTH_CHECKS: HealthCheck[] = [
       WHERE i.status = 'active'
         AND i.last_error_at > COALESCE(i.last_synced_at, i.connected_at)
         AND COALESCE(i.last_synced_at, i.connected_at) < now() - interval '1 day'
-    `,
+        AND i.provider <> ALL (string_to_array(${off}, ','))
+    `;
+    },
   },
 ];

@@ -88,6 +88,7 @@ export class NotificationDeliveryService {
           await this.goalNotification.sendGoalCheckin(payload);
           break;
 
+        case 'assessment_t30':
         case 'assessment_t14':
         case 'assessment_t7':
         case 'assessment_t2':

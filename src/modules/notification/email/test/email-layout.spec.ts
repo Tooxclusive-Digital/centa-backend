@@ -221,10 +221,9 @@ describe('every CentaHR email', () => {
     }),
     assessmentReminder: assessmentReminderHtml({
       firstName: 'Ada',
-      employeeName: 'Sani',
-      cycleName: 'Q4',
       companyName: 'Acme',
-      url,
+      overdue: false,
+      reviews: [{ employeeName: 'Sani', cycleName: 'Q4', isSelf: false, url }],
     }),
     managerDigest: managerDigestHtml({
       firstName: 'Ada',

@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import {
-  COMING_SOON_BY_DEFAULT,
+  heldBack,
   type CalendarProvider,
   type IntegrationKey,
 } from './integration-keys';
@@ -39,20 +39,9 @@ export class IntegrationsConfig {
     return { clientId, clientSecret, redirectUri };
   }
 
-  /**
-   * Integrations held back as "Coming soon": INTEGRATIONS_COMING_SOON as a
-   * comma list ("none" for nothing held back), else COMING_SOON_BY_DEFAULT.
-   */
+  /** Integrations held back as "Coming soon". */
   get comingSoon(): Set<IntegrationKey> {
-    const raw = this.get('INTEGRATIONS_COMING_SOON');
-    if (raw === null) return new Set(COMING_SOON_BY_DEFAULT);
-    if (raw.toLowerCase() === 'none') return new Set();
-    return new Set(
-      raw
-        .split(',')
-        .map((key) => key.trim())
-        .filter(Boolean) as IntegrationKey[],
-    );
+    return new Set(heldBack(this.get('INTEGRATIONS_COMING_SOON')));
   }
 
   /** Google's sign-in app, unless Google is held back as coming soon. */

@@ -44,6 +44,20 @@ export const COMING_SOON_BY_DEFAULT: IntegrationKey[] = [
   'salescenta',
 ];
 
+/**
+ * What INTEGRATIONS_COMING_SOON holds back: a comma list ("none" for
+ * nothing), else COMING_SOON_BY_DEFAULT.
+ */
+export function heldBack(setting: string | null | undefined): IntegrationKey[] {
+  const raw = setting?.trim();
+  if (!raw) return COMING_SOON_BY_DEFAULT;
+  if (raw.toLowerCase() === 'none') return [];
+  return raw
+    .split(',')
+    .map((key) => key.trim())
+    .filter(Boolean) as IntegrationKey[];
+}
+
 /** Company-level settings, one row each in company_integrations. */
 export const COMPANY_INTEGRATIONS = [
   'calendar',

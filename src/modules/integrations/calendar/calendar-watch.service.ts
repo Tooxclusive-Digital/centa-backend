@@ -6,6 +6,7 @@ import {
   ConnectionsService,
   type Connection,
 } from '../connections/connections.service';
+import { CALENDAR_PROVIDERS } from '../integration-keys';
 import { IntegrationsConfig } from '../integrations.config';
 import { GoogleCalendarClient } from '../providers/google/google-calendar.client';
 import { MicrosoftCalendarClient } from '../providers/microsoft/microsoft-calendar.client';
@@ -124,13 +125,22 @@ export class CalendarWatchService {
     }
   }
 
+  /**
+   * Calendars that aren't held back. Someone may have connected one before
+   * it was; trying theirs could only fail until it's let go again.
+   */
+  private providersInUse() {
+    const soon = this.config.comingSoon;
+    return CALENDAR_PROVIDERS.filter((provider) => !soon.has(provider));
+  }
+
   /** Hourly: renew watches that end within a day. */
   @Cron(CronExpression.EVERY_HOUR)
   @TrackJob('calendar-watches')
   async renew() {
     if (!this.config.publicApiUrl?.startsWith('https://')) return;
     const soon = Date.now() + 24 * 3600 * 1000;
-    for (const provider of ['google_calendar', 'microsoft_calendar'] as const) {
+    for (const provider of this.providersInUse()) {
       for (const connection of await this.connections.allActive(provider)) {
         const meta = connection.metadata ?? {};
         const current =
@@ -164,7 +174,7 @@ export class CalendarWatchService {
   @Cron(CronExpression.EVERY_30_MINUTES)
   @TrackJob('calendar-changes')
   async poll() {
-    for (const provider of ['google_calendar', 'microsoft_calendar'] as const) {
+    for (const provider of this.providersInUse()) {
       for (const connection of await this.connections.allActive(provider)) {
         await this.calendar.queueCheck(connection.id);
       }

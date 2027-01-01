@@ -224,6 +224,7 @@ export class NotificationPlannerCron {
           employeeName: r.employeeName,
           title: r.goalTitle,
           dueDate: r.dueDate,
+          subject: buildGoalSubject('overdue'),
           companyName: '',
           meta: {
             goalId: r.goalId,

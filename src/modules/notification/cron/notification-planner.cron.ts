@@ -20,12 +20,16 @@ import { buildGoalSubject } from '../helpers/helper';
  */
 const GOAL_REMINDER_GRACE_DAYS = 3;
 
+/** Overdue reviews: 1, 3 and 7 days late, then once a week. */
+const REVIEW_OVERDUE_DAYS = [1, 3];
+const REVIEW_OVERDUE_EVERY_DAYS = 7;
+
 type DueBucket = 't30' | 't14' | 't7' | 't2' | 'today' | 'overdue';
 type AssessmentType = 'self' | 'manager';
 
 type ReminderBucket = {
   bucket: DueBucket;
-  daysFromNow: number; // compared against CURRENT_DATE
+  daysBeforeDue: number;
   eventType: string;
 };
 
@@ -356,15 +360,12 @@ export class NotificationPlannerCron {
 
       if (bucketsToday.length === 0) continue;
 
-      // ✅ ensure assessments exist for these buckets if you need bucket-based ensure
-      // await this.ensureAssessmentsExistForBuckets(companyId, bucketsToday);
-
       for (const b of bucketsToday) {
         // Self reminders (digest per recipient)
         const selfRows = await this.fetchSelfDueRows(
           companyId,
           cycle.id,
-          b.daysFromNow,
+          b.daysBeforeDue,
         );
         await this.enqueueDigestNotifications(companyId, b, 'self', selfRows);
 
@@ -372,13 +373,13 @@ export class NotificationPlannerCron {
         const mgrRows = await this.fetchManagerDueRows(
           companyId,
           cycle.id,
-          b.daysFromNow,
+          b.daysBeforeDue,
         );
         await this.enqueueDigestNotifications(companyId, b, 'manager', mgrRows);
       }
     }
 
-    // 4) overdue reminders (daily digest; self + manager-with-self-submitted)
+    // 4) overdue reminders (days 1, 3 and 7, then weekly; self + manager-with-self-submitted)
     const overdueRows = await this.fetchOverdueRows(companyId);
     await this.enqueueOverdueDigest(companyId, overdueRows);
   }
@@ -392,24 +393,12 @@ export class NotificationPlannerCron {
     const cycleLenDays = Math.max(1, this.diffDaysUTC(start, end));
 
     const blueprint = this.bucketsForCycleLength(cycleLenDays);
-
-    // Convert "days before due" into "days from now"
-    const buckets: ReminderBucket[] = blueprint.map((p) => ({
-      bucket: p.bucket,
-      daysFromNow: this.daysFromNowForReminder(end, p.daysBeforeDue),
-      eventType: p.eventType,
-    }));
-
-    // Only run reminders whose reminder date is today => daysFromNow == 0
-    // (Because your SQL uses CURRENT_DATE + daysFromNow)
-    return buckets.filter((b) => b.daysFromNow === 0);
+    // Each cycle has at most one of these on any day.
+    const daysUntilDue = this.diffDaysUTC(new Date(), end);
+    return blueprint.filter((b) => b.daysBeforeDue === daysUntilDue);
   }
 
-  private bucketsForCycleLength(cycleLengthDays: number): Array<{
-    bucket: DueBucket;
-    daysBeforeDue: number;
-    eventType: string;
-  }> {
+  private bucketsForCycleLength(cycleLengthDays: number): ReminderBucket[] {
     // ✅ Fewer emails for shorter cycles; more for longer cycles
     if (cycleLengthDays >= 90) {
       return [
@@ -462,24 +451,10 @@ export class NotificationPlannerCron {
     ];
   }
 
-  private daysFromNowForReminder(dueDate: Date, daysBeforeDue: number): number {
-    const reminderDate = this.utcDateOnly(dueDate);
-    reminderDate.setUTCDate(reminderDate.getUTCDate() - daysBeforeDue);
-
-    const today = this.utcDateOnly(new Date());
-    return this.diffDaysUTC(today, reminderDate);
-  }
-
   private diffDaysUTC(a: Date, b: Date): number {
     const ua = Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate());
     const ub = Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate());
     return Math.round((ub - ua) / (24 * 60 * 60 * 1000));
-  }
-
-  private utcDateOnly(d: Date): Date {
-    return new Date(
-      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
-    );
   }
 
   // =========================================================
@@ -516,7 +491,7 @@ export class NotificationPlannerCron {
   private async fetchSelfDueRows(
     companyId: string,
     cycleId: string,
-    daysFromNow: number,
+    daysBeforeDue: number,
   ): Promise<AssessmentRow[]> {
     const res = await this.db.execute(sql`
       SELECT
@@ -539,7 +514,7 @@ export class NotificationPlannerCron {
         AND a.cycle_id = ${cycleId}
         AND a.type = 'self'
         AND a.status <> 'submitted'
-        AND c.end_date = (CURRENT_DATE + ${daysFromNow} * INTERVAL '1 day')::date
+        AND c.end_date = (CURRENT_DATE + ${daysBeforeDue} * INTERVAL '1 day')::date
     `);
 
     return (res.rows ?? []) as AssessmentRow[];
@@ -548,7 +523,7 @@ export class NotificationPlannerCron {
   private async fetchManagerDueRows(
     companyId: string,
     cycleId: string,
-    daysFromNow: number,
+    daysBeforeDue: number,
   ): Promise<AssessmentRow[]> {
     const res = await this.db.execute(sql`
       SELECT
@@ -573,7 +548,7 @@ export class NotificationPlannerCron {
         AND m.cycle_id = ${cycleId}
         AND m.type = 'manager'
         AND m.status <> 'submitted'
-        AND c.end_date = (CURRENT_DATE + ${daysFromNow} * INTERVAL '1 day')::date
+        AND c.end_date = (CURRENT_DATE + ${daysBeforeDue} * INTERVAL '1 day')::date
         AND EXISTS (
           SELECT 1
           FROM performance_assessments s
@@ -623,6 +598,13 @@ export class NotificationPlannerCron {
       WHERE a.company_id = ${companyId}
         AND a.status <> 'submitted'
         AND c.end_date < CURRENT_DATE
+        AND (
+          (CURRENT_DATE - c.end_date) IN (${sql.join(
+            REVIEW_OVERDUE_DAYS.map((d) => sql`${d}::int`),
+            sql`, `,
+          )})
+          OR (CURRENT_DATE - c.end_date) % ${REVIEW_OVERDUE_EVERY_DAYS}::int = 0
+        )
         AND (
           a.type = 'self'
           OR (
@@ -709,7 +691,7 @@ export class NotificationPlannerCron {
 
     const eventType = 'assessment_overdue';
 
-    // One overdue digest per recipient per day (still “daily”, but only ONE email)
+    // One overdue email per recipient per day, however many reviews are late
     const groups = this.groupOverdueForDigest(rows);
 
     for (const [key, items] of groups.entries()) {

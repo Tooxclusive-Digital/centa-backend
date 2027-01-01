@@ -25,6 +25,12 @@ describe('adding staff', () => {
       `update company_locations set is_primary = (name = 'Ikeja Office') where company_id = $1`,
       [companyId],
     );
+    // Whoever signs up starts today. Put that before the pay months below, so
+    // the results don't depend on the day the tests run.
+    await h.sql(
+      `update employees set employment_start_date = '2026-01-01' where company_id = $1`,
+      [companyId],
+    );
     token = (await h.signIn(company.email, company.password)).token!;
   });
   afterAll(() => h?.stop());

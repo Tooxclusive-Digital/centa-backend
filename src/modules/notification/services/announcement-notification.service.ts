@@ -3,7 +3,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ResendProvider } from '../resend.provider';
 import { announcementHtml } from '../templates/announcement.html';
-import { assessmentReminderHtml } from '../templates/assessment-reminder.html';
+import {
+  assessmentReminderHtml,
+  assessmentReminderSubject,
+} from '../templates/assessment-reminder.html';
 import { fromHeader } from '../email/email-layout';
 
 export interface AnnouncementPayload {
@@ -18,20 +21,25 @@ export interface AnnouncementPayload {
   meta?: Record<string, any>;
 }
 
+/**
+ * One email covers every review a person has to finish. Upcoming reminders are
+ * all in one cycle, so the cycle and due date sit on the payload; overdue ones
+ * can span cycles, so there each review carries its own.
+ */
 export interface AssessmentReminderPayload {
   toEmail: string;
-  subject?: string;
   firstName: string;
-
-  employeeName: string;
-  reviewerName?: string;
-
-  cycleName: string;
-  dueDate?: string;
-
   companyName: string;
-
-  meta?: Record<string, any>; // assessmentId etc
+  cycleName?: string;
+  dueDate?: string;
+  assessments: {
+    assessmentId: string;
+    employeeName: string;
+    type: string;
+    cycleName?: string;
+    dueDate?: string;
+  }[];
+  meta?: Record<string, any>;
 }
 
 @Injectable()
@@ -83,7 +91,18 @@ export class AnnouncementNotificationService {
   // ---------------------------------------------------------------------------
   async sendAssessmentReminder(payload: AssessmentReminderPayload) {
     const base = this.config.get<string>('EMPLOYEE_PORTAL_URL') || '';
-    const url = `${base}/ess/performance/reviews/${payload.meta?.assessmentId || ''}`;
+    const overdue = payload.meta?.bucket === 'overdue';
+    const reviews = payload.assessments.map((a) => {
+      const isSelf = a.type === 'self';
+      return {
+        employeeName: a.employeeName ?? '',
+        cycleName: a.cycleName ?? payload.cycleName ?? '',
+        dueDate: a.dueDate ?? payload.dueDate,
+        isSelf,
+        // A manager's side of a review has its own page.
+        url: `${base}/ess/performance/reviews/${isSelf ? '' : 'team/'}${a.assessmentId}`,
+      };
+    });
 
     try {
       const { error } = await this.resend.client.emails.send({
@@ -92,15 +111,12 @@ export class AnnouncementNotificationService {
           payload.companyName || 'Performance Team',
           'noreply@centahr.com',
         ),
-        subject: payload.subject || `Reminder: ${payload.cycleName} review`,
+        subject: assessmentReminderSubject(reviews, overdue),
         html: assessmentReminderHtml({
-          firstName: payload.firstName,
-          employeeName: payload.employeeName,
-          reviewerName: payload.reviewerName,
-          cycleName: payload.cycleName,
-          dueDate: payload.dueDate,
+          firstName: payload.firstName ?? '',
           companyName: payload.companyName,
-          url,
+          overdue,
+          reviews,
         }),
       });
 

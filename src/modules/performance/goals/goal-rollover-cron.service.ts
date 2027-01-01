@@ -9,6 +9,7 @@ import { performanceGoals } from '../goals/schema/performance-goals.schema';
 import { CycleService } from '../cycle/cycle.service';
 import { CompanyService } from 'src/modules/core/company/company.service';
 import { format } from 'date-fns';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 @Injectable()
 export class GoalRolloverCronService {
@@ -21,6 +22,7 @@ export class GoalRolloverCronService {
   ) {}
 
   @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  @TrackJob('goal-rollover')
   async handleRollover() {
     const companies = await this.companyService.getAllCompanies();
     const today = format(new Date(), 'yyyy-MM-dd');

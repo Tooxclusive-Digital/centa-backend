@@ -11,6 +11,7 @@ import { CompanyService } from 'src/modules/core/company/company.service';
 import { DRIZZLE } from 'src/drizzle/drizzle.module';
 import type { db } from 'src/drizzle/types/drizzle';
 import { users } from '../../auth/schema';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 @Injectable()
 export class LeaveAccrualCronService {
@@ -25,6 +26,7 @@ export class LeaveAccrualCronService {
   ) {}
 
   @Cron(CronExpression.EVERY_1ST_DAY_OF_MONTH_AT_MIDNIGHT)
+  @TrackJob('leave-accruals')
   async handleMonthlyLeaveAccruals() {
     const now = new Date();
     const currentYear = now.getFullYear();
@@ -154,6 +156,7 @@ export class LeaveAccrualCronService {
   }
 
   @Cron(CronExpression.EVERY_DAY_AT_1AM)
+  @TrackJob('leave-balances')
   async handleNonAccrualBalanceSetup() {
     const currentYear = new Date().getFullYear();
     const companies = await this.companyService.getAllCompanies();

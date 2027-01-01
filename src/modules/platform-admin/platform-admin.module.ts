@@ -12,6 +12,10 @@ import { PlatformProfileService } from './services/platform-profile.service';
 import { PlatformProfileController } from './platform-profile.controller';
 import { PlatformBillingController } from './platform-billing.controller';
 import { PlatformNewsletterController } from './platform-newsletter.controller';
+import { PlatformHealthController } from './platform-health.controller';
+import { PlatformHealthService } from './health/platform-health.service';
+import { HealthReporterService } from './health/health-reporter.service';
+import { JobRunsService } from 'src/common/jobs/job-runs.service';
 import { AwsService } from 'src/common/aws/aws.service';
 import { PlatformAuthGuard } from './guards/platform-auth.guard';
 
@@ -29,6 +33,7 @@ import { PlatformAuthGuard } from './guards/platform-auth.guard';
     PlatformProfileController,
     PlatformBillingController,
     PlatformNewsletterController,
+    PlatformHealthController,
   ],
   providers: [
     PlatformAuthService,
@@ -37,6 +42,9 @@ import { PlatformAuthGuard } from './guards/platform-auth.guard';
     PlatformNoteService,
     PlatformProfileService,
     PlatformAuthGuard,
+    PlatformHealthService,
+    HealthReporterService,
+    JobRunsService,
     // Provided here rather than imported: AwsService is registered per-module
     // across this codebase, not globally.
     AwsService,

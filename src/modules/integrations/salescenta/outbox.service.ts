@@ -9,6 +9,7 @@ import type { db } from 'src/drizzle/types/drizzle';
 
 import { integrationConnections } from '../schema/integrations.schema';
 import { integrationOutbox } from '../schema/salescenta.schema';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 export const OUTBOX_QUEUE = 'integrationOutbox';
 /** Tries before a change is marked as failed (about 2 hours with backoff). */
@@ -126,6 +127,7 @@ export class IntegrationOutbox {
    * doesn't hold everyone else's changes up.
    */
   @Cron(CronExpression.EVERY_10_MINUTES)
+  @TrackJob('salescenta-changes')
   async sweep() {
     const stale = await this.db
       .select({ id: integrationOutbox.id })

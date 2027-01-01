@@ -15,6 +15,7 @@ import type { OneOnOneEmailProps } from 'src/modules/notification/templates/one-
 import { CalendarSyncService } from 'src/modules/integrations/calendar/calendar-sync.service';
 
 import { oneOnOneAgendaItems, oneOnOnes } from './schema/one-on-ones.schema';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 /** 1-on-1s are shown in Lagos time, like the rest of the app. */
 const TIME_ZONE = 'Africa/Lagos';
@@ -419,6 +420,7 @@ export class OneOnOneNotifier {
 
   /** At 8am Lagos time: both people, for 1-on-1s tomorrow. */
   @Cron('0 8 * * *', { timeZone: TIME_ZONE })
+  @TrackJob('one-on-ones-tomorrow')
   async remindTomorrow() {
     const { start, end } = tomorrowInLagos();
     const sent = await this.remind('reminder', start, end);
@@ -428,6 +430,7 @@ export class OneOnOneNotifier {
 
   /** Every five minutes: both people, for 1-on-1s starting in 30. */
   @Cron('*/5 * * * *')
+  @TrackJob('one-on-ones-soon')
   async remindStartingSoonNow() {
     await this.remindStartingSoon(new Date());
   }

@@ -14,6 +14,7 @@ import { GoalNotificationService } from 'src/modules/notification/services/goal-
 import type { ManagerDigest } from 'src/modules/notification/templates/manager-digest.html';
 
 import { TeamService } from './team.service';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 const WEEK_DAYS = 7;
 
@@ -45,6 +46,7 @@ export class TeamDigestCron {
   ) {}
 
   @Cron('0 8 * * 1')
+  @TrackJob('manager-digest')
   async run() {
     const rows = await this.db.select({ id: companies.id }).from(companies);
     let sent = 0;

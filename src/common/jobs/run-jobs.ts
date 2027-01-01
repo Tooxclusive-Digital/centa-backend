@@ -11,6 +11,14 @@ export const jobsEnabled = (env: NodeJS.ProcessEnv = process.env) =>
   (env.RUN_JOBS ?? 'true').trim().toLowerCase() !== 'false';
 
 /**
+ * The live server, where job runs are recorded and reported to Centa
+ * Control. A development machine can point at the same database, and mustn't
+ * answer for it.
+ */
+export const isLiveServer = (env: NodeJS.ProcessEnv = process.env) =>
+  env.NODE_ENV === 'production' && jobsEnabled(env);
+
+/**
  * A queue worker that doesn't start when jobs are off. Decided when each
  * worker is created, after the config module has loaded .env. Jobs can
  * still be added to the queues; another backend runs them.

@@ -13,6 +13,7 @@ import {
 } from 'src/drizzle/schema';
 import { NotificationEngineService } from '../notification-engine.service';
 import { buildGoalSubject } from '../helpers/helper';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 /**
  * A goal gets no reminders in its first few days: the person has only just
@@ -65,6 +66,7 @@ export class NotificationPlannerCron {
 
   // ✅ runs daily 09:00 server time
   @Cron(CronExpression.EVERY_DAY_AT_9AM)
+  @TrackJob('performance-reminders')
   async runDailyPlanner() {
     this.logger.log({ op: 'notification.planner.start' });
 

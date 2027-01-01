@@ -13,6 +13,7 @@ import {
   PendingApprovalsService,
   type PendingApproval,
 } from './pending-approvals.service';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 const KIND_NAMES: Record<PendingApproval['kind'], string> = {
   leave: 'leave request',
@@ -41,6 +42,7 @@ export class ApprovalReminderCron {
   ) {}
 
   @Cron(CronExpression.EVERY_DAY_AT_8AM)
+  @TrackJob('approval-reminders')
   async run() {
     const rows = await this.db
       .select({ id: companies.id })

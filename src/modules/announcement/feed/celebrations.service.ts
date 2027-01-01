@@ -25,6 +25,7 @@ import {
   type FeedSettings,
 } from './feed-settings.service';
 import { escapeHtml } from './html';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 type Kind = 'birthday' | 'anniversary' | 'welcome';
 
@@ -82,6 +83,7 @@ export class CelebrationsService {
 
   /** 08:00 server time (UTC), which is 09:00 in Lagos. */
   @Cron('0 8 * * *')
+  @TrackJob('celebrations')
   async runDaily() {
     const today = utcToday();
     this.logger.log({ op: 'celebrations.start', today });

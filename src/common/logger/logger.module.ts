@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { LoggerModule as PinoLoggerModule } from 'nestjs-pino';
 import crypto from 'crypto';
 import pino from 'pino';
+import { requestLevel, withoutTokens } from './request-log';
 
 const isProd = process.env.NODE_ENV === 'production';
 const logtailToken = process.env.LOGTAIL_SOURCE_TOKEN;
@@ -53,8 +54,11 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
 
         // reduce noise
         autoLogging: {
-          ignore: (req) => ['/health', '/metrics'].includes(req.url ?? ''),
+          ignore: (req) =>
+            ['/health', '/metrics', '/api/health'].includes(req.url ?? ''),
         },
+
+        customLogLevel: requestLevel,
 
         // multi-target transports: pretty console (dev) + Better Stack
         transport: {
@@ -94,7 +98,7 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
             return {
               id: (req as any).id,
               method: req.method,
-              url: req.url,
+              url: withoutTokens(req.url),
               headers: { host: req.headers?.host, origin: req.headers?.origin },
               remoteAddress: req.socket?.remoteAddress,
               userAgent: req.headers?.['user-agent'],

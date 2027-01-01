@@ -15,7 +15,8 @@ import { startApp, type Harness } from './harness';
  * and other services calling back.
  */
 const PUBLIC_ROUTES: Record<string, string[]> = {
-  HealthController: ['check'],
+  // Both say only what's up or down. Uptime monitoring can't sign in.
+  HealthController: ['check', 'checkReady'],
   AuthController: [
     'Register',
     'AcceptInvite',

@@ -10,6 +10,7 @@ import { PushNotificationService } from 'src/modules/notification/services/push-
 import { PusherService } from 'src/modules/notification/services/pusher.service';
 
 import { ProbationService } from './probation.service';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 /** Days before the end date that the line manager is told. */
 const REMIND_AT = [14, 3];
@@ -34,6 +35,7 @@ export class ProbationReminderCron {
   ) {}
 
   @Cron(CronExpression.EVERY_DAY_AT_8AM)
+  @TrackJob('probation-reminders')
   async run() {
     const rows = await this.db
       .select({

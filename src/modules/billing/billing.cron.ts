@@ -15,6 +15,7 @@ import { billingAccounts } from './schema/billing-payments.schema';
 import { companySubscriptions } from './schema/company-subscriptions.schema';
 import { shouldSendRenewalNotice } from './subscription-rules';
 import { SubscriptionsService } from './subscriptions.service';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 /**
  * Each morning, and once when the backend starts: makes the changes of plan
@@ -49,11 +50,13 @@ export class BillingCron implements OnApplicationBootstrap {
 
   /** Every hour: payments that Paystack's messages didn't tell us about. */
   @Cron('15 * * * *')
+  @TrackJob('billing-payments')
   async catchUp() {
     await this.payments.catchUp();
   }
 
   @Cron('0 8 * * *', { timeZone: 'Africa/Lagos' })
+  @TrackJob('billing')
   async run() {
     const now = new Date();
     // Answers we're still waiting for come first, so nothing's charged twice.

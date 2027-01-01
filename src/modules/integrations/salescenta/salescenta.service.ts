@@ -62,6 +62,7 @@ import {
   type KnownOutcome,
   type Suggestion,
 } from './suggestions';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 const PROVIDER = 'salescenta';
 const LEAVERS = LEAVER_EMPLOYMENT_STATUSES as readonly string[];
@@ -1651,6 +1652,7 @@ export class SalesCentaService {
    * remembered roles and stores catch up with changes made there.
    */
   @Cron('40 2 * * *', { timeZone: DEFAULT_TIME_ZONE })
+  @TrackJob('salescenta-access')
   async reconcileAll() {
     for (const connection of await this.connections.allActive(PROVIDER)) {
       try {

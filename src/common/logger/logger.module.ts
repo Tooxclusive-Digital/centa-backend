@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { LoggerModule as PinoLoggerModule } from 'nestjs-pino';
 import crypto from 'crypto';
 import pino from 'pino';
+import { errorFromLogArgs, noteJobError } from '../jobs/track-job';
 import { requestLevel, withoutTokens } from './request-log';
 
 const isProd = process.env.NODE_ENV === 'production';
@@ -16,6 +17,17 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
 
         // human-friendly iso timestamp in JSON
         timestamp: pino.stdTimeFunctions.isoTime,
+
+        // An error logged while a scheduled job runs is that job's error
+        // (see TrackJob).
+        hooks: {
+          logMethod(args, method, level) {
+            if (level >= pino.levels.values.error) {
+              noteJobError(errorFromLogArgs(args));
+            }
+            method.apply(this, args);
+          },
+        },
 
         // rename/shape core keys so they’re nicer to query in Better Stack
         messageKey: 'message', // rename "msg" -> "message"

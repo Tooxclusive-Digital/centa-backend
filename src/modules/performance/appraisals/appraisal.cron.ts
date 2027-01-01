@@ -5,6 +5,7 @@ import { CompanyService } from 'src/modules/core/company/company.service';
 
 import { AssessmentsService } from '../assessments/assessments.service';
 import { PerformanceSettingsService } from '../performance-settings/performance-settings.service';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 const MAX_REVIEWS_PER_COMPANY = 100;
 
@@ -24,6 +25,7 @@ export class AutoCreatePerformanceCronService {
   ) {}
 
   @Cron(CronExpression.EVERY_DAY_AT_4AM)
+  @TrackJob('reviews')
   async handlePerformanceAutomation() {
     const companies = await this.companyService.getAllCompanies();
     for (const company of companies) {

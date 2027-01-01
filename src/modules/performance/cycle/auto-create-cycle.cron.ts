@@ -10,6 +10,7 @@ import {
 } from 'date-fns';
 import { PerformanceSettingsService } from '../performance-settings/performance-settings.service';
 import { CycleService } from './cycle.service';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 @Injectable()
 export class AutoCreateCycleCronService {
@@ -22,6 +23,7 @@ export class AutoCreateCycleCronService {
   ) {}
 
   @Cron(CronExpression.EVERY_DAY_AT_1AM)
+  @TrackJob('review-cycles')
   async handleAutoCycleCreation() {
     const companies = await this.companyService.getAllCompanies();
     const today = format(new Date(), 'yyyy-MM-dd');

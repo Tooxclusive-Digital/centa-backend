@@ -20,6 +20,7 @@ import {
   learningAssignments,
   learningEnrolments,
 } from './schema/learning.schema';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 const DAYS_BEFORE = 3;
 const DAYS_BETWEEN_LATE = 7;
@@ -44,6 +45,7 @@ export class LearningRemindersService {
 
   /** 08:15 server time (UTC), which is 09:15 in Lagos. */
   @Cron('15 8 * * *')
+  @TrackJob('learning-reminders')
   async runDaily() {
     const now = today();
     const [assigning, learning] = await Promise.all([

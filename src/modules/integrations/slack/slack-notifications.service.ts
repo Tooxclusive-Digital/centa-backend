@@ -28,6 +28,7 @@ import { ProviderError } from '../providers/provider-error';
 import { SlackClient, type SlackBlock } from '../providers/slack/slack.client';
 import { integrationUserPreferences } from '../schema/integrations.schema';
 import { CompanyIntegrationsService } from '../settings/company-integrations.service';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 /** Slack's mrkdwn treats &, < and > as markup. */
 export const slackText = (value: string) =>
@@ -289,6 +290,7 @@ export class SlackNotificationsService
 
   /** Weekdays at 8:30 in Lagos: who's out today, in each company's channel. */
   @Cron('30 8 * * 1-5', { timeZone: DEFAULT_TIME_ZONE })
+  @TrackJob('slack-whos-out')
   async postWhosOut() {
     const connections = await this.connections.allActive('slack');
     for (const connection of connections) {

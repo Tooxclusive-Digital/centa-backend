@@ -10,6 +10,7 @@ import { IntegrationsConfig } from '../integrations.config';
 import { GoogleCalendarClient } from '../providers/google/google-calendar.client';
 import { MicrosoftCalendarClient } from '../providers/microsoft/microsoft-calendar.client';
 import { CalendarSyncService } from './calendar-sync.service';
+import { TrackJob } from 'src/common/jobs/track-job';
 
 type GoogleWatch = { channelId: string; resourceId: string; expiresAt: string };
 type MicrosoftSubscription = { id: string; expiresAt: string };
@@ -125,6 +126,7 @@ export class CalendarWatchService {
 
   /** Hourly: renew watches that end within a day. */
   @Cron(CronExpression.EVERY_HOUR)
+  @TrackJob('calendar-watches')
   async renew() {
     if (!this.config.publicApiUrl?.startsWith('https://')) return;
     const soon = Date.now() + 24 * 3600 * 1000;
@@ -160,6 +162,7 @@ export class CalendarWatchService {
 
   /** Every half hour: catch changes even where notifications don't arrive. */
   @Cron(CronExpression.EVERY_30_MINUTES)
+  @TrackJob('calendar-changes')
   async poll() {
     for (const provider of ['google_calendar', 'microsoft_calendar'] as const) {
       for (const connection of await this.connections.allActive(provider)) {

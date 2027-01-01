@@ -233,6 +233,26 @@ describe('Goal emails', () => {
       expect(await remindedGoalIds()).toContain(goalId);
     });
 
+    // The email service refuses an email with no subject line.
+    it('sends overdue reminders, with a subject', async () => {
+      const goalId = await createGoal('chidi.nwosu', 'sani.yusuf');
+      await h.sql(
+        `update performance_goals
+         set due_date = current_date - 3, assigned_at = now() - interval '10 days'
+         where id = $1`,
+        [goalId],
+      );
+      const planner = h.get(NotificationPlannerCron) as unknown as {
+        planGoalReminders(companyId: string): Promise<void>;
+      };
+      await planner.planGoalReminders(companyId);
+      const sent = await h.emailsTo(
+        emailOf('sani.yusuf'),
+        /^Overdue: goal update required$/,
+      );
+      expect(sent).toHaveLength(1);
+    });
+
     it('holds back overdue reminders for a goal set in the last three days', async () => {
       const goalId = await createGoal('chidi.nwosu', 'sani.yusuf');
       // Three days overdue is an overdue-reminder day.

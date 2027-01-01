@@ -1,6 +1,9 @@
+import { Logger } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
+import { Logger as PinoLogger } from 'nestjs-pino';
 
 import { JobRunsService } from 'src/common/jobs/job-runs.service';
+import { JobRun, setJobRecorder, TrackJob } from 'src/common/jobs/track-job';
 import { HEALTH_CHECKS } from 'src/modules/platform-admin/health/health-checks';
 import {
   HealthView,
@@ -177,6 +180,29 @@ describe('platform health', () => {
     await finish(null);
     expect(await row()).toMatchObject([
       { lastStatus: 'ok', lastError: 'second', errorsInARow: 0 },
+    ]);
+  });
+
+  it('takes an error a job only logged as that job going wrong', async () => {
+    class Jobs {
+      private readonly logger = new Logger('Jobs');
+      // How most of them go: one company fails, the rest carry on.
+      @TrackJob('reviews')
+      async run() {
+        this.logger.error('One company failed: timed out', new Error().stack);
+      }
+    }
+    // As the live server does (main.ts).
+    Logger.overrideLogger(h.get(PinoLogger));
+    const seen: JobRun[] = [];
+    setJobRecorder(async (run) => void seen.push(run));
+    try {
+      await new Jobs().run();
+    } finally {
+      setJobRecorder(null);
+    }
+    expect(seen).toMatchObject([
+      { job: 'reviews', error: 'One company failed: timed out' },
     ]);
   });
 });
